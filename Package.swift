@@ -37,20 +37,6 @@ let package = Package(
         ]),
         .testTarget(name: "LiveKitTransportTests", dependencies: ["LiveKitTransport"], exclude: ["Fixtures"]),
         .target(
-            name: "CLiveKitProto",
-            exclude: ["LICENSE-nanopb.txt", "module.modulemap"],
-            publicHeadersPath: "include",
-            cSettings: [
-                // ABI defines live in include/lk_pb_config.h (included from
-                // lk_pb.h); lk_abi_check.c guards them at compile time.
-                .headerSearchPath("include"),
-            ],
-        ),
-        .target(
-            name: "LiveKitNanopb",
-            dependencies: ["CLiveKitProto"],
-        ),
-        .target(
             name: "LKObjCHelpers",
             publicHeadersPath: "include",
         ),
@@ -59,8 +45,6 @@ let package = Package(
             dependencies: [
                 .product(name: "LiveKitWebRTC", package: "webrtc-xcframework"),
                 .product(name: "LiveKitFFI", package: "livekit-ffi-xcframework"),
-                "LiveKitNanopb",
-                "CLiveKitProto",
                 "LKObjCHelpers",
                 "LiveKitTransport",
             ],
