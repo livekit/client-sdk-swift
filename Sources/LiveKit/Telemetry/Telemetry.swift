@@ -132,6 +132,7 @@ enum Telemetry {
     static func configure() {
         installOrder.read { _ in
             guard !disabled.copy() else { return }
+            NativeLogBootstrap.telemetry()
             beforeInstall.copy()?()
             if let parent = storageDirectory?.deletingLastPathComponent() {
                 // The core creates the directory, not its parent: without one it caches in memory only.

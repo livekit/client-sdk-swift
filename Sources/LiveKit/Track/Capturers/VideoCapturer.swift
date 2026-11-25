@@ -46,7 +46,8 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
     public let delegates = MulticastDelegate<VideoCapturerDelegate>(label: "VideoCapturerDelegate")
     public let rendererDelegates = MulticastDelegate<VideoRenderer>(label: "VideoCapturerRendererDelegate")
 
-    private let processingQueue = DispatchQueue(label: "io.livekit.videocapturer.processing", autoreleaseFrequency: .workItem)
+    let processingQueue = DispatchQueue(label: "io.livekit.videocapturer.processing", autoreleaseFrequency: .workItem)
+    private let mediaLogs: MediaLogSummary
 
     // Constant set, no libwebrtc proxy: nothing to wait on.
     /// Array of supported pixel formats that can be used to capture a frame.
@@ -130,7 +131,8 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
         _state.startStopCounter == 0 ? .stopped : .started
     }
 
-    init(delegate: LKRTCVideoCapturerDelegate, processor: VideoProcessor? = nil) {
+    init(delegate: LKRTCVideoCapturerDelegate, processor: VideoProcessor? = nil, mediaLogEmit: MediaLogSummary.Emit? = nil) {
+        mediaLogs = MediaLogSummary(type: Self.self, emit: mediaLogEmit)
         self.delegate = delegate
         _state = StateSync(State(processor: processor))
         super.init()
@@ -208,6 +210,7 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
         idleRepeatTimer.cancel()
         _state.mutate { $0.lastCapture = nil }
 
+        mediaLogs.flush()
         set(dimensions: nil)
 
         return true
@@ -248,7 +251,7 @@ extension VideoCapturer {
             // kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
             // kCVPixelFormatType_32BGRA
             // kCVPixelFormatType_32ARGB
-            log("Skipping capture for unsupported pixel format: \(pixelFormat.toString())", .warning)
+            mediaLogs.record(.unsupportedFormat, "dropping video frame: reason=unsupported_pixel_format pixel_format=\(pixelFormat)")
             return
         }
 
@@ -256,7 +259,7 @@ extension VideoCapturer {
                                           height: Int32(CVPixelBufferGetHeight(pixelBuffer)))
 
         guard sourceDimensions.isEncodeSafe else {
-            log("Skipping capture for dimensions: \(sourceDimensions)", .warning)
+            mediaLogs.record(.unsafeDimensions, "dropping video frame: reason=unsafe_dimensions width_px=\(sourceDimensions.width) height_px=\(sourceDimensions.height)")
             return
         }
 
@@ -276,11 +279,12 @@ extension VideoCapturer {
                  options: VideoCaptureOptions)
     {
         // Check if buffer is ready
-        guard CMSampleBufferGetNumSamples(sampleBuffer) == 1,
-              CMSampleBufferIsValid(sampleBuffer),
-              CMSampleBufferDataIsReady(sampleBuffer)
-        else {
-            log("Failed to capture, buffer is not ready", .warning)
+        guard CMSampleBufferGetNumSamples(sampleBuffer) == 1, CMSampleBufferIsValid(sampleBuffer) else {
+            mediaLogs.record(.invalidSample, "dropping video frame: reason=invalid_sample_buffer")
+            return
+        }
+        guard CMSampleBufferDataIsReady(sampleBuffer) else {
+            mediaLogs.record(.bufferNotReady, "dropping video frame: reason=sample_buffer_not_ready")
             return
         }
 
@@ -296,7 +300,7 @@ extension VideoCapturer {
         }
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-            log("Failed to capture, pixel buffer not found", .warning)
+            mediaLogs.record(.missingPixelBuffer, "dropping video frame: reason=missing_pixel_buffer")
             return
         }
 
@@ -323,7 +327,7 @@ extension VideoCapturer {
             return $0.isFrameProcessingBusy
         }
         if isBusy {
-            log("Frame processing hasn't completed yet, skipping frame...", .warning)
+            mediaLogs.record(.processingBusy, "dropping video frame: reason=processing_busy")
             return
         }
 
@@ -365,15 +369,16 @@ extension VideoCapturer {
                          options: VideoCaptureOptions)
     {
         var rtcFrame: LKRTCVideoFrame = frame
-        guard var lkFrame: VideoFrame = frame.toLKType() else {
-            log("Failed to convert a RTCVideoFrame to VideoFrame.", .error)
+        // This producer owns the counted diagnostic; do not also log each failure in the converter.
+        guard var lkFrame: VideoFrame = frame.toLKType(reportFailure: false) else {
+            mediaLogs.record(.conversionFailed, "dropping video frame: reason=unsupported_buffer_type buffer_type=\(type(of: frame.buffer))")
             return
         }
 
         // Apply processing if we have a processor attached.
         if let processor = _state.processor {
             guard let processedFrame = processor.process(frame: lkFrame) else {
-                log("VideoProcessor didn't return a frame, skipping frame.", .warning)
+                mediaLogs.record(.processorDrop, "dropping video frame: reason=processor_returned_no_frame")
                 return
             }
             lkFrame = processedFrame
