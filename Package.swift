@@ -13,6 +13,7 @@ let package = Package(
         .visionOS(.v26),
     ],
     products: [
+        .library(name: "LiveKitTransport", targets: ["LiveKitTransport"]),
         .library(
             name: "LiveKit",
             targets: ["LiveKit"],
@@ -28,6 +29,9 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-docc-plugin.git", from: "1.3.0"),
     ],
     targets: [
+        .target(name: "LiveKitTransport", dependencies: [
+            .product(name: "LiveKitFFI", package: "livekit-ffi-xcframework"),
+        ]),
         .target(
             name: "CLiveKitProto",
             exclude: ["LICENSE-nanopb.txt", "module.modulemap"],
