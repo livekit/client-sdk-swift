@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Testing
 
 extension WebSocketLifecycleTests {
@@ -35,7 +36,7 @@ extension WebSocketLifecycleTests {
     func upgradeSendsDefaultUserAgent(bundleInfo: [String: String], app: String) throws {
         let url = try #require(URL(string: "wss://user-agent.invalid/rtc"))
         let headers = WebSocket.upgradeHeaders(url: url, headers: [], bundleInfo: bundleInfo)
-        #expect(headers.filter { $0.name.lowercased() == "user-agent" }.map(\.value) == ["\(app) LiveKitSwift/\(LiveKitSDK.version)"])
+        #expect(headers.filter { $0.name.lowercased() == "user-agent" }.map(\.value) == ["\(app) LiveKitSwift/\(WebSocket.sdkVersion)"])
         _ = try WebSocket.upgradeRequest(url: url, key: "test", headers: headers)
     }
 
@@ -44,7 +45,7 @@ extension WebSocketLifecycleTests {
         let url = try #require(URL(string: "wss://user-agent.invalid/rtc"))
         let bundleInfo = ["CFBundleName": "Probe App", "CFBundleVersion": "42"]
         let defaults = WebSocket.upgradeHeaders(url: url, headers: [], bundleInfo: bundleInfo)
-        #expect(defaults.filter { $0.name.lowercased() == "user-agent" }.map(\.value) == ["Probe%20App/42 LiveKitSwift/\(LiveKitSDK.version)"])
+        #expect(defaults.filter { $0.name.lowercased() == "user-agent" }.map(\.value) == ["Probe%20App/42 LiveKitSwift/\(WebSocket.sdkVersion)"])
         let headers = WebSocket.upgradeHeaders(url: url, headers: [(name, "Custom/1")], bundleInfo: bundleInfo)
         #expect(headers.filter { $0.name.lowercased() == "user-agent" }.map(\.value) == ["Custom/1"])
     }
@@ -58,7 +59,7 @@ extension WebSocketLifecycleTests {
     func defaultUserAgentOmitsMissingAppName(bundleInfo: [String: String]) throws {
         let url = try #require(URL(string: "wss://user-agent.invalid/rtc"))
         let headers = WebSocket.upgradeHeaders(url: url, headers: [], bundleInfo: bundleInfo)
-        #expect(headers.filter { $0.name.lowercased() == "user-agent" }.map(\.value) == ["LiveKitSwift/\(LiveKitSDK.version)"])
+        #expect(headers.filter { $0.name.lowercased() == "user-agent" }.map(\.value) == ["LiveKitSwift/\(WebSocket.sdkVersion)"])
     }
 
     @Test(.bug("https://github.com/livekit/client-sdk-swift/pull/1191"), arguments: [
@@ -87,7 +88,7 @@ extension WebSocketLifecycleTests {
         defer { server.cancel() }
         let url = try await server.url()
         let port = try #require(url.port)
-        let socket = try await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: url, headers: [], timeoutInterval: 10)
         defer { socket.close() }
         #expect(server.requests.copy().first?.line == "GET http://127.0.0.1:\(port)/rtc HTTP/1.1")
     }
@@ -110,7 +111,7 @@ extension WebSocketLifecycleTests {
     @Test func upgradeSendsDefaultAcceptHeaders() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         defer { socket.close() }
         let headers = server.requestHeaders.copy()
         #expect(headers.filter { $0.lowercased().hasPrefix("accept:") } == ["Accept: */*"])
@@ -121,8 +122,8 @@ extension WebSocketLifecycleTests {
     func callerAcceptHeadersOverrideDefaults(accept: String, encoding: String) async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [(accept, "application/octet-stream"), (encoding, "identity")],
-                                                 timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [(accept, "application/octet-stream"), (encoding, "identity")],
+                                         timeoutInterval: 10)
         defer { socket.close() }
         let headers = server.requestHeaders.copy()
         #expect(headers.filter { $0.lowercased().hasPrefix("accept:") } == ["\(accept): application/octet-stream"])
@@ -148,11 +149,11 @@ extension WebSocketLifecycleTests {
             }
         }
         if status == 101 {
-            let socket = try await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 10)
+            let socket = try await WebSocket(url: url, headers: [], timeoutInterval: 10)
             socket.close()
         } else {
-            let error = await #expect(throws: LiveKitError.self) {
-                try await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 10)
+            let error = await #expect(throws: WebSocketError.self) {
+                try await WebSocket(url: url, headers: [], timeoutInterval: 10)
             }
             #expect((error?.internalError as? WebSocketUpgradeFailure)?.statusCode == status)
         }
@@ -197,7 +198,7 @@ extension WebSocketLifecycleTests {
         let server = try FakeWebSocketServer(.upgradeResponse(head: head, then: FakeWebSocketServer.frame(0x42, hello)
                 + FakeWebSocketServer.frame(0x42, second)))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         let iterator = socket.makeAsyncIterator()
         for _ in 0 ..< 2 {
             guard case let .data(data)? = try await iterator.next() else {
@@ -228,7 +229,7 @@ extension WebSocketLifecycleTests {
         for round in 0 ..< 20 {
             let server = try FakeWebSocketServer(.upgradeResponse(head: Self.compressedUpgradeHead("permessage-deflate")))
             defer { server.cancel() }
-            let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+            let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
             defer { socket.close() }
             try await withThrowingTaskGroup(of: Void.self) { group in
                 for sender in 0 ..< senders {
@@ -267,7 +268,7 @@ extension WebSocketLifecycleTests {
             + FakeWebSocketServer.frame(0x2, Data([42])) + FakeWebSocketServer.close(1000)
         let server = try FakeWebSocketServer(.upgradeResponse(head: Self.compressedUpgradeHead("permessage-deflate"), then: bytes))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         let iterator = socket.makeAsyncIterator()
         guard case let .data(first)? = try await iterator.next(), case let .data(second)? = try await iterator.next() else {
             Issue.record("The coalesced messages were lost")
@@ -275,7 +276,7 @@ extension WebSocketLifecycleTests {
         }
         #expect(first == Data("Hello".utf8))
         #expect(second == Data([42]))
-        let error = await #expect(throws: LiveKitError.self) { try await iterator.next() }
+        let error = await #expect(throws: WebSocketError.self) { try await iterator.next() }
         #expect((error?.internalError as? WebSocketClosedByPeer)?.code == 1000)
         try await server.served.wait()
     }

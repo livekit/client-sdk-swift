@@ -32,6 +32,7 @@ let package = Package(
         .target(name: "LiveKitTransport", dependencies: [
             .product(name: "LiveKitFFI", package: "livekit-ffi-xcframework"),
         ]),
+        .testTarget(name: "LiveKitTransportTests", dependencies: ["LiveKitTransport"], exclude: ["Fixtures"]),
         .target(
             name: "CLiveKitProto",
             exclude: ["LICENSE-nanopb.txt", "module.modulemap"],

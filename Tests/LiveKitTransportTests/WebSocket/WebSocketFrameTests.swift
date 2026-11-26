@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Testing
 
 /// The signalling WebSocket's frame codec, inbox and upgrade check, with no connection.

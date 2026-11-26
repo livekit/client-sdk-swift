@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Testing
 
 extension WebSocketLifecycleTests.StoredCredentials {
@@ -32,7 +33,7 @@ extension WebSocketLifecycleTests.StoredCredentials {
             URLCredentialStorage.shared.remove(credential, for: space)
         } }
 
-        let socket = try await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: url, headers: [], timeoutInterval: 10)
         defer { socket.close() }
         let requests = server.requests.copy()
         #expect(requests.map { WebSocketLifecycleTests.authorization($0.headers) } == [nil] + realms.map { WebSocketLifecycleTests.basicHeader(user: $0) })
@@ -50,7 +51,7 @@ extension WebSocketLifecycleTests.StoredCredentials {
             URLCredentialStorage.shared.remove(credential, for: space)
         } }
 
-        let error = await #expect(throws: LiveKitError.self) { try await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 10) }
+        let error = await #expect(throws: WebSocketError.self) { try await WebSocket(url: url, headers: [], timeoutInterval: 10) }
         #expect((error?.internalError as? WebSocketUpgradeFailure)?.statusCode == 401)
         #expect(server.requests.copy().count == 21)
     }

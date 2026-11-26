@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Testing
 
 extension WebSocketLifecycleTests {
@@ -32,9 +33,9 @@ extension WebSocketLifecycleTests {
         let port = try #require(destination.port)
         let server = try FakeWebSocketServer(.upgradeResponse(head: "HTTP/1.1 \(status) Redirect\r\nLocation: \(destination.absoluteString)\r\n\r\n"))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [(authorization, "Bearer probe"), ("Cookie", "caller=explicit"),
-                                                                              ("Accept", "application/cbor"), ("Accept-Encoding", "identity"),
-                                                                              ("X-Probe", "custom"), ("Host", "wrong.invalid")], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [(authorization, "Bearer probe"), ("Cookie", "caller=explicit"),
+                                                                      ("Accept", "application/cbor"), ("Accept-Encoding", "identity"),
+                                                                      ("X-Probe", "custom"), ("Host", "wrong.invalid")], timeoutInterval: 10)
         defer { socket.close() }
         #expect(server.acceptCount.copy() == 1)
         #expect(target.acceptCount.copy() == 1)
@@ -62,7 +63,7 @@ extension WebSocketLifecycleTests {
         }
         let url = try await server.url()
         let port = try #require(url.port)
-        let socket = try await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: url, headers: [], timeoutInterval: 10)
         defer { socket.close() }
         let requests = server.requests.copy()
         #expect(requests.count == 2)
@@ -108,8 +109,8 @@ extension WebSocketLifecycleTests {
         let server = try FakeWebSocketServer(.upgradeResponse(head: "HTTP/1.1 302 Redirect\r\nLocation: /again\r\n\r\n"))
         defer { server.cancel() }
         let teardowns = StateSync(0)
-        let error = await #expect(throws: LiveKitError.self) {
-            try await LiveKit.WebSocket(url: server.url(), headers: [("Authorization", "Bearer probe")], timeoutInterval: 10, onEvent: { event in
+        let error = await #expect(throws: WebSocketError.self) {
+            try await WebSocket(url: server.url(), headers: [("Authorization", "Bearer probe")], timeoutInterval: 10, onEvent: { event in
                 if case .teardown = event { teardowns.mutate { $0 += 1 } }
             })
         }
@@ -129,7 +130,7 @@ extension WebSocketLifecycleTests {
         let header = try await location ? "Location: \(target.url())\r\n" : ""
         let server = try FakeWebSocketServer(.upgradeResponse(head: "HTTP/1.1 \(status) Response\r\n\(header)\r\n"))
         defer { server.cancel() }
-        let error = await #expect(throws: LiveKitError.self) { try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10) }
+        let error = await #expect(throws: WebSocketError.self) { try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10) }
         #expect((error?.internalError as? WebSocketUpgradeFailure)?.statusCode == status)
         #expect(target.acceptCount.copy() == 0)
         #expect(server.acceptCount.copy() == 1)
@@ -154,7 +155,7 @@ extension WebSocketLifecycleTests {
     func redirectRefusesSecureToCleartext(source: String, target: String) throws {
         let url = try #require(URL(string: "\(source)://source.invalid/rtc"))
         let response = WebSocketUpgradeFailure(statusCode: 302, headers: [("location", "\(target)://target.invalid:7880/next")])
-        let error = #expect(throws: LiveKitError.self) { try WebSocket.redirectedURL(response, from: url) }
+        let error = #expect(throws: WebSocketError.self) { try WebSocket.redirectedURL(response, from: url) }
         #expect(error?.type == .network)
         #expect((error?.internalError as? URLError)?.code == .secureConnectionFailed)
     }
@@ -163,7 +164,7 @@ extension WebSocketLifecycleTests {
     func redirectRejectsNonHTTPSchemes(scheme: String) throws {
         let url = try #require(URL(string: "ws://source.invalid/rtc"))
         let response = WebSocketUpgradeFailure(statusCode: 302, headers: [("location", "\(scheme)://target.invalid/next")])
-        let error = #expect(throws: LiveKitError.self) { try WebSocket.redirectedURL(response, from: url) }
+        let error = #expect(throws: WebSocketError.self) { try WebSocket.redirectedURL(response, from: url) }
         #expect((error?.internalError as? URLError)?.code == .unsupportedURL)
     }
 
@@ -175,13 +176,13 @@ extension WebSocketLifecycleTests {
         let url = try await server.url()
         let teardowns = StateSync(0)
         let task = Task {
-            try await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 10, onEvent: { event in
+            try await WebSocket(url: url, headers: [], timeoutInterval: 10, onEvent: { event in
                 if case .teardown = event { teardowns.mutate { $0 += 1 } }
             })
         }
         try await target.accepted.wait()
         task.cancel()
-        let error = await #expect(throws: LiveKitError.self) { try await task.value }
+        let error = await #expect(throws: WebSocketError.self) { try await task.value }
         #expect(error?.type == .cancelled)
         #expect(teardowns.copy() == 2)
     }

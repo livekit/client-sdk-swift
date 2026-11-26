@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Testing
 
 extension WebSocketLifecycleTests {
@@ -30,7 +31,7 @@ extension WebSocketLifecycleTests {
         defer { server.cancel() }
         let events = SocketEvents()
         let full = AsyncCompleter<Void>(label: "readAheadFull", defaultTimeout: 5)
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10, onEvent: { event in
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10, onEvent: { event in
             if case .readAheadFull = event { full.resume(returning: ()) }
             events.record(event)
         })
@@ -42,7 +43,7 @@ extension WebSocketLifecycleTests {
         let (received, error) = await Self.messages(of: socket)
         #expect(received.count >= WebSocket.readAhead)
         #expect(received == Array(payloads.prefix(received.count)))
-        #expect((error as? LiveKitError)?.type == .network)
+        #expect((error as? WebSocketError)?.type == .network)
         #expect(events.teardowns.copy() == 1)
     }
 }
@@ -50,6 +51,6 @@ extension WebSocketLifecycleTests {
 extension FakeWebSocketServer {
     /// Resets every connection.
     func reset() {
-        connections.forEach { cancel($0, force: true) }
+        connections.read { $0.forEach { $0.forceCancel() } }
     }
 }

@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Testing
 
 extension WebSocketLifecycleTests.StoredCredentials {
@@ -36,7 +37,7 @@ extension WebSocketLifecycleTests.StoredCredentials {
             }
         }
         let headers = afterBearer ? [(name: "aUtHoRiZaTiOn", value: "Bearer probe")] : []
-        let socket = try await LiveKit.WebSocket(url: url, headers: headers, timeoutInterval: 10)
+        let socket = try await WebSocket(url: url, headers: headers, timeoutInterval: 10)
         defer { socket.close() }
         let requests = server.requests.copy()
         #expect(requests.count == 2)
@@ -52,8 +53,8 @@ extension WebSocketLifecycleTests.StoredCredentials {
         let url = try await server.url()
         let stored = try WebSocketLifecycleTests.storeBasicCredential(url: url, realm: realm)
         defer { URLCredentialStorage.shared.remove(stored.credential, for: stored.space) }
-        let error = await #expect(throws: LiveKitError.self) {
-            try await LiveKit.WebSocket(url: url, headers: [("Authorization", "Bearer probe")], timeoutInterval: 10)
+        let error = await #expect(throws: WebSocketError.self) {
+            try await WebSocket(url: url, headers: [("Authorization", "Bearer probe")], timeoutInterval: 10)
         }
         #expect((error?.internalError as? WebSocketUpgradeFailure)?.statusCode == 401)
         let requests = server.requests.copy()
@@ -70,7 +71,7 @@ extension WebSocketLifecycleTests.StoredCredentials {
         let url = try await server.url()
         let stored = scope == "none" ? nil : try WebSocketLifecycleTests.storeBasicCredential(url: url, realm: realm, scope: scope)
         defer { if let stored { URLCredentialStorage.shared.remove(stored.credential, for: stored.space) } }
-        let error = await #expect(throws: LiveKitError.self) { try await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 10) }
+        let error = await #expect(throws: WebSocketError.self) { try await WebSocket(url: url, headers: [], timeoutInterval: 10) }
         #expect((error?.internalError as? WebSocketUpgradeFailure)?.statusCode == 401)
         #expect(server.requests.copy().count == 1)
         #expect(WebSocketLifecycleTests.authorization(server.requestHeaders.copy()) == nil)
@@ -88,7 +89,7 @@ extension WebSocketLifecycleTests.StoredCredentials {
         let url = try await server.url()
         let stored = try WebSocketLifecycleTests.storeBasicCredential(url: url, realm: realm)
         defer { URLCredentialStorage.shared.remove(stored.credential, for: stored.space) }
-        let error = await #expect(throws: LiveKitError.self) { try await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 10) }
+        let error = await #expect(throws: WebSocketError.self) { try await WebSocket(url: url, headers: [], timeoutInterval: 10) }
         #expect((error?.internalError as? WebSocketUpgradeFailure)?.statusCode == status)
         #expect(server.requests.copy().count == 1)
     }
@@ -110,12 +111,12 @@ extension WebSocketLifecycleTests.StoredCredentials {
         let stored = try WebSocketLifecycleTests.storeBasicCredential(url: url, realm: realm)
         defer { URLCredentialStorage.shared.remove(stored.credential, for: stored.space) }
         if format == "combined" {
-            let error = await #expect(throws: LiveKitError.self) { try await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 10) }
+            let error = await #expect(throws: WebSocketError.self) { try await WebSocket(url: url, headers: [], timeoutInterval: 10) }
             #expect((error?.internalError as? WebSocketUpgradeFailure)?.statusCode == 401)
             #expect(server.requests.copy().count == 1)
             #expect(WebSocketLifecycleTests.authorization(server.requestHeaders.copy()) == nil)
         } else {
-            let socket = try await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 10)
+            let socket = try await WebSocket(url: url, headers: [], timeoutInterval: 10)
             defer { socket.close() }
             #expect(server.requests.copy().count == 2)
             #expect(WebSocketLifecycleTests.authorization(server.requestHeaders.copy()) == WebSocketLifecycleTests.basicHeader())
@@ -145,7 +146,7 @@ extension WebSocketLifecycleTests.StoredCredentials {
         let url = try await server.url()
         let stored = try WebSocketLifecycleTests.storeBasicCredential(url: url, realm: realm)
         defer { URLCredentialStorage.shared.remove(stored.credential, for: stored.space) }
-        let socket = try await LiveKit.WebSocket(url: url, headers: [("Authorization", "Bearer probe")], timeoutInterval: 10)
+        let socket = try await WebSocket(url: url, headers: [("Authorization", "Bearer probe")], timeoutInterval: 10)
         defer { socket.close() }
         #expect(server.requests.copy().count == 2)
         #expect(WebSocketLifecycleTests.authorization(server.requestHeaders.copy()) == WebSocketLifecycleTests.basicHeader())
@@ -163,7 +164,7 @@ extension WebSocketLifecycleTests.StoredCredentials {
         defer { URLCredentialStorage.shared.remove(stored.credential, for: stored.space) }
         let server = try FakeWebSocketServer(.upgradeResponse(head: "HTTP/1.1 302 Redirect\r\nLocation: \(destination)\r\n\r\n"))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [("Authorization", "Bearer probe")], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [("Authorization", "Bearer probe")], timeoutInterval: 10)
         defer { socket.close() }
         let requests = target.requests.copy()
         #expect(requests.count == 2)
@@ -189,7 +190,7 @@ extension WebSocketLifecycleTests.StoredCredentials {
         let url = try await server.url()
         let stored = try WebSocketLifecycleTests.storeBasicCredential(url: url, realm: realm)
         defer { URLCredentialStorage.shared.remove(stored.credential, for: stored.space) }
-        let socket = try await LiveKit.WebSocket(url: url, headers: [("Authorization", "Bearer probe")], timeoutInterval: 10)
+        let socket = try await WebSocket(url: url, headers: [("Authorization", "Bearer probe")], timeoutInterval: 10)
         defer { socket.close() }
         let basic = WebSocketLifecycleTests.basicHeader()
         #expect(server.requests.copy().map { WebSocketLifecycleTests.authorization($0.headers) } == ["Bearer probe", basic])

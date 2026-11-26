@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Testing
 
 extension WebSocketLifecycleTests {
@@ -30,7 +31,7 @@ extension WebSocketLifecycleTests {
         let server = try FakeWebSocketServer(.upgradeResponse(head: head, then: hello + FakeWebSocketServer.close(1000)))
         defer { server.cancel() }
 
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [("Sec-WebSocket-Extensions", offer)], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [("Sec-WebSocket-Extensions", offer)], timeoutInterval: 10)
         let (received, error) = await Self.messages(of: socket)
         #expect(received == [Data("Hello".utf8)])
         #expect(Self.closeCode(of: error) == 1000)
@@ -55,7 +56,7 @@ extension WebSocketLifecycleTests {
     func compressionResponseWithinTheOfferOpens(offer: String, response: String) async throws {
         let server = try FakeWebSocketServer(.upgradeResponse(head: Self.compressionResponse(response)))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [("Sec-WebSocket-Extensions", offer)], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [("Sec-WebSocket-Extensions", offer)], timeoutInterval: 10)
         socket.close()
     }
 
@@ -71,8 +72,8 @@ extension WebSocketLifecycleTests {
     func compressionResponseOutsideTheOfferFails(offer: String, response: String) async throws {
         let server = try FakeWebSocketServer(.upgradeResponse(head: Self.compressionResponse(response)))
         defer { server.cancel() }
-        let error = await #expect(throws: LiveKitError.self) {
-            try await LiveKit.WebSocket(url: server.url(), headers: [("Sec-WebSocket-Extensions", offer)], timeoutInterval: 10)
+        let error = await #expect(throws: WebSocketError.self) {
+            try await WebSocket(url: server.url(), headers: [("Sec-WebSocket-Extensions", offer)], timeoutInterval: 10)
         }
         #expect((error?.internalError as? URLError)?.code == .badServerResponse)
     }
@@ -88,8 +89,8 @@ extension WebSocketLifecycleTests {
             + "Sec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Extensions: permessage-deflate\r\n\r\n"
         let server = try FakeWebSocketServer(.upgradeResponse(head: head))
         defer { server.cancel() }
-        let error = await #expect(throws: LiveKitError.self) {
-            try await LiveKit.WebSocket(url: server.url(), headers: [("Sec-WebSocket-Extensions", "permessage-deflate-x")], timeoutInterval: 10)
+        let error = await #expect(throws: WebSocketError.self) {
+            try await WebSocket(url: server.url(), headers: [("Sec-WebSocket-Extensions", "permessage-deflate-x")], timeoutInterval: 10)
         }
         #expect((error?.internalError as? URLError)?.code == .badServerResponse)
     }

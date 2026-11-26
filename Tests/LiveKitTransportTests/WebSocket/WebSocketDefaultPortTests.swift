@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Network
 import Testing
 
@@ -27,7 +28,7 @@ struct WebSocketDefaultPortTests {
     @Test func portlessWSReachesPort80() async throws {
         let server = try await Self.listening(.idle, on: 80)
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: #require(URL(string: "ws://127.0.0.1/rtc")), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: #require(URL(string: "ws://127.0.0.1/rtc")), headers: [], timeoutInterval: 10)
         socket.close()
         _ = try await server.clientGone.wait()
         #expect(server.acceptCount.copy() == 1)
@@ -40,7 +41,7 @@ struct WebSocketDefaultPortTests {
         let url = try #require(URL(string: "wss://127.0.0.1/rtc"))
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                let socket = try? await LiveKit.WebSocket(url: url, headers: [], timeoutInterval: 5)
+                let socket = try? await WebSocket(url: url, headers: [], timeoutInterval: 5)
                 socket?.close()
             }
             let hello = try await server.clientHello.wait()

@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Network
 import Testing
 
@@ -55,7 +56,7 @@ struct WebSocketLifecycleTests {
         let server = try FakeWebSocketServer(.unansweredClose)
         defer { server.cancel() }
         let events = SocketEvents()
-        var socket: LiveKit.WebSocket? = try await Self.open(server, events: events)
+        var socket: WebSocket? = try await Self.open(server, events: events)
         switch path {
         case .close:
             socket?.close()
@@ -133,7 +134,7 @@ struct WebSocketLifecycleTests {
     /// Without an answer, teardown is driven by the close deadline.
     @Test(.bug("https://github.com/livekit/client-sdk-swift/pull/1191"))
     func unansweredCloseEndsAtTheLimit() async throws {
-        #expect(LiveKit.WebSocket.closeWait == 0.25)
+        #expect(WebSocket.closeWait == 0.25)
         let server = try FakeWebSocketServer(.unansweredClose)
         defer { server.cancel() }
         let events = SocketEvents()
@@ -154,7 +155,7 @@ struct WebSocketLifecycleTests {
         defer { server.cancel() }
         let url = try await server.url(host: host)
         let headers = Self.headers + [(name: "X-Repeated", value: "a"), (name: "x-repeated", value: "b"), (name: "Host", value: "caller")]
-        _ = try await LiveKit.WebSocket(url: url, headers: headers, timeoutInterval: 10)
+        _ = try await WebSocket(url: url, headers: headers, timeoutInterval: 10)
 
         let port = try #require(url.port)
         let lines = server.requestHeaders.copy()
@@ -175,7 +176,7 @@ struct WebSocketLifecycleTests {
             guard case let .data(message) = try await iterator.next() else { return #expect(Bool(false)) }
             #expect(message.count == size)
         } else {
-            let error = await #expect(throws: LiveKitError.self) { try await iterator.next() }
+            let error = await #expect(throws: WebSocketError.self) { try await iterator.next() }
             #expect(error?.type == .network)
         }
     }
@@ -193,14 +194,14 @@ struct WebSocketLifecycleTests {
         cookies.forEach(HTTPCookieStorage.shared.setCookie)
         defer { cookies.forEach(HTTPCookieStorage.shared.deleteCookie) }
 
-        let socket = try await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 10)
+        let socket = try await WebSocket(url: url, headers: Self.headers, timeoutInterval: 10)
         defer { socket.close() }
         let lines = server.requestHeaders.copy().filter { $0.lowercased().hasPrefix("cookie:") }
         #expect(lines.count == 1)
         let cookie = try #require(lines.first)
         #expect(cookie.contains("\(name)=plain"))
 
-        let secure = try LiveKit.WebSocket.upgradeHeaders(url: #require(URL(string: "wss://cookie.test/rtc")), headers: [])
+        let secure = try WebSocket.upgradeHeaders(url: #require(URL(string: "wss://cookie.test/rtc")), headers: [])
         #expect(secure.contains { $0.name == "Cookie" && $0.value == "\(name)=secure" })
     }
 
@@ -209,8 +210,8 @@ struct WebSocketLifecycleTests {
         let url = try #require(URL(string: "ws://127.0.0.1:\(port)/rtc"))
 
         let events = SocketEvents()
-        let error = await #expect(throws: LiveKitError.self) {
-            try await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 10, onEvent: events.record)
+        let error = await #expect(throws: WebSocketError.self) {
+            try await WebSocket(url: url, headers: Self.headers, timeoutInterval: 10, onEvent: events.record)
         }
         #expect(events.teardowns.copy() == 1)
         #expect(events.closeStarts.copy() == 0)
@@ -223,7 +224,7 @@ struct WebSocketLifecycleTests {
         defer { server.cancel() }
         let events = SocketEvents()
         let started = DispatchTime.now().uptimeNanoseconds
-        let error = await #expect(throws: LiveKitError.self) {
+        let error = await #expect(throws: WebSocketError.self) {
             try await Self.open(server, timeoutInterval: 1, events: events)
         }
         #expect(DispatchTime.now().uptimeNanoseconds - started < 5_000_000_000)
@@ -232,7 +233,7 @@ struct WebSocketLifecycleTests {
         let cause = try await events.teardown.wait()
         #expect(cause == .failure)
         #expect(error?.type == .timedOut || error?.type == .network)
-        #expect(error?.isRetryableForRegionFailover == true)
+        #expect(error?.asTransportError == .Timeout)
     }
 
     @Test func cancellationDuringConnect() async throws {
@@ -240,10 +241,10 @@ struct WebSocketLifecycleTests {
         defer { server.cancel() }
         let url = try await server.url()
         let events = SocketEvents()
-        let connect = Task { try await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 10, onEvent: events.record) }
+        let connect = Task { try await WebSocket(url: url, headers: Self.headers, timeoutInterval: 10, onEvent: events.record) }
         try await server.accepted.wait()
         connect.cancel()
-        let error = await #expect(throws: LiveKitError.self) { try await connect.value }
+        let error = await #expect(throws: WebSocketError.self) { try await connect.value }
         #expect(events.teardowns.copy() == 1)
         #expect(events.closeStarts.copy() == 0)
         let cause = try await events.teardown.wait()
@@ -256,7 +257,7 @@ struct WebSocketLifecycleTests {
         let server = try FakeWebSocketServer(.reject(status: 401))
         defer { server.cancel() }
         let events = SocketEvents()
-        let error = await #expect(throws: LiveKitError.self) { try await Self.open(server, events: events) }
+        let error = await #expect(throws: WebSocketError.self) { try await Self.open(server, events: events) }
         #expect(events.teardowns.copy() == 1)
         #expect(events.closeStarts.copy() == 0)
         #expect(error?.type == .network)
@@ -275,7 +276,7 @@ struct WebSocketLifecycleTests {
     func closedSocketsAreReleased() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        var sockets: [LiveKit.WebSocket] = []
+        var sockets: [WebSocket] = []
         var transports: [WeakTransport] = []
         for _ in 0 ..< 20 {
             let socket = try await Self.open(server)
@@ -334,19 +335,19 @@ private extension WebSocketLifecycleTests {
     static let teardownDuringStartIterations = 2000
 
     static func open(_ server: FakeWebSocketServer, timeoutInterval: TimeInterval = 10,
-                     closeWait: TimeInterval = LiveKit.WebSocket.closeWait, events: SocketEvents? = nil) async throws -> LiveKit.WebSocket
+                     closeWait: TimeInterval = WebSocket.closeWait, events: SocketEvents? = nil) async throws -> WebSocket
     {
-        try await LiveKit.WebSocket(url: server.url(), headers: headers, timeoutInterval: timeoutInterval,
-                                    closeWait: closeWait, onEvent: events?.record)
+        try await WebSocket(url: server.url(), headers: headers, timeoutInterval: timeoutInterval,
+                            closeWait: closeWait, onEvent: events?.record)
     }
 
-    static func messageCount(of socket: LiveKit.WebSocket) async throws -> Int {
+    static func messageCount(of socket: WebSocket) async throws -> Int {
         try await socket.reduce(0) { count, _ in count + 1 }
     }
 }
 
 private struct WeakTransport {
-    weak var socket: LiveKit.WebSocket?
+    weak var socket: WebSocket?
     weak var connection: NWConnection?
 
     var isReleased: Bool { socket == nil && connection == nil }

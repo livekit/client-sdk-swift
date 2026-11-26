@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Testing
 
 extension WebSocketFrameTests {
@@ -43,12 +44,12 @@ extension WebSocketFrameTests {
                       "permessage-deflate; client_max_window_bits=09", "permessage-deflate; server_max_window_bits=\"15",
                       "permessage-deflate; server_no_context_takeover; server_no_context_takeover"])
     func invalidCompressionParametersAreRejected(header: String) {
-        #expect(throws: LiveKitError.self) { try WebSocketCompression.negotiate([header]) }
+        #expect(throws: WebSocketError.self) { try WebSocketCompression.negotiate([header]) }
     }
 
     @Test func absentOrDuplicateCompressionExtensions() throws {
         #expect(try WebSocketCompression.negotiate([]) == nil)
-        #expect(throws: LiveKitError.self) { try WebSocketCompression.negotiate(["permessage-deflate", "permessage-deflate"]) }
+        #expect(throws: WebSocketError.self) { try WebSocketCompression.negotiate(["permessage-deflate", "permessage-deflate"]) }
     }
 
     /// RFC 7692 §7.2.3.1, including fragmentation and an interleaved ping. RSV1 belongs only on the first fragment.

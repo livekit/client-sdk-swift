@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Network
 import Testing
 
@@ -38,18 +39,18 @@ enum WebSocketTestSupport {
         let (server, url) = try await FakeWebSocketServer.started(behavior)
         defer { server.cancel() }
         let events = SocketEvents()
-        let socket = try await LiveKit.WebSocket(url: url, headers: [("Authorization", "Bearer test")],
-                                                 timeoutInterval: 10, onEvent: events.record)
+        let socket = try await WebSocket(url: url, headers: [("Authorization", "Bearer test")],
+                                         timeoutInterval: 10, onEvent: events.record)
         try await socket.send(data: Data([0x01]))
 
         switch ending {
         case let .closedByPeer(code):
             try await server.served.wait()
-            let error = await #expect(throws: LiveKitError.self) { try await socket.reduce(0) { count, _ in count + 1 } }
+            let error = await #expect(throws: WebSocketError.self) { try await socket.reduce(0) { count, _ in count + 1 } }
             #expect(error?.type == .network)
             #expect((error?.internalError as? WebSocketClosedByPeer)?.code == code)
         case let .networkError(posix):
-            let error = await #expect(throws: LiveKitError.self) { try await socket.reduce(0) { count, _ in count + 1 } }
+            let error = await #expect(throws: WebSocketError.self) { try await socket.reduce(0) { count, _ in count + 1 } }
             #expect(error?.type == .network)
             if let posix {
                 #expect((error?.internalError as? NSError)?.code == Int(posix))
@@ -69,11 +70,11 @@ enum WebSocketTestSupport {
 struct SocketEvents: Sendable {
     let receiveRegistered = AsyncCompleter<Void>(label: "SocketEvents.receiveRegistered", defaultTimeout: 5)
     let closeDeadline = AsyncCompleter<Void>(label: "SocketEvents.closeDeadline", defaultTimeout: 5)
-    let teardown = AsyncCompleter<LiveKit.WebSocket.TeardownCause>(label: "SocketEvents.teardown", defaultTimeout: 5)
+    let teardown = AsyncCompleter<WebSocket.TeardownCause>(label: "SocketEvents.teardown", defaultTimeout: 5)
     let teardowns = StateSync(0)
     let closeStarts = StateSync(0)
 
-    func record(_ event: LiveKit.WebSocket.Event) {
+    func record(_ event: WebSocket.Event) {
         switch event {
         case .receiveRegistered: receiveRegistered.resume(returning: ())
         case .closeDeadline: closeDeadline.resume(returning: ())

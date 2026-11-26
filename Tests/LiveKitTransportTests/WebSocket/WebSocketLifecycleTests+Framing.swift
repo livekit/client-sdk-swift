@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Testing
 
 extension WebSocketLifecycleTests {
@@ -27,7 +28,7 @@ extension WebSocketLifecycleTests {
         let payloads = Self.payloads(count: count)
         let server = try FakeWebSocketServer(.frames(FakeWebSocketServer.binary(payloads) + FakeWebSocketServer.close(1000)))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         try await socket.send(data: Data([0x01]))
         try await server.served.wait()
 
@@ -42,7 +43,7 @@ extension WebSocketLifecycleTests {
         let payloads = Self.payloads(count: 5)
         let server = try FakeWebSocketServer(.frames(FakeWebSocketServer.binary(payloads) + FakeWebSocketServer.close(1000)))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         try await socket.send(data: Data([0x01]))
 
         let (received, error) = await Self.messages(of: socket) { try await server.served.wait() }
@@ -55,7 +56,7 @@ extension WebSocketLifecycleTests {
         let payloads = Self.payloads(count: 4 * WebSocket.readAhead, size: 4096)
         let server = try FakeWebSocketServer(.frames(FakeWebSocketServer.binary(payloads) + FakeWebSocketServer.close(1000)))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         try await socket.send(data: Data([0x01]))
 
         let (received, error) = await Self.messages(of: socket) { await Task.yield() }
@@ -71,7 +72,7 @@ extension WebSocketLifecycleTests {
         let server = try FakeWebSocketServer(.frames(FakeWebSocketServer.binary(payloads) + FakeWebSocketServer.close(1000)))
         defer { server.cancel() }
         let full = AsyncCompleter<Int>(label: "readAheadFull", defaultTimeout: 5)
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10, onEvent: { event in
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10, onEvent: { event in
             if case let .readAheadFull(unread) = event { full.resume(returning: unread) }
         })
         try await socket.send(data: Data([0x01]))
@@ -92,7 +93,7 @@ extension WebSocketLifecycleTests {
         let payloads = Self.payloads(count: 2)
         let server = try FakeWebSocketServer(.upgradeResponse(head: head, then: FakeWebSocketServer.binary(payloads) + FakeWebSocketServer.close(1000)))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
 
         let (received, error) = await Self.messages(of: socket)
         #expect(received == payloads)
@@ -111,12 +112,12 @@ extension WebSocketLifecycleTests {
         let server = try FakeWebSocketServer(.upgradeResponse(head: head))
         defer { server.cancel() }
         if opens {
-            let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+            let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
             socket.close()
             _ = try await server.served.wait()
         } else {
-            let error = await #expect(throws: LiveKitError.self) {
-                try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+            let error = await #expect(throws: WebSocketError.self) {
+                try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
             }
             #expect((error?.internalError as? URLError)?.code == .badServerResponse)
         }
@@ -129,13 +130,13 @@ extension WebSocketLifecycleTests {
         let header = Data([UInt8(0x82), 127] + (0 ..< 8).reversed().map { UInt8(truncatingIfNeeded: length >> ($0 * 8)) })
         let server = try FakeWebSocketServer(.frames(header))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         try await socket.send(data: Data([0x01]))
         try await server.served.wait()
 
         let (received, error) = await Self.messages(of: socket)
         #expect(received.isEmpty)
-        #expect(((error as? LiveKitError)?.internalError as NSError?)?.code == Int(EMSGSIZE))
+        #expect(((error as? WebSocketError)?.internalError as NSError?)?.code == Int(EMSGSIZE))
         let close = server.frames.read { $0.last }
         #expect(close?.opcode == 0x8)
         #expect(close?.masked == true)
@@ -148,7 +149,7 @@ extension WebSocketLifecycleTests {
         let frames = FakeWebSocketServer.binary(payloads) + FakeWebSocketServer.close(1000)
         let server = try FakeWebSocketServer(.frames(frames, withUpgrade: true))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
 
         let (received, error) = await Self.messages(of: socket)
         #expect(received == payloads)
@@ -162,7 +163,7 @@ extension WebSocketLifecycleTests {
         let frames = Data([0x02, 0x02, 0x61, 0x62, 0x89, 0x02, 0xAB, 0xCD, 0x80, 0x01, 0x63]) + FakeWebSocketServer.close(1000)
         let server = try FakeWebSocketServer(.frames(frames))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         try await socket.send(data: Data([0x01]))
         try await server.served.wait()
 
@@ -182,7 +183,7 @@ extension WebSocketLifecycleTests {
     func peerCloseCode(frame: Data, code: UInt16, echo: Data) async throws {
         let server = try FakeWebSocketServer(.frames(frame))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         try await socket.send(data: Data([0x01]))
         try await server.served.wait()
 
@@ -210,12 +211,12 @@ extension WebSocketLifecycleTests {
         let server = try FakeWebSocketServer(.frames(Data(bytes)))
         defer { server.cancel() }
         let events = SocketEvents()
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10, onEvent: events.record)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10, onEvent: events.record)
         try await socket.send(data: Data([0x01]))
 
         let (received, error) = await Self.messages(of: socket)
         #expect(received.isEmpty)
-        #expect((error as? LiveKitError)?.message?.hasPrefix("WebSocket protocol violation") == true)
+        #expect((error as? WebSocketError)?.message?.hasPrefix("WebSocket protocol violation") == true)
         try await server.served.wait()
         _ = try await events.teardown.wait()
         #expect(events.teardowns.copy() == 1)
@@ -228,12 +229,12 @@ extension WebSocketLifecycleTests {
     func forbiddenCloseCodeIsNotEchoed(code: UInt16) async throws {
         let server = try FakeWebSocketServer(.frames(FakeWebSocketServer.close(code)))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         try await socket.send(data: Data([0x01]))
         try await server.served.wait()
 
         let (_, error) = await Self.messages(of: socket)
-        #expect((error as? LiveKitError)?.message?.hasPrefix("WebSocket protocol violation") == true)
+        #expect((error as? WebSocketError)?.message?.hasPrefix("WebSocket protocol violation") == true)
         #expect(Self.closeCode(of: error) == nil)
         #expect(server.frames.read { $0.last?.payload } == Data([0x03, 0xEA]))
     }
@@ -245,13 +246,13 @@ extension WebSocketLifecycleTests {
     func invalidTextFailsTheConnection(bytes: [UInt8]) async throws {
         let server = try FakeWebSocketServer(.frames(Data(bytes)))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         try await socket.send(data: Data([0x01]))
         try await server.served.wait()
 
         let (received, error) = await Self.messages(of: socket)
         #expect(received == [Data([0x00])])
-        #expect(((error as? LiveKitError)?.internalError as NSError?)?.code == Int(EPROTO))
+        #expect(((error as? WebSocketError)?.internalError as NSError?)?.code == Int(EPROTO))
         #expect(try await socket.makeAsyncIterator().next() == nil)
         #expect(server.frames.read { $0.last?.payload } == Data([0x03, 0xEF]))
     }
@@ -263,7 +264,7 @@ extension WebSocketLifecycleTests {
         let server = try FakeWebSocketServer(.stalledReadThenClose)
         defer { server.cancel() }
         let events = SocketEvents()
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10, onEvent: events.record)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10, onEvent: events.record)
         try await withThrowingTaskGroup(of: Void.self) { group in
             defer { server.cancel() }
             // More than the loopback socket buffers hold, 4 MB each way: the write cannot finish on its own.
@@ -280,11 +281,11 @@ extension WebSocketLifecycleTests {
     @Test func endOfStreamInsideAFrameFails() async throws {
         let server = try FakeWebSocketServer(.frames(Data([0x82, 0x05, 0x00])))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         try await socket.send(data: Data([0x01]))
 
         let (_, error) = await Self.messages(of: socket)
-        #expect(((error as? LiveKitError)?.internalError as? URLError)?.code == .networkConnectionLost)
+        #expect(((error as? WebSocketError)?.internalError as? URLError)?.code == .networkConnectionLost)
     }
 
     /// The 1 MiB limit counts every fragment of a message.
@@ -294,12 +295,12 @@ extension WebSocketLifecycleTests {
         let fragments = Data([0x02] + length) + Data(count: half) + Data([0x80] + length) + Data(count: half)
         let server = try FakeWebSocketServer(.frames(fragments))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         try await socket.send(data: Data([0x01]))
 
         let (received, error) = await Self.messages(of: socket)
         #expect(received.isEmpty)
-        #expect(((error as? LiveKitError)?.internalError as NSError?)?.code == Int(EMSGSIZE))
+        #expect(((error as? WebSocketError)?.internalError as NSError?)?.code == Int(EMSGSIZE))
     }
 
     /// A 101 response with the wrong accept key, without `Upgrade: websocket`, with a subprotocol that was not asked
@@ -314,8 +315,8 @@ extension WebSocketLifecycleTests {
     func badUpgradeResponseFails(response: String) async throws {
         let server = try FakeWebSocketServer(.upgradeResponse(head: response))
         defer { server.cancel() }
-        let error = await #expect(throws: LiveKitError.self) {
-            try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let error = await #expect(throws: WebSocketError.self) {
+            try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         }
         #expect((error?.internalError as? URLError)?.code == .badServerResponse)
     }
@@ -329,11 +330,11 @@ extension WebSocketLifecycleTests {
 
     /// The code of the server close frame that `error` carries.
     static func closeCode(of error: Error?) -> UInt16? {
-        ((error as? LiveKitError)?.internalError as? WebSocketClosedByPeer)?.code
+        ((error as? WebSocketError)?.internalError as? WebSocketClosedByPeer)?.code
     }
 
     /// The binary messages read until the sequence ends, and the error it ends with; `pause` runs after each message.
-    static func messages(of socket: LiveKit.WebSocket,
+    static func messages(of socket: WebSocket,
                          pause: () async throws -> Void = {}) async -> (received: [Data], error: Error?)
     {
         var received: [Data] = []

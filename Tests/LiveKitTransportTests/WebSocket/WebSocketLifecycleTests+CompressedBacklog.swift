@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Testing
 
 /// Compressed messages of 1 MiB each that inflate from about 1 KB on the wire: one TCP read carries dozens of them.
@@ -187,7 +188,7 @@ extension WebSocketLifecycleTests {
         let server = try FakeWebSocketServer(.upgradeResponse(head: head, then: CompressedBacklog.frames(payloads) + FakeWebSocketServer.close(1000)))
         defer { server.cancel() }
         let full = AsyncCompleter<Int>(label: "readAheadFull", defaultTimeout: 5)
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10, onEvent: { event in
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10, onEvent: { event in
             if case let .readAheadFull(unread) = event { full.resume(returning: unread) }
         })
 

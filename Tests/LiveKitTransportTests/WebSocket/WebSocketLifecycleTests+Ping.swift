@@ -15,7 +15,8 @@
  */
 
 import Foundation
-@testable import LiveKit
+@testable import LiveKitTransport
+@testable import class LiveKitTransport.WebSocket
 import Network
 import Testing
 
@@ -30,7 +31,7 @@ extension WebSocketLifecycleTests {
         }
         let server = try FakeWebSocketServer(.frames(flood + FakeWebSocketServer.close(1000)))
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10)
         try await socket.send(data: Data([0x01]))
 
         let (_, error) = await Self.messages(of: socket)
@@ -87,12 +88,12 @@ private extension WebSocketLifecycleTests {
     /// and 2.4 MB of messages wait to go out. `heldUp` tells whether some still wait. Returns the client's frames once the
     /// client dropped TCP. A backlog too small to hold up the first pong fails the pong order; a backlog too large to
     /// drain within `closeWait` loses our close frame, and `clientGone` throws.
-    static func withWritesHeldUp(_ body: (FakeWebSocketServer, LiveKit.WebSocket, _ heldUp: @escaping () -> Bool) async throws -> Void)
+    static func withWritesHeldUp(_ body: (FakeWebSocketServer, WebSocket, _ heldUp: @escaping () -> Bool) async throws -> Void)
         async throws -> [FakeWebSocketServer.ClientFrame]
     {
         let server = try FakeWebSocketServer(.upgradeOnly)
         defer { server.cancel() }
-        let socket = try await LiveKit.WebSocket(url: server.url(), headers: [], timeoutInterval: 10, closeWait: 10)
+        let socket = try await WebSocket(url: server.url(), headers: [], timeoutInterval: 10, closeWait: 10)
         let messages = 40, started = StateSync(0), written = StateSync(0)
         try await withThrowingTaskGroup(of: Void.self) { group in
             for _ in 0 ..< messages {
@@ -116,8 +117,8 @@ private extension WebSocketLifecycleTests {
 
     /// The server sends a ping and a message with its index; the message comes out once the client has read the ping,
     /// so each ping is a read of its own.
-    static func ping(_ index: UInt8, from server: FakeWebSocketServer, to socket: LiveKit.WebSocket) async throws {
-        let connection = try #require(server.connections.first)
+    static func ping(_ index: UInt8, from server: FakeWebSocketServer, to socket: WebSocket) async throws {
+        let connection = try #require(server.connections.copy().first)
         connection.send(content: FakeWebSocketServer.frame(0x9, Data([index])) + FakeWebSocketServer.binary([Data([index])]),
                         completion: .contentProcessed { _ in })
         guard case let .data(data)? = try await socket.makeAsyncIterator().next() else {
