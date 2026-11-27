@@ -21,6 +21,18 @@ import Testing
 struct StateSyncTests {
     private final class Storage {}
 
+    @Test func equalWritesAreSilentAndTransitionsStayOrdered() {
+        struct State { var name = "first" }
+        let history = StateSync<[String]>([])
+        let state = StateSync(State()) { new, old in
+            history.mutate { $0.append("\(old.name) → \(new.name)") }
+        }
+        for name in ["first", "second", "second", "first"] {
+            state.set(\.name, to: name)
+        }
+        #expect(history.copy() == ["first → second", "second → first"])
+    }
+
     @Test(.bug("https://github.com/livekit/client-sdk-swift/pull/1191"))
     func snapshotIsSkippedOnlyForOptIn() {
         let state = StateSync(Storage())

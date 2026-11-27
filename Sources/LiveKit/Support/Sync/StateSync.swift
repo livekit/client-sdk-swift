@@ -92,6 +92,16 @@ public final class StateSync<State>: @unchecked Sendable, Loggable {
         }
     }
 
+    /// Compare and commit a single property under the same lock as its observer.
+    func set<Value: Equatable>(_ keyPath: WritableKeyPath<State, Value>, to value: Value) {
+        _lock.sync {
+            guard _state[keyPath: keyPath] != value else { return }
+            let old = _state
+            _state[keyPath: keyPath] = value
+            _onDidMutate?(_state, old)
+        }
+    }
+
     /// Mutates without a snapshot or observer notification, for owners that do not use observers.
     @discardableResult
     func mutateWithoutObservation<Result>(_ block: (inout State) throws -> Result, file: StaticString = #file, line: Int = #line, function: String = #function) rethrows -> Result {
