@@ -46,9 +46,13 @@ import Testing
 ///    that resolves a section by a stale `mid`, so a test that waits on a detach — which some
 ///    builds produce and others do not — silently tests the easy path in one variant and the hard
 ///    path in another.
-/// Serialized: the two intervals each stand up rooms and publish against the same dev server, and
-/// running them concurrently makes them compete for its capacity rather than measuring resubscribe.
-@Suite(.serialized)
+/// Serialized: each interval stands up rooms and publishes against the same dev server, so running
+/// them concurrently would make them compete for its capacity rather than measure resubscribe.
+///
+/// The time limit comes from ``TestLimits/e2e`` rather than a bare `.timeLimit`, which needs iOS 16
+/// while the package deploys to iOS 13. Applied at suite level it bounds each case individually, so
+/// every interval gets the full budget.
+@Suite(.serialized, .tags(.e2e), TestLimits.e2e)
 struct ResubscribeCycleTests {
     /// Counts decoded frames and opts **out** of adaptive stream.
     ///
@@ -175,7 +179,7 @@ struct ResubscribeCycleTests {
         return (publication, captureTask)
     }
 
-    @Test(.timeLimit(.minutes(10)), arguments: ResubscribeCycleTests.intervals)
+    @Test(arguments: ResubscribeCycleTests.intervals)
     func framesResumeOnEveryResubscribe(unsubscribeInterval: TimeInterval) async throws {
         try await TestEnvironment.withRooms([
             RoomTestingOptions(singlePeerConnection: true, canPublish: true),
