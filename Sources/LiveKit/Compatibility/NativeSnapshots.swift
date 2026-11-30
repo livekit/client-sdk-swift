@@ -18,18 +18,34 @@ internal import LiveKitFFI
 
 // Value projections belong to the removable v2 compatibility layer.
 struct NativeTrackPublication: Equatable, Sendable {
-    var sid: String
+    var values: LiveKitFFI.NativePublicationValues
     var participantIdentity: String
-    var name: String
-    var kind: NativeTrackKind
-    var source: NativeTrackSource
-    var isMuted: Bool
-    var simulcasted: Bool
-    var width: UInt32
-    var height: UInt32
-    var mimeType: String
-    var encryptionType: NativeEncryptionType
-    var remote: NativeRemotePublicationState?
+
+    var sid: String {
+        get { values.sid }
+        set { values.sid = newValue }
+    }
+
+    var name: String { values.name }
+    var kind: NativeTrackKind { values.kind }
+    var source: NativeTrackSource { values.source }
+    var isMuted: Bool { values.muted }
+    var simulcasted: Bool { values.simulcasted }
+    var width: UInt32 { values.width }
+    var height: UInt32 { values.height }
+    var mimeType: String { values.mimeType }
+    var encryptionType: NativeEncryptionType { values.encryptionType }
+
+    init(sid: String, participantIdentity: String, name: String, kind: NativeTrackKind,
+         source: NativeTrackSource, isMuted: Bool, simulcasted: Bool, width: UInt32, height: UInt32,
+         mimeType: String, encryptionType: NativeEncryptionType)
+    {
+        values = .init(sid: sid, name: name, kind: kind, source: source, simulcasted: simulcasted,
+                       width: width, height: height, mimeType: mimeType, muted: isMuted,
+                       encryptionType: encryptionType, audioFeatures: [], frameMetadataFeatures: [],
+                       desired: nil, allowed: nil, publishOptions: nil)
+        self.participantIdentity = participantIdentity
+    }
 }
 
 extension NativeTrackPublication {
@@ -37,34 +53,13 @@ extension NativeTrackPublication {
         let ffi = entry.publication
         let snapshot = ffi.observeState().state()
         let values = snapshot.values
-        let track = snapshot.track?.observeState().state().values
-        sid = values.sid
+        self.values = values
         participantIdentity = entry.participant.identity()
-        name = values.name
-        kind = values.kind
-        source = values.source
         // Child state has its own revision; this v2 adapter makes no aggregate atomicity claim.
-        isMuted = ffi.isRemote() ? values.muted : track?.muted ?? values.muted
-        simulcasted = values.simulcasted
-        width = values.width
-        height = values.height
-        mimeType = values.mimeType
-        encryptionType = values.encryptionType
-        remote = values.desired.map { desired in
-            NativeRemotePublicationState(subscriptionStatus: !desired ? .unsubscribed : snapshot.track == nil ? .desired : .subscribed,
-                                         permissionStatus: values.allowed == true ? .allowed : .notAllowed,
-                                         // Native-owned values stay Rust-mediated live queries.
-                                         isEnabled: snapshot.track?.isEnabled() ?? false,
-                                         streamState: track?.streamState)
+        if !ffi.isRemote(), let track = snapshot.track {
+            self.values.muted = track.observeState().state().values.muted
         }
     }
-}
-
-struct NativeRemotePublicationState: Equatable, Sendable {
-    var subscriptionStatus: NativeSubscriptionStatus
-    var permissionStatus: NativePermissionStatus
-    var isEnabled: Bool
-    var streamState: NativeStreamState?
 }
 
 struct NativeRoomState: Equatable, Sendable {

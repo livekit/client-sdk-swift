@@ -26,8 +26,8 @@ struct NativeRoomMappingTests {
                                         lossyDcOptions: .init(bufferedAmountLowThreshold: 0), reliableDcOptions: .init(bufferedAmountLowThreshold: 0),
                                         emptyTimeout: 300, departureTimeout: 20, maxParticipants: 8, creationTime: 1_700_000_000_123,
                                         numPublishers: 1, numParticipants: 2, activeRecording: true)
-        var state = Room.State(connectOptions: ConnectOptions(), roomOptions: RoomOptions())
-        state.apply(roomInfo: nativeRoom)
+        let state = Room()
+        state.applyNativeRoomValues(nativeRoom, includingOrderedValues: true)
         #expect(state.sid == nil)
         #expect(state.creationTime == Date(timeIntervalSince1970: 1_700_000_000.123))
         #expect(state.isRecording)
@@ -40,7 +40,7 @@ struct NativeRoomMappingTests {
         let own = NativeTrackPublication(sid: "TR_alice", participantIdentity: "alice", name: "screen",
                                          kind: .video, source: .screenshare, isMuted: false,
                                          simulcasted: true, width: 1920, height: 1080,
-                                         mimeType: "video/VP8", encryptionType: .gcm, remote: nil)
+                                         mimeType: "video/VP8", encryptionType: .gcm)
         var other = own
         other.participantIdentity = "bob"
         other.sid = "TR_bob"
@@ -57,8 +57,8 @@ struct NativeRoomMappingTests {
         #expect(track.encryptionType == .gcm)
         #expect(track.isSimulcasted)
         #expect(track.dimensions == Dimensions(width: 1920, height: 1080))
-        remote._state.mutate { $0.lastSpokeAt = Date(timeIntervalSince1970: 10) }
-        let historical = remote._state.copy()
+        remote._localState.mutate { $0.lastSpokeAt = Date(timeIntervalSince1970: 10) }
+        let historical = (joinedAt: remote.joinedAt, lastSpokeAt: remote.lastSpokeAt, metadata: remote.metadata)
         var updated = participant
         updated.metadata = "updated"
         updated.attributes = ["custom": "value"]
@@ -69,6 +69,34 @@ struct NativeRoomMappingTests {
         #expect(remote.trackPublications[track.sid] === track && historical.metadata == "")
         room.localParticipant.set(info: updated, publications: [], connectionState: .connected)
         #expect(room.localParticipant.capabilities.isEmpty)
+    }
+
+    @Test
+    func ownedStatePreservesDefaultsEqualityAndReset() async {
+        let room = Room()
+        let participant = Participant(room: room, sid: .init(from: "initial"), identity: .init(from: "initial"))
+        #expect(participant.sid?.stringValue == "initial")
+        #expect(participant.name == nil && participant.metadata == nil && participant.joinedAt == nil)
+        #expect(participant.kind == .unknown && participant.state == .unknown && participant.connectionQuality == .unknown)
+        let info = LiveKitFFI.ParticipantInfo(isEncrypted: false, sid: "PA_a", identity: "a", name: "A", state: .active,
+                                              metadata: "", attributes: [:], speaking: false, audioLevel: 0, connectionQuality: .excellent,
+                                              kind: .standard, kindDetails: [], disconnectReason: .unknownReason, joinedAt: 1000,
+                                              permission: nil, clientProtocol: 99, capabilities: [.packetTrailer])
+        let left = RemoteParticipant(info: info, publications: [], room: room, connectionState: .connected)
+        var other = info
+        other.isEncrypted = true
+        other.clientProtocol = 100
+        let right = RemoteParticipant(info: other, publications: [], room: room, connectionState: .connected)
+        #expect(left == right && left.hash == right.hash)
+        left.setSpeaking(level: 0.5, speaking: true)
+        let spoke = left.lastSpokeAt
+        left.setSpeaking(level: 0.6, speaking: true)
+        #expect(left.lastSpokeAt == spoke && spoke != nil && left != right)
+        other.joinedAt = 0
+        left.set(info: other, publications: [], connectionState: .connected)
+        #expect(left.joinedAt == Date(timeIntervalSince1970: 1) && left.isSpeaking)
+        await left.cleanUp(notify: false)
+        #expect(left.sid == nil && left.identity == nil && left.metadata == nil && left.lastSpokeAt == nil)
     }
 
     @Test(arguments: [(NativeDisconnectReason.clientInitiated, LiveKitErrorType.cancelled), (.duplicateIdentity, .duplicateIdentity),

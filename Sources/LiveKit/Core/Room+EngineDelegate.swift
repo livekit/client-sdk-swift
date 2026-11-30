@@ -17,7 +17,7 @@
 import Foundation
 
 extension Room {
-    func engine(_: Room, didMutateState state: Room.State, oldState: Room.State) {
+    func engine(_: Room, didMutateState state: Room.LocalState, oldState: Room.LocalState) {
         if state.connectionState != oldState.connectionState {
             // connectionState did update
 
@@ -56,11 +56,7 @@ extension Room {
         let participants: [Participant] = [localParticipant] + Array(_state.remoteParticipants.values)
         for participant in participants {
             let level = speakers.first { $0.participant === participant }?.level
-            participant._state.mutate {
-                if level != nil, !$0.isSpeaking { $0.lastSpokeAt = Date() }
-                $0.audioLevel = level ?? 0
-                $0.isSpeaking = level != nil
-            }
+            participant.setSpeaking(level: level ?? 0, speaking: level != nil)
         }
         let activeSpeakers = speakers.map(\.participant)
         _state.mutate { $0.activeSpeakers = activeSpeakers }

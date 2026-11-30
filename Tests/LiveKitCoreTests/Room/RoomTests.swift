@@ -109,7 +109,7 @@ private struct WeakRoomRefs: @unchecked Sendable {
     weak var activeParticipantCompleters: CompleterMapActor<Void>?
     weak var localParticipant: LocalParticipant?
     var remoteParticipantChecks: [() -> Bool] = []
-    weak var state: StateSync<Room.State>?
+    weak var state: StateSync<Room.LocalState>?
     weak var room: Room?
 
     mutating func capture(from room: Room) async {

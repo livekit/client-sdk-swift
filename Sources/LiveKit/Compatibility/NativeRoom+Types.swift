@@ -209,3 +209,25 @@ extension NativeRoomDriver {
         return snapshot
     }
 }
+
+extension NativeConnectionQuality {
+    var lkType: ConnectionQuality {
+        switch self {
+        case .excellent: .excellent
+        case .good: .good
+        case .poor: .poor
+        case .lost: .lost
+        @unknown default: .unknown
+        }
+    }
+}
+
+extension LiveKitFFI.ClientCapability {
+    var lkType: ClientCapability? {
+        switch self {
+        case .packetTrailer: .packetTrailer
+        case .compressionDeflateRaw: .compressionDeflateRaw
+        default: nil
+        }
+    }
+}

@@ -25,7 +25,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
     /// Names are the stable identifier: a track's SID rotates when the publisher republishes
     /// after a full reconnect (the track object itself survives).
     public var dataTracks: [String: RemoteDataTrack] {
-        _state.dataTracks.reduce(into: [:]) { $0[$1.name] = $1 }
+        _localState.dataTracks.reduce(into: [:]) { $0[$1.name] = $1 }
     }
 
     init(info: LiveKitFFI.ParticipantInfo, publications: [NativeTrackPublication], room: Room, connectionState: ConnectionState) {
@@ -37,7 +37,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
     /// so it stays race-free while the track's SID is being reassigned by the manager.
     @discardableResult
     func addDataTrack(_ track: RemoteDataTrack) -> Bool {
-        _state.mutate {
+        _localState.mutate {
             guard !$0.dataTracks.contains(where: { $0 === track }) else { return false }
             $0.dataTracks.append(track)
             return true
@@ -47,8 +47,8 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
     @discardableResult
     func removeDataTrack(sid: DataTrack.Sid) -> RemoteDataTrack? {
         // `info` crosses the FFI boundary, so resolve the track before taking the state lock.
-        guard let track = _state.dataTracks.first(where: { $0.info.sid == sid }) else { return nil }
-        return _state.mutate {
+        guard let track = _localState.dataTracks.first(where: { $0.info.sid == sid }) else { return nil }
+        return _localState.mutate {
             guard let index = $0.dataTracks.firstIndex(where: { $0 === track }) else { return nil }
             return $0.dataTracks.remove(at: index)
         }
@@ -58,7 +58,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
     /// full reconnect recreates participants, but the data track subsystem keeps its tracks and
     /// re-attaches them, so they were never really unpublished.
     func detachDataTracks() {
-        _state.mutate { $0.dataTracks = [] }
+        _localState.mutate { $0.dataTracks = [] }
     }
 
     override func set(info: LiveKitFFI.ParticipantInfo, publications: [NativeTrackPublication], connectionState: ConnectionState) {
@@ -69,7 +69,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
 
         for trackInfo in publications where trackInfo.participantIdentity == info.identity {
             let trackSid = Track.Sid(from: trackInfo.sid)
-            var publication = _state.trackPublications[trackSid] as? RemoteTrackPublication
+            var publication = _localState.trackPublications[trackSid] as? RemoteTrackPublication
             if publication == nil {
                 publication = RemoteTrackPublication(info: trackInfo, participant: self)
                 newTrackPublications[trackSid] = publication
@@ -96,7 +96,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
             }
         }
 
-        let unpublishRemoteTrackPublications = _state.trackPublications.values
+        let unpublishRemoteTrackPublications = _localState.trackPublications.values
             .filter { validTrackPublications[$0.sid] == nil }
             .compactMap { $0 as? RemoteTrackPublication }
 
@@ -113,7 +113,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
 
     override public func unpublishAll(notify _notify: Bool = true) async {
         // Build a list of Publications
-        let publications = _state.trackPublications.values.compactMap { $0 as? RemoteTrackPublication }
+        let publications = _localState.trackPublications.values.compactMap { $0 as? RemoteTrackPublication }
         for publication in publications {
             do {
                 try await unpublish(publication: publication, notify: _notify)
@@ -124,7 +124,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
 
         // Data tracks: on disconnect the participant is removed before the async manager callback
         // arrives, so it can't route the unpublish — clear them here, mirroring the media path.
-        let dataTracks = _state.mutate { state in
+        let dataTracks = _localState.mutate { state in
             let tracks = state.dataTracks
             state.dataTracks = []
             return tracks
@@ -155,7 +155,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         }
 
         // Remove the publication
-        _state.mutate { $0.trackPublications.removeValue(forKey: publication.sid) }
+        _localState.mutate { $0.trackPublications.removeValue(forKey: publication.sid) }
 
         // Continue if the publication has a track
         guard let track = publication.track else {

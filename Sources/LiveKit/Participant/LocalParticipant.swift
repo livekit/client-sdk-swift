@@ -53,7 +53,7 @@ public class LocalParticipant: Participant, @unchecked Sendable {
 
     override public func unpublishAll(notify _notify: Bool = true) async {
         // Build a list of Publications
-        let publications = _state.trackPublications.values.compactMap { $0 as? LocalTrackPublication }
+        let publications = _localState.trackPublications.values.compactMap { $0 as? LocalTrackPublication }
         for publication in publications {
             do {
                 try await unpublish(publication: publication, notify: _notify)
@@ -100,13 +100,13 @@ public class LocalParticipant: Participant, @unchecked Sendable {
                 $0.publishState = .unpublished
                 if stopTrack, room._state.roomOptions.stopLocalTrackOnUnpublish { $0.trackState = .stopped }
             }
-            _state.mutate { $0.trackPublications.removeValue(forKey: publication.sid) }
+            _localState.mutate { $0.trackPublications.removeValue(forKey: publication.sid) }
             await _notifyDidUnpublish()
             return
         }
 
         // Remove the publication
-        _state.mutate { $0.trackPublications.removeValue(forKey: publication.sid) }
+        _localState.mutate { $0.trackPublications.removeValue(forKey: publication.sid) }
 
         // If track is nil, only notify unpublish and return
         guard let track = publication.track as? LocalTrack else {
@@ -137,7 +137,7 @@ public class LocalParticipant: Participant, @unchecked Sendable {
         let room = try requireRoom()
         let options = options ?? room._state.roomOptions.defaultDataPublishOptions
 
-        guard _state.identity != nil else {
+        guard identity != nil else {
             throw LiveKitError(.invalidState, message: "identity is nil")
         }
         let session = try room.requireNativeRoom(forEncryptedPayload: true)
@@ -214,7 +214,7 @@ public class LocalParticipant: Participant, @unchecked Sendable {
     public func set(metadata: String) async throws {
         let room = try requireRoom()
         do { try await room.requireNativeRoom().setMetadata(metadata: metadata) } catch { throw LiveKitError.mappingNative(error) }
-        _state.mutate { $0.metadata = metadata }
+        _localState.mutate { _ in _state.mutate { $0?.metadata = metadata } }
     }
 
     /// Sets and updates the name of the local participant.
@@ -223,13 +223,16 @@ public class LocalParticipant: Participant, @unchecked Sendable {
     public func set(name: String) async throws {
         let room = try requireRoom()
         do { try await room.requireNativeRoom().setName(name: name) } catch { throw LiveKitError.mappingNative(error) }
-        _state.mutate { $0.name = name }
+        _localState.mutate { _ in _state.mutate { $0?.name = name } }
     }
 
     public func set(attributes: [String: String]) async throws {
         let room = try requireRoom()
         do { try await room.requireNativeRoom().setAttributes(attributes: attributes) } catch { throw LiveKitError.mappingNative(error) }
-        _state.mutate { $0.attributes = attributes }
+        _localState.mutate { local in
+            local.agentAttributesNeedUpdate = true
+            _state.mutate { $0?.attributes = attributes }
+        }
     }
 
     override func set(info: LiveKitFFI.ParticipantInfo, publications: [NativeTrackPublication], connectionState: ConnectionState) {

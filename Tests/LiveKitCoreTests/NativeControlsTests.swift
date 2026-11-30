@@ -105,7 +105,7 @@ extension NativeRoomTests {
     private func checkQualityRequests(sender: Room, receiver: Room) async throws {
         let remote = try #require(receiver.remoteParticipants.values.first?.videoTracks.first as? RemoteTrackPublication)
         try await remote.set(videoQuality: .medium)
-        #expect(remote._state.trackSettings.videoQuality == .medium)
+        #expect(remote._localState.trackSettings.videoQuality == .medium)
         await #expect(throws: LiveKitError.self) { try await remote.set(preferredFPS: 15) }
 
         // A failed native request keeps the previous local value, so a later request is not skipped.
@@ -117,9 +117,9 @@ extension NativeRoomTests {
         receiver.nativeRoom.mutate { $0 = closed }
         await #expect(throws: LiveKitError.self) { try await remote.set(videoQuality: .high) }
         receiver.nativeRoom.mutate { $0 = live }
-        #expect(remote._state.trackSettings.videoQuality == .medium)
+        #expect(remote._localState.trackSettings.videoQuality == .medium)
         try await remote.set(videoQuality: .high)
-        #expect(remote._state.trackSettings.videoQuality == .high)
+        #expect(remote._localState.trackSettings.videoQuality == .high)
 
         // The native command is video-only and rejects audio, so success shows audio never reaches it.
         let audio = await LocalAudioTrack.createTrack(reportStatistics: false)
@@ -129,6 +129,6 @@ extension NativeRoomTests {
         try await eventually { receiver.remoteParticipants.values.first?.audioTracks.first?.track != nil }
         let remoteAudio = try #require(receiver.remoteParticipants.values.first?.audioTracks.first as? RemoteTrackPublication)
         try await remoteAudio.set(videoQuality: .high)
-        #expect(remoteAudio._state.trackSettings.videoQuality == .high)
+        #expect(remoteAudio._localState.trackSettings.videoQuality == .high)
     }
 }

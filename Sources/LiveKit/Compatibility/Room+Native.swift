@@ -20,19 +20,36 @@ import Foundation
 extension Room {
     @nonobjc func applyNativeRoomValues(_ info: NativeRoomInfo?, includingOrderedValues: Bool = false) {
         guard let info else { return }
-        // Only the observation loop writes latest room values. Ordered metadata and
-        // recording delegates are driven separately by the event cursor.
-        // These fields have one writer on NativeRoomDriver. Compare the applied
-        // content, including empty/zero merge rules, before scheduling notifications.
-        let changed = _state.read { state in
-            var next = state
-            next.apply(roomInfo: info, includingOrderedValues: includingOrderedValues)
-            return (state.sid, state.name, state.numParticipants, state.numPublishers, state.maxParticipants, state.creationTime)
-                != (next.sid, next.name, next.numParticipants, next.numPublishers, next.maxParticipants, next.creationTime)
-                || (includingOrderedValues && (state.metadata != next.metadata || state.isRecording != next.isRecording))
+        let changed = _nativeState.read { current in
+            let old = current.room
+            return (info.sid?.isEmpty == false && info.sid != old?.sid)
+                || (!info.name.isEmpty && info.name != old?.name)
+                || info.numParticipants != (old?.numParticipants ?? 0)
+                || info.numPublishers != (old?.numPublishers ?? 0)
+                || (info.maxParticipants != 0 && info.maxParticipants != old?.maxParticipants)
+                || (info.creationTime != 0 && info.creationTime != old?.creationTime)
         }
-        guard changed else { return }
-        _state.mutate { $0.apply(roomInfo: info, includingOrderedValues: includingOrderedValues) }
+        guard changed || (includingOrderedValues && (metadata != info.metadata || isRecording != info.activeRecording)) else { return }
+        _state.mutate { local in
+            if includingOrderedValues {
+                local.metadata = info.metadata
+                local.isRecording = info.activeRecording
+            }
+            _nativeState.mutate { current in
+                let old = current
+                var next = info
+                if next.sid?.isEmpty != false { next.sid = current.room?.sid }
+                if next.name.isEmpty { next.name = current.room?.name ?? "" }
+                if next.maxParticipants == 0 { next.maxParticipants = current.room?.maxParticipants ?? 0 }
+                if next.creationTime == 0 { next.creationTime = current.room?.creationTime ?? 0 }
+                if !includingOrderedValues {
+                    next.metadata = current.room?.metadata ?? ""
+                    next.activeRecording = current.room?.activeRecording ?? false
+                }
+                current.room = next
+                nativeValuesDidChange(current, from: old)
+            }
+        }
     }
 
     @nonobjc func applyNativeRoomEventValues(_ info: NativeRoomInfo) {
@@ -87,7 +104,7 @@ extension Room {
         if let session = nativeRoom.copy() {
             let sids = Set(snapshot.dataTracks.map(\.info.sid))
             for participant in remoteParticipants.values {
-                for track in participant._state.dataTracks where !sids.contains(track.info.sid.stringValue) {
+                for track in participant._localState.dataTracks where !sids.contains(track.info.sid.stringValue) {
                     nativeDataTrackUnpublished(sid: track.info.sid.stringValue, identity: track.publisherIdentity.stringValue)
                 }
             }
@@ -101,24 +118,13 @@ extension Room {
 
     private func applyNativeParticipant(_ info: LiveKitFFI.ParticipantInfo, to participant: Participant, publications: [NativeTrackPublication]) {
         participant.set(info: info, publications: publications, connectionState: connectionState)
-        participant._state.mutate {
-            if info.speaking, !$0.isSpeaking { $0.lastSpokeAt = Date() }
-            $0.isSpeaking = info.speaking
-            $0.audioLevel = info.audioLevel
-            switch info.connectionQuality {
-            case .excellent: $0.connectionQuality = .excellent
-            case .good: $0.connectionQuality = .good
-            case .poor: $0.connectionQuality = .poor
-            case .lost: $0.connectionQuality = .lost
-            @unknown default: $0.connectionQuality = .unknown
-            }
-        }
+        participant.setSpeaking(level: info.audioLevel, speaking: info.speaking, quality: info.connectionQuality)
     }
 
     func nativeDataTrackPublished(_ native: LiveKitFFI.RemoteDataTrack, identity: String) {
         guard let participant = remoteParticipants[Participant.Identity(from: identity)] else { return }
         let sid = native.info().sid
-        guard !participant._state.dataTracks.contains(where: { $0.info.sid.stringValue == sid }) else { return }
+        guard !participant._localState.dataTracks.contains(where: { $0.info.sid.stringValue == sid }) else { return }
         let track = RemoteDataTrack(native)
         guard participant.addDataTrack(track) else { return }
         participant.delegates.notify { $0.participant?(participant, didPublishDataTrack: track) }

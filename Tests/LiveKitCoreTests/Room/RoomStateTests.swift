@@ -44,11 +44,10 @@ struct RoomStateTests {
                   expectedSid: "RM_new", expectedName: "new"),
     ])
     func applyMergesSidAndName(_ c: ApplyCase) {
-        var state = makeState()
-        if let sid = c.initialSid { state.sid = Room.Sid(from: sid) }
-        state.name = c.initialName
+        let state = Room()
+        state.applyNativeRoomValues(info(sid: c.initialSid, name: c.initialName ?? ""))
 
-        state.apply(roomInfo: info(sid: c.infoSid, name: c.infoName))
+        state.applyNativeRoomValues(info(sid: c.infoSid, name: c.infoName))
 
         #expect(state.sid?.stringValue == c.expectedSid)
         #expect(state.name == c.expectedName)
@@ -56,11 +55,13 @@ struct RoomStateTests {
 
     /// `apply(roomInfo:)` preserves existing `maxParticipants` and `creationTime` when info reports zero.
     @Test func applyPreservesMaxParticipantsAndCreationTimeOnZero() {
-        var state = makeState()
-        state.maxParticipants = 50
-        state.creationTime = Date(timeIntervalSince1970: 1000)
+        let state = Room()
+        var initial = info()
+        initial.maxParticipants = 50
+        initial.creationTime = 1_000_000
+        state.applyNativeRoomValues(initial)
 
-        state.apply(roomInfo: info())
+        state.applyNativeRoomValues(info())
 
         #expect(state.maxParticipants == 50)
         #expect(state.creationTime == Date(timeIntervalSince1970: 1000))
@@ -72,12 +73,12 @@ struct RoomStateTests {
     @Test func joinWithEmptySidThenRoomUpdatePopulatesSid() async throws {
         let room = Room()
 
-        room._state.mutate { $0.apply(roomInfo: info(sid: "", name: "my-room")) }
+        room.applyNativeRoomValues(info(sid: "", name: "my-room"))
 
         #expect(room.sid == nil)
         #expect(room.name == "my-room")
 
-        room._state.mutate { $0.apply(roomInfo: info(sid: "RM_delivered_later", name: "my-room")) }
+        room.applyNativeRoomValues(info(sid: "RM_delivered_later", name: "my-room"))
 
         let awaited = try await room.sid()
         #expect(awaited.stringValue == "RM_delivered_later")
@@ -86,7 +87,7 @@ struct RoomStateTests {
     @Test func joinWithSidResolvesAwaitedSid() async throws {
         let room = Room()
 
-        room._state.mutate { $0.apply(roomInfo: info(sid: "RM_from_join")) }
+        room.applyNativeRoomValues(info(sid: "RM_from_join"))
 
         let awaited = try await room.sid()
         #expect(awaited.stringValue == "RM_from_join")
@@ -95,17 +96,13 @@ struct RoomStateTests {
     @Test func roomUpdateWithEmptySidDoesNotClearExistingSid() {
         let room = Room()
 
-        room._state.mutate { $0.apply(roomInfo: info(sid: "RM_initial")) }
-        room._state.mutate { $0.apply(roomInfo: info(sid: "")) }
+        room.applyNativeRoomValues(info(sid: "RM_initial"))
+        room.applyNativeRoomValues(info(sid: ""))
 
         #expect(room.sid?.stringValue == "RM_initial")
     }
 
     // MARK: - Helpers
-
-    private func makeState() -> Room.State {
-        Room.State(connectOptions: ConnectOptions(), roomOptions: RoomOptions())
-    }
 
     private func info(sid: String? = nil, name: String = "") -> NativeRoomInfo {
         NativeRoomInfo(sid: sid, name: name, metadata: "", state: .connected,

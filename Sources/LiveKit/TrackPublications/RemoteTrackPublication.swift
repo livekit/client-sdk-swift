@@ -28,11 +28,11 @@ public enum SubscriptionState: Int, Codable {
 public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     // MARK: - Public
 
-    public var isSubscriptionAllowed: Bool { _state.isSubscriptionAllowed }
+    public var isSubscriptionAllowed: Bool { _localState.isSubscriptionAllowed }
 
-    public var isEnabled: Bool { _state.trackSettings.isEnabled }
+    public var isEnabled: Bool { _localState.trackSettings.isEnabled }
 
-    override public var isMuted: Bool { track?.isMuted ?? _state.isMetadataMuted }
+    override public var isMuted: Bool { track?.isMuted ?? _localState.isMetadataMuted }
 
     // MARK: - Private
 
@@ -48,11 +48,11 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
 
     override public var isSubscribed: Bool {
         if !isSubscriptionAllowed { return false }
-        return _state.isSubscribePreferred != false && super.isSubscribed
+        return _localState.isSubscribePreferred != false && super.isSubscribed
     }
 
     var isDesired: Bool {
-        _state.isSubscribePreferred != false
+        _localState.isSubscribePreferred != false
     }
 
     public var subscriptionState: SubscriptionState {
@@ -71,7 +71,7 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
             let native = try room.requireNativeRoom().publication(identity: identity.stringValue, sid: sid.stringValue)
             try await native.setSubscribed(subscribed: newValue)
         } catch { throw LiveKitError.mappingNative(error) }
-        _state.mutate { $0.isSubscribePreferred = newValue }
+        _localState.mutate { $0.isSubscribePreferred = newValue }
     }
 
     // swiftformat:enable unusedArguments
@@ -81,7 +81,7 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     /// This is useful when the participant is off screen, you may disable streaming down their video to reduce bandwidth requirements.
     public func set(enabled newValue: Bool) async throws {
         // No-op if already the desired value
-        let trackSettings = _state.trackSettings
+        let trackSettings = _localState.trackSettings
         guard trackSettings.isEnabled != newValue else { return }
 
         try await checkUserCanModifyTrackSettings()
@@ -94,7 +94,7 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     /// Set preferred video FPS for this track.
     public func set(preferredFPS newValue: UInt) async throws {
         // No-op if already the desired value
-        let trackSettings = _state.trackSettings
+        let trackSettings = _localState.trackSettings
         guard trackSettings.preferredFPS != newValue else { return }
 
         try await checkUserCanModifyTrackSettings()
@@ -110,7 +110,7 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     /// Use ``RemoteTrackPublication/set(videoQuality:)`` to explicitly set layer instead.
     public func set(preferredDimensions newValue: Dimensions) async throws {
         // No-op if already the desired value
-        let trackSettings = _state.trackSettings
+        let trackSettings = _localState.trackSettings
         guard trackSettings.dimensions != newValue else { return }
 
         try await checkUserCanModifyTrackSettings()
@@ -129,7 +129,7 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     ///   The native core ignores it for a track that is not simulcast.
     public func set(videoQuality newValue: VideoQuality) async throws {
         // No-op if already the desired value
-        let trackSettings = _state.trackSettings
+        let trackSettings = _localState.trackSettings
         guard trackSettings.videoQuality != newValue else { return }
 
         try await checkUserCanModifyTrackSettings()
@@ -158,7 +158,7 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
                 // reset track settings, track is initially disabled only if adaptive stream and is a video track
                 resetTrackSettings()
 
-                log("[adaptiveStream] did reset trackSettings: \(_state.trackSettings), kind: \(newValue.kind)")
+                log("[adaptiveStream] did reset trackSettings: \(_localState.trackSettings), kind: \(newValue.kind)")
 
                 // start adaptiveStream timer only if it's a video track
                 if isAdaptiveStreamEnabled {
@@ -170,7 +170,7 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
 
                 // if new Track has been set to this RemoteTrackPublication,
                 // update the Track's muted state from the latest info.
-                newValue.set(muted: _state.isMetadataMuted,
+                newValue.set(muted: _localState.isMetadataMuted,
                              notify: false)
             }
 
@@ -217,14 +217,14 @@ private extension RemoteTrackPublication {
 
 extension RemoteTrackPublication {
     func set(metadataMuted newValue: Bool) {
-        guard _state.isMetadataMuted != newValue else { return }
+        guard _localState.isMetadataMuted != newValue else { return }
 
         guard let participant, let room = participant._room else {
             log("Participant is nil", .warning)
             return
         }
 
-        _state.mutate { $0.isMetadataMuted = newValue }
+        _localState.mutate { $0.isMetadataMuted = newValue }
 
         // if track exists, track will emit the following events
         if track == nil {
@@ -238,8 +238,8 @@ extension RemoteTrackPublication {
     }
 
     func set(subscriptionAllowed newValue: Bool) {
-        guard _state.isSubscriptionAllowed != newValue else { return }
-        _state.mutate { $0.isSubscriptionAllowed = newValue }
+        guard _localState.isSubscriptionAllowed != newValue else { return }
+        _localState.mutate { $0.isSubscriptionAllowed = newValue }
 
         guard let participant = participant as? RemoteParticipant, let room = participant._room else { return }
         participant.delegates.notify(label: { "participant.didUpdate permission: \(newValue)" }) {
@@ -258,12 +258,12 @@ extension RemoteTrackPublication {
     func resetTrackSettings() {
         // track is initially disabled when adaptive stream is enabled
         let initiallyEnabled = !isAdaptiveStreamEnabled
-        _state.mutate { $0.trackSettings = TrackSettings(enabled: initiallyEnabled) }
+        _localState.mutate { $0.trackSettings = TrackSettings(enabled: initiallyEnabled) }
     }
 
     // attempt to send track settings
     func send(trackSettings settings: TrackSettings) async throws {
-        let previous = _state.trackSettings
+        let previous = _localState.trackSettings
         guard settings.preferredFPS == previous.preferredFPS else {
             throw LiveKitError(.invalidParameter, message: "Native preferred FPS control is not exported")
         }
@@ -283,7 +283,7 @@ extension RemoteTrackPublication {
                 try await native.setEnabled(enabled: settings.isEnabled)
             }
         } catch { throw LiveKitError.mappingNative(error) }
-        _state.mutate { $0.trackSettings = settings }
+        _localState.mutate { $0.trackSettings = settings }
     }
 }
 
@@ -338,20 +338,20 @@ extension RemoteTrackPublication {
                                     height: Int32(ceil(maxSize.height)))
         }
 
-        let newSettings = _state.trackSettings.copyWith(
+        let newSettings = _localState.trackSettings.copyWith(
             isEnabled: .value(isEnabled),
             dimensions: .value(dimensions),
         )
 
-        guard _state.trackSettings != newSettings else {
+        guard _localState.trackSettings != newSettings else {
             // no settings updated
             return
         }
 
         // keep old settings
-        let oldSettings = _state.trackSettings
+        let oldSettings = _localState.trackSettings
         // update state
-        _state.mutate { $0.trackSettings = newSettings }
+        _localState.mutate { $0.trackSettings = newSettings }
 
         // log when flipping from enabled -> disabled
         if oldSettings.isEnabled, !newSettings.isEnabled {
@@ -368,7 +368,7 @@ extension RemoteTrackPublication {
             try await send(trackSettings: newSettings)
         } catch {
             // Revert to old settings on failure
-            _state.mutate { $0.trackSettings = oldSettings }
+            _localState.mutate { $0.trackSettings = oldSettings }
             log("[adaptiveStream] failed to send trackSettings, sid: \(sid) error: \(error)", .error)
         }
     }

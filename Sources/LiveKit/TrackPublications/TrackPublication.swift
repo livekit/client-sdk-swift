@@ -22,31 +22,31 @@ import Foundation
 public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, Loggable {
     // MARK: - Public properties
 
-    public var sid: Track.Sid { _state.sid }
+    public var sid: Track.Sid { _localState.sid }
 
-    public var kind: Track.Kind { _state.kind }
+    public var kind: Track.Kind { _localState.kind }
 
-    public var source: Track.Source { _state.source }
+    public var source: Track.Source { _localState.source }
 
     public var name: String { _state.name }
 
-    public var track: Track? { _state.track }
+    public var track: Track? { _localState.track }
 
     public var isMuted: Bool { track?._state.isMuted ?? false }
 
-    public var streamState: StreamState { _state.streamState }
+    public var streamState: StreamState { _localState.streamState }
 
     /// video-only
-    public var dimensions: Dimensions? { _state.dimensions }
+    public var dimensions: Dimensions? { _localState.dimensions }
 
-    public var isSimulcasted: Bool { _state.isSimulcasted }
+    public var isSimulcasted: Bool { _state.simulcasted }
 
     /// MIME type of the ``Track``.
     public var mimeType: String { _state.mimeType }
 
-    public var isSubscribed: Bool { _state.track != nil }
+    public var isSubscribed: Bool { _localState.track != nil }
 
-    public var encryptionType: EncryptionType { _state.encryptionType }
+    public var encryptionType: EncryptionType { _localState.encryptionType }
 
     // MARK: - Internal
 
@@ -55,15 +55,12 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
     /// Reference to the ``Participant`` this publication belongs to.
     weak var participant: Participant?
 
-    struct State: Equatable, Hashable {
+    struct LocalState: Equatable, Hashable {
         let sid: Track.Sid
         let kind: Track.Kind
         let source: Track.Source
 
         var track: Track?
-        var name: String
-        var mimeType: String
-        var isSimulcasted: Bool = false
         var dimensions: Dimensions?
         // subscription permission
         var isSubscriptionAllowed = true
@@ -80,16 +77,17 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         var encryptionType: EncryptionType = .none
     }
 
+    typealias State = LiveKitFFI.NativePublicationValues
+
     let _state: StateSync<State>
+    let _localState: StateSync<LocalState>
 
     init(info: NativeTrackPublication, participant: Participant) {
-        _state = StateSync(State(
+        _state = StateSync(info.values)
+        _localState = StateSync(LocalState(
             sid: Track.Sid(from: info.sid),
             kind: info.kind == .audio ? .audio : .video,
             source: info.source.lkType,
-            name: info.name,
-            mimeType: info.mimeType,
-            isSimulcasted: info.simulcasted,
             dimensions: info.kind == .video ? Dimensions(width: Int32(info.width), height: Int32(info.height)) : nil,
             isMetadataMuted: info.isMuted,
             encryptionType: info.encryptionType.lkType,
@@ -100,7 +98,7 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         super.init()
 
         // trigger events when state mutates
-        _state.onDidMutate = { [weak self] newState, oldState in
+        _localState.onDidMutate = { [weak self] newState, oldState in
             guard let self else { return }
 
             if newState.streamState != oldState.streamState,
@@ -139,11 +137,10 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
     }
 
     func updateFromInfo(info: NativeTrackPublication) {
-        _state.mutate {
-            $0.name = info.name
-            $0.isSimulcasted = info.simulcasted
-            $0.mimeType = info.mimeType
-            $0.dimensions = info.kind == .video ? Dimensions(width: Int32(info.width), height: Int32(info.height)) : nil
+        // Keep the local lock outermost, also when taking an equality snapshot.
+        _localState.mutate { local in
+            local.dimensions = info.kind == .video ? Dimensions(width: Int32(info.width), height: Int32(info.height)) : nil
+            _state.mutate { $0 = info.values }
         }
     }
 
@@ -159,7 +156,7 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         track?.remove(delegate: self)
         newValue?.add(delegate: self)
 
-        _state.mutate { $0.track = newValue }
+        _localState.mutate { $0.track = newValue }
 
         return oldValue
     }

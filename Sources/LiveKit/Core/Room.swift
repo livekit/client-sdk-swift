@@ -34,14 +34,14 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
     // MARK: - Public
 
     /// Server assigned id of the Room.
-    public var sid: Sid? { _state.sid }
+    public var sid: Sid? { _nativeState.read { $0.room?.sid.flatMap { $0.isEmpty ? nil : Sid(from: $0) } } }
 
     /// Server assigned id of the Room. *async* version of ``Room/sid``.
     public func sid() async throws -> Sid {
         try await _sidCompleter.wait()
     }
 
-    public var name: String? { _state.name }
+    public var name: String? { _nativeState.read { $0.room.flatMap { $0.name.isEmpty ? nil : $0.name } } }
 
     /// Room's metadata.
     public var metadata: String? { _state.metadata }
@@ -59,16 +59,16 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
     public var activeSpeakers: [Participant] { _state.activeSpeakers }
 
-    public var creationTime: Date? { _state.creationTime }
+    public var creationTime: Date? { _nativeState.read { $0.room.flatMap { $0.creationTime == 0 ? nil : Date(timeIntervalSince1970: Double($0.creationTime) / 1000) } } }
 
     /// If the current room has a participant with `recorder:true` in its JWT grant.
     public var isRecording: Bool { _state.isRecording }
 
-    public var maxParticipants: Int { _state.maxParticipants }
+    public var maxParticipants: Int { _nativeState.read { Int($0.room?.maxParticipants ?? 0) } }
 
-    public var participantCount: Int { _state.numParticipants }
+    public var participantCount: Int { _nativeState.read { Int($0.room?.numParticipants ?? 0) } }
 
-    public var publishersCount: Int { _state.numPublishers }
+    public var publishersCount: Int { _nativeState.read { Int($0.room?.numPublishers ?? 0) } }
 
     /// User-provided URL.
     public var url: String? { _state.providedUrl?.absoluteString }
@@ -150,24 +150,15 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
     // MARK: - State
 
-    struct State: Equatable {
+    struct LocalState: Equatable {
+        var metadata: String?
+        var isRecording = false
         // Options
         var connectOptions: ConnectOptions
         var roomOptions: RoomOptions
 
-        var sid: Sid?
-        var name: String?
-        var metadata: String?
-
         var remoteParticipants = [Participant.Identity: RemoteParticipant]()
         var activeSpeakers = [Participant]()
-
-        var creationTime: Date?
-        var isRecording: Bool = false
-
-        var maxParticipants: Int = 0
-        var numParticipants: Int = 0
-        var numPublishers: Int = 0
 
         // Engine
         var providedUrl: URL?
@@ -178,34 +169,6 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
         // Timing
         var connectSpan: Span?
-
-        // Server can deliver `sid` / `name` in a later `RoomUpdate` (e.g. when the
-        // initial `JoinResponse.room.sid` is empty). Don't overwrite a known value
-        // with an empty one, otherwise `Room.sid()` resolves with an empty SID and
-        // never updates.
-        mutating func apply(roomInfo: NativeRoomInfo, includingOrderedValues: Bool = true) {
-            if let roomSid = roomInfo.sid, !roomSid.isEmpty {
-                sid = Room.Sid(from: roomSid)
-            }
-            if !roomInfo.name.isEmpty {
-                name = roomInfo.name
-            }
-
-            if includingOrderedValues {
-                metadata = roomInfo.metadata
-                isRecording = roomInfo.activeRecording
-            }
-            numParticipants = Int(roomInfo.numParticipants)
-            numPublishers = Int(roomInfo.numPublishers)
-
-            if roomInfo.maxParticipants != 0 {
-                maxParticipants = Int(roomInfo.maxParticipants)
-            }
-
-            if roomInfo.creationTime != 0 {
-                creationTime = Date(timeIntervalSince1970: TimeInterval(Double(roomInfo.creationTime) / 1000))
-            }
-        }
 
         @discardableResult
         mutating func updateRemoteParticipant(info: LiveKitFFI.ParticipantInfo, publications: [NativeTrackPublication], room: Room) -> RemoteParticipant {
@@ -224,7 +187,9 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         }
     }
 
-    let _state: StateSync<State>
+    typealias State = LiveKitFFI.NativeRoomValues
+    let _nativeState = StateSync<State>(.init(connection: .idle, disconnectReason: nil, room: nil))
+    let _state: StateSync<LocalState>
 
     private let _sidCompleter = AsyncCompleter<Sid>(label: "sid", defaultTimeout: .resolveSid)
 
@@ -240,8 +205,8 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
                 connectOptions: ConnectOptions? = nil,
                 roomOptions: RoomOptions? = nil)
     {
-        _state = StateSync(State(connectOptions: connectOptions ?? ConnectOptions(),
-                                 roomOptions: roomOptions ?? RoomOptions()))
+        _state = StateSync(LocalState(connectOptions: connectOptions ?? ConnectOptions(),
+                                      roomOptions: roomOptions ?? RoomOptions()))
 
         super.init()
         _ = localParticipant
@@ -266,12 +231,6 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         // trigger events when state mutates
         _state.onDidMutate = { [weak self] newState, oldState in
             guard let self else { return }
-
-            // sid updated
-            if let sid = newState.sid, sid != oldState.sid {
-                // Resolve sid
-                _sidCompleter.resume(returning: sid)
-            }
 
             if case .connected = newState.connectionState {
                 // metadata updated
@@ -302,6 +261,12 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
             Task { @MainActor in
                 self.objectWillChange.send()
             }
+        }
+    }
+
+    func nativeValuesDidChange(_ new: State, from old: State) {
+        if let sid = new.room?.sid, !sid.isEmpty, sid != old.room?.sid {
+            _sidCompleter.resume(returning: Sid(from: sid))
         }
     }
 
@@ -345,8 +310,9 @@ extension Room {
         nativeE2EE.mutate { $0 = nil }
         nativeEncryptionRequested.mutate { $0 = false }
         _state.mutate {
-            $0 = State(connectOptions: $0.connectOptions, roomOptions: $0.roomOptions,
-                       connectionState: .disconnected, disconnectError: LiveKitError.from(error: error))
+            _nativeState.mutate { $0 = .init(connection: .idle, disconnectReason: nil, room: nil) }
+            $0 = LocalState(connectOptions: $0.connectOptions, roomOptions: $0.roomOptions,
+                            connectionState: .disconnected, disconnectError: LiveKitError.from(error: error))
         }
     }
 }

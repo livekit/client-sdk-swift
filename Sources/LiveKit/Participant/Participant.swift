@@ -25,32 +25,32 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
 
     public let delegates = MulticastDelegate<ParticipantDelegate>(label: "ParticipantDelegate")
 
-    public var sid: Sid? { _state.sid }
+    public var sid: Sid? { _localState.sid }
 
-    public var identity: Identity? { _state.identity }
+    public var identity: Identity? { _localState.identity }
 
-    public var name: String? { _state.name }
+    public var name: String? { _state.read { $0?.name } }
 
-    public var audioLevel: Float { _state.audioLevel }
+    public var audioLevel: Float { _state.read { $0?.audioLevel ?? 0 } }
 
-    public var isSpeaking: Bool { _state.isSpeaking }
+    public var isSpeaking: Bool { _state.read { $0?.speaking ?? false } }
 
-    public var lastSpokeAt: Date? { _state.lastSpokeAt }
+    public var lastSpokeAt: Date? { _localState.lastSpokeAt }
 
-    public var metadata: String? { _state.metadata }
+    public var metadata: String? { _state.read { $0?.metadata } }
 
-    public var attributes: [String: String] { _state.attributes }
+    public var attributes: [String: String] { _state.read { $0?.attributes ?? [:] } }
 
-    public var state: ParticipantState { _state.state }
+    public var state: ParticipantState { _state.read { $0?.state.lkType ?? .unknown } }
 
-    public var connectionQuality: ConnectionQuality { _state.connectionQuality }
+    public var connectionQuality: ConnectionQuality { _localState.connectionQuality }
 
-    public var permissions: ParticipantPermissions { _state.permissions }
+    public var permissions: ParticipantPermissions { _localState.permissions }
 
-    public var joinedAt: Date? { _state.joinedAt }
+    public var joinedAt: Date? { _localState.joinedAt }
 
     /// The kind of participant (i.e. a standard client participant, AI agent, etc.)
-    public var kind: Kind { _state.kind }
+    public var kind: Kind { _state.read { $0?.kind.lkType ?? .unknown } }
 
     /// The client-to-client protocol version advertised by this participant.
     ///
@@ -58,7 +58,7 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
     /// means it supports RPC v2 (data-stream-based payloads). An absent value reads as
     /// ``ClientProtocol/v0``, and a version newer than this SDK knows reads as the newest one it
     /// knows.
-    public var clientProtocol: ClientProtocol { _state.clientProtocol }
+    public var clientProtocol: ClientProtocol { _state.read { ClientProtocol(rawValue: min(Int($0?.clientProtocol ?? 0), ClientProtocol.v2.rawValue)) ?? .v0 } }
 
     /// The optional feature capabilities advertised by this participant.
     ///
@@ -66,7 +66,7 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
     /// `CAP_UNUSED` placeholder and any value this SDK does not recognize are omitted,
     /// so an empty array means the participant advertised no usable capabilities.
     /// Objective-C callers can use ``capabilityNumbers``.
-    public var capabilities: [ClientCapability] { _state.capabilities }
+    public var capabilities: [ClientCapability] { _localState.capabilities }
 
     /// Objective-C accessor for ``capabilities``: each capability as its ``ClientCapability`` raw
     /// value.
@@ -74,14 +74,14 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
         capabilities.map { NSNumber(value: $0.rawValue) }
     }
 
-    public var trackPublications: [Track.Sid: TrackPublication] { _state.trackPublications }
+    public var trackPublications: [Track.Sid: TrackPublication] { _localState.trackPublications }
 
     public var audioTracks: [TrackPublication] {
-        _state.trackPublications.values.filter { $0.kind == .audio }
+        _localState.trackPublications.values.filter { $0.kind == .audio }
     }
 
     public var videoTracks: [TrackPublication] {
-        _state.trackPublications.values.filter { $0.kind == .video }
+        _localState.trackPublications.values.filter { $0.kind == .video }
     }
 
     // Reference to the Room this Participant belongs to
@@ -89,32 +89,24 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
 
     // MARK: - Internal
 
-    struct State: Equatable, Hashable {
+    typealias State = LiveKitFFI.ParticipantInfo
+
+    struct LocalState: Hashable {
         var sid: Sid?
         var identity: Identity?
-        var name: String?
-        var audioLevel: Float = 0.0
-        var isSpeaking: Bool = false
         var lastSpokeAt: Date?
-        var metadata: String?
         var joinedAt: Date?
-        var kind: Kind = .unknown
-        var state: ParticipantState = .unknown
         var connectionQuality: ConnectionQuality = .unknown
-        var permissions = ParticipantPermissions()
         var trackPublications = [Track.Sid: TrackPublication]()
-        // Remote only. An array — the public accessor keys by name, derived from live track info
-        // (SIDs rotate when the publisher republishes after a full reconnect).
         var dataTracks: [RemoteDataTrack] = []
-        var attributes = [String: String]()
         var agentAttributes: AgentAttributes?
-        // Mirrored out of `info` so they can be read off the signaling thread: the outgoing data
-        // stream registry reads both per send, from the FFI's own threads.
-        var clientProtocol: ClientProtocol = .v0
+        var agentAttributesNeedUpdate = false
+        var permissions = ParticipantPermissions()
         var capabilities: [ClientCapability] = []
     }
 
-    let _state: StateSync<State>
+    let _state = StateSync<State?>(nil)
+    let _localState: StateSync<LocalState>
 
     let _publishSerialRunner = SerialRunnerActor<LocalTrackPublication?>()
 
@@ -123,7 +115,7 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
         _room = room
 
         // initial state
-        _state = StateSync(State(sid: sid, identity: identity))
+        _localState = StateSync(LocalState(sid: sid, identity: identity))
 
         super.init()
 
@@ -131,16 +123,16 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
         _state.onDidMutate = { [weak self] newState, oldState in
             guard let self, let room = _room else { return }
 
-            if newState.isSpeaking != oldState.isSpeaking {
+            if (newState?.speaking ?? false) != (oldState?.speaking ?? false) {
                 delegates.notify(label: { "participant.didUpdate isSpeaking: \(self.isSpeaking)" }) {
                     $0.participant?(self, didUpdateIsSpeaking: self.isSpeaking)
                 }
             }
 
             // metadata updated
-            if let newMetadata = newState.metadata, newMetadata != oldState.metadata,
+            if let newMetadata = newState?.metadata, newMetadata != oldState?.metadata,
                // don't notify if empty string (first time only)
-               oldState.metadata == nil ? !newMetadata.isEmpty : true
+               oldState?.metadata == nil ? !newMetadata.isEmpty : true
             {
                 delegates.notify(label: { "participant.didUpdate metadata: \(newMetadata)" }) {
                     $0.participant?(self, didUpdateMetadata: newMetadata)
@@ -151,7 +143,7 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
             }
 
             // name updated
-            if let newName = newState.name, newName != oldState.name {
+            if let newName = newState?.name, newName != oldState?.name {
                 // notfy participant delegates
                 delegates.notify(label: { "participant.didUpdateName: \(String(describing: newName))" }) {
                     $0.participant?(self, didUpdateName: newName)
@@ -163,9 +155,9 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
             }
 
             // attributes updated
-            if newState.attributes != oldState.attributes {
+            if (newState?.attributes ?? [:]) != (oldState?.attributes ?? [:]) {
                 // Compute diff of attributes
-                let attributesDiff = computeAttributesDiff(oldValues: oldState.attributes, newValues: newState.attributes)
+                let attributesDiff = computeAttributesDiff(oldValues: (oldState?.attributes ?? [:]), newValues: (newState?.attributes ?? [:]))
                 if !attributesDiff.isEmpty {
                     // Notfy ParticipantDelegate
                     delegates.notify(label: { "participant.didUpdateAttributes: \(String(describing: attributesDiff))" }) {
@@ -179,44 +171,37 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
             }
 
             // state updated
-            if newState.state != oldState.state {
-                delegates.notify(label: { "participant.didUpdate state: \(newState.state)" }) {
-                    $0.participant?(self, didUpdateState: newState.state)
+            if (newState?.state.lkType ?? .unknown) != (oldState?.state.lkType ?? .unknown) {
+                delegates.notify(label: { "participant.didUpdate state: \((newState?.state.lkType ?? .unknown))" }) {
+                    $0.participant?(self, didUpdateState: (newState?.state.lkType ?? .unknown))
                 }
-                room.delegates.notify(label: { "room.didUpdate state: \(newState.state)" }) {
-                    $0.room?(room, participant: self, didUpdateState: newState.state)
+                room.delegates.notify(label: { "room.didUpdate state: \((newState?.state.lkType ?? .unknown))" }) {
+                    $0.room?(room, participant: self, didUpdateState: (newState?.state.lkType ?? .unknown))
                 }
 
-                guard let identity = newState.identity?.stringValue else { return }
-                if oldState.state != .active, newState.state == .active {
+                guard let identity = newState?.identity else { return }
+                if (oldState?.state.lkType ?? .unknown) != .active, (newState?.state.lkType ?? .unknown) == .active {
                     Task {
                         await room.activeParticipantCompleters.resume(returning: (), for: identity)
                     }
-                } else if oldState.state == .active, newState.state != .active {
+                } else if (oldState?.state.lkType ?? .unknown) == .active, (newState?.state.lkType ?? .unknown) != .active {
                     Task {
                         await room.activeParticipantCompleters.resume(throwing: LiveKitError(.participantRemoved, message: "Participant removed \(identity)"), for: identity)
                     }
                 }
             }
-
-            // connection quality updated
+        }
+        _localState.onDidMutate = { [weak self] newState, oldState in
+            guard let self else { return }
             if newState.connectionQuality != oldState.connectionQuality {
-                delegates.notify(label: { "participant.didUpdate connectionQuality: \(self.connectionQuality)" }) {
-                    $0.participant?(self, didUpdateConnectionQuality: self.connectionQuality)
-                }
-                room.delegates.notify(label: { "room.didUpdate connectionQuality: \(self.connectionQuality)" }) {
-                    $0.room?(room, participant: self, didUpdateConnectionQuality: self.connectionQuality)
+                delegates.notify { $0.participant?(self, didUpdateConnectionQuality: newState.connectionQuality) }
+                if let room = _room {
+                    room.delegates.notify { $0.room?(room, participant: self, didUpdateConnectionQuality: newState.connectionQuality) }
                 }
             }
-
-            // Notify when state mutates
             Task { @MainActor in
-                // Notify Participant
                 self.objectWillChange.send()
-                if let room = self._room {
-                    // Notify Room
-                    room.objectWillChange.send()
-                }
+                self._room?.objectWillChange.send()
             }
         }
     }
@@ -232,7 +217,10 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
         }
 
         // Reset state
-        _state.mutate { $0 = State() }
+        _localState.mutate {
+            $0 = LocalState()
+            _state.mutate { $0 = nil }
+        }
     }
 
     func unpublishAll(notify _: Bool = true) async {
@@ -240,37 +228,48 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
     }
 
     func add(publication: TrackPublication) {
-        _state.mutate { $0.trackPublications[publication.sid] = publication }
+        _localState.mutate { $0.trackPublications[publication.sid] = publication }
         publication.track?._state.mutate { $0.sid = publication.sid }
     }
 
     func set(info: LiveKitFFI.ParticipantInfo, publications _: [NativeTrackPublication], connectionState _: ConnectionState) {
-        _state.mutate {
-            $0.sid = Sid(from: info.sid)
-            $0.identity = Identity(from: info.identity)
-            $0.name = info.name
-            $0.metadata = info.metadata
-            $0.kind = info.kind.lkType
-            $0.attributes = info.attributes
-            $0.agentAttributes = info.attributes.mapped(to: AgentAttributes.self)
-            $0.state = info.state.lkType
-            // Each version extends the one before, so a peer newer than this SDK reads as the
-            // newest version it knows, not as a legacy client.
-            $0.clientProtocol = ClientProtocol(rawValue: min(Int(info.clientProtocol), ClientProtocol.v2.rawValue)) ?? .v0
-            $0.capabilities = (self is LocalParticipant ? [] : info.capabilities).compactMap {
-                switch $0 {
-                case .packetTrailer: .packetTrailer
-                case .compressionDeflateRaw: .compressionDeflateRaw
-                default: nil
+        // The local lock is always outermost: equality observes the same composite cut.
+        _localState.mutate { local in
+            _state.mutate { current in
+                var next = info
+                if next.joinedAt == 0 { next.joinedAt = current?.joinedAt ?? 0 }
+                if next.joinedAt != 0, next.joinedAt != current?.joinedAt {
+                    local.joinedAt = Date(timeIntervalSince1970: Double(next.joinedAt) / 1000)
                 }
-            }
-
-            if info.joinedAt != 0 {
-                $0.joinedAt = Date(timeIntervalSince1970: TimeInterval(Double(info.joinedAt) / 1000))
+                if self is LocalParticipant { next.capabilities = [] }
+                if current?.capabilities != next.capabilities {
+                    local.capabilities = next.capabilities.compactMap(\.lkType)
+                }
+                if local.agentAttributesNeedUpdate || current?.attributes != next.attributes {
+                    local.agentAttributes = next.attributes.mapped(to: AgentAttributes.self)
+                    local.agentAttributesNeedUpdate = false
+                }
+                if local.sid?.stringValue != next.sid { local.sid = Sid(from: next.sid) }
+                if local.identity?.stringValue != next.identity { local.identity = Identity(from: next.identity) }
+                // Speaking and quality retain the event writer's timing, applied below by Room.
+                next.speaking = current?.speaking ?? false
+                next.audioLevel = current?.audioLevel ?? 0
+                current = next
             }
         }
-
         set(permissions: info.permission?.lkType ?? ParticipantPermissions())
+    }
+
+    func setSpeaking(level: Float, speaking: Bool, quality: NativeConnectionQuality? = nil) {
+        _localState.mutate { local in
+            if let quality { local.connectionQuality = quality.lkType }
+            _state.mutate { current in
+                if speaking, current?.speaking != true { local.lastSpokeAt = Date() }
+                current?.audioLevel = level
+                current?.speaking = speaking
+                if let quality { current?.connectionQuality = quality }
+            }
+        }
     }
 
     @discardableResult
@@ -280,7 +279,7 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
             return false
         }
 
-        _state.mutate { $0.permissions = newValue }
+        _localState.mutate { $0.permissions = newValue }
 
         return true
     }
@@ -302,7 +301,7 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
 
 extension Participant {
     func getTrackPublication(name: String) -> TrackPublication? {
-        _state.trackPublications.values.first(where: { $0.name == name })
+        _localState.trackPublications.values.first(where: { $0.name == name })
     }
 
     /// find the first publication matching `source` or any compatible.
@@ -310,11 +309,11 @@ extension Participant {
         // if source is unknown return nil
         guard source != .unknown else { return nil }
         // try to find a Publication with matching source
-        if let result = _state.trackPublications.values.first(where: { $0.source == source }) {
+        if let result = _localState.trackPublications.values.first(where: { $0.source == source }) {
             return result
         }
         // try to find a compatible Publication
-        if let result = _state.trackPublications.values.filter({ $0.source == .unknown }).first(where: {
+        if let result = _localState.trackPublications.values.filter({ $0.source == .unknown }).first(where: {
             (source == .microphone && $0.kind == .audio) ||
                 (source == .camera && $0.kind == .video && $0.name != Track.screenShareVideoName) ||
                 (source == .screenShareVideo && $0.kind == .video && $0.name == Track.screenShareVideoName) ||

@@ -105,7 +105,7 @@ struct NativeStateObservationTests {
         room.applyNativeRoomValues(observation.values.room)
         #expect(mutations.copy() == 2)
         #expect(room.name == "second")
-        #expect(room._state.numParticipants == 9)
+        #expect(room.participantCount == 9)
 
         var event = roomInfo(name: "stale", count: 1)
         event.metadata = "ordered metadata"
@@ -131,8 +131,8 @@ struct NativeStateObservationTests {
         try room.applyNativeRoomEventValues(#require(stale.room))
         await room.applyNativeSnapshot(stale)
         #expect(room.name == "new")
-        #expect(room._state.numParticipants == 9)
-        #expect(room._state.maxParticipants == 9)
+        #expect(room.participantCount == 9)
+        #expect(room.maxParticipants == 9)
         room.nativeRoom.mutate { $0 = nil }
     }
 
@@ -152,7 +152,7 @@ struct NativeStateObservationTests {
         }
         #expect(try await watcher.completed.wait() == [true, false, true])
         #expect(room.name == "latest")
-        #expect(room._state.numParticipants == 9)
+        #expect(room.participantCount == 9)
     }
 
     private func roomInfo(name: String, count: UInt32) -> NativeRoomInfo {

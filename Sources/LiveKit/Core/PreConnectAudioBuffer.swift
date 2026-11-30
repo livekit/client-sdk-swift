@@ -242,7 +242,7 @@ extension PreConnectAudioBuffer: RoomDelegate {
 
     public func room(_: Room, participant: Participant, didUpdateState state: ParticipantState) {
         guard participant.kind == .agent,
-              participant._state.agentAttributes?.lkPublishOnBehalf == nil, // exclude avatar workers
+              participant._localState.agentAttributes?.lkPublishOnBehalf == nil, // exclude avatar workers
               state == .active, let agent = participant.identity else { return }
         log("Detected active agent participant: \(agent)", .info)
         agentCompleter.resume(returning: agent)
