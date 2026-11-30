@@ -21,10 +21,7 @@ struct NativeTrackPublication: Equatable, Sendable {
     var values: LiveKitFFI.NativePublicationValues
     var participantIdentity: String
 
-    var sid: String {
-        get { values.sid }
-        set { values.sid = newValue }
-    }
+    var sid: String { values.sid }
 
     var name: String { values.name }
     var kind: NativeTrackKind { values.kind }
@@ -35,17 +32,6 @@ struct NativeTrackPublication: Equatable, Sendable {
     var height: UInt32 { values.height }
     var mimeType: String { values.mimeType }
     var encryptionType: NativeEncryptionType { values.encryptionType }
-
-    init(sid: String, participantIdentity: String, name: String, kind: NativeTrackKind,
-         source: NativeTrackSource, isMuted: Bool, simulcasted: Bool, width: UInt32, height: UInt32,
-         mimeType: String, encryptionType: NativeEncryptionType)
-    {
-        values = .init(sid: sid, name: name, kind: kind, source: source, simulcasted: simulcasted,
-                       width: width, height: height, mimeType: mimeType, muted: isMuted,
-                       encryptionType: encryptionType, audioFeatures: [], frameMetadataFeatures: [],
-                       desired: nil, allowed: nil, publishOptions: nil)
-        self.participantIdentity = participantIdentity
-    }
 }
 
 extension NativeTrackPublication {

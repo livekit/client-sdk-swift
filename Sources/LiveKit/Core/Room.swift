@@ -188,6 +188,7 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
     }
 
     typealias State = LiveKitFFI.NativeRoomValues
+    // Current room info only; LocalState owns lifecycle and ordered metadata/recording, so those envelope fields are not authoritative.
     let _nativeState = StateSync<State>(.init(connection: .idle, disconnectReason: nil, room: nil))
     let _state: StateSync<LocalState>
 

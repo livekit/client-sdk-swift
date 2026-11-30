@@ -20,6 +20,7 @@ import Foundation
 import LiveKitFFI
 import Testing
 
+@Suite(.serialized)
 struct NativeStateStorageBenchmarks {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["LIVEKIT_STATE_BENCHMARK"] == "1"))
     func ownedUpdatesAndRealGetters() {
@@ -59,6 +60,43 @@ struct NativeStateStorageBenchmarks {
         }
         #expect(checksum > 0)
         print("STATE_BENCH_CHECKSUM \(checksum)")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["LIVEKIT_STATE_BENCHMARK"] == "1"))
+    func changedManyFields() {
+        let room = Room()
+        let fixture = fixtures(room: room)
+        let first = fixture.values
+        let second = first.map { value in
+            var next = value
+            next.name += " changed"
+            next.metadata = String(repeating: "m", count: 128)
+            next.attributes = ["lk.agent.state": "thinking", "custom": String(repeating: "y", count: 128)]
+            next.joinedAt += 1000
+            next.clientProtocol = 1
+            next.capabilities = [.packetTrailer]
+            next.kind = .standard
+            return next
+        }
+        let changedPublications = fixture.publications.map { info in
+            NativeTrackPublication(sid: info.sid, participantIdentity: info.participantIdentity, name: "changed camera",
+                                   kind: .video, source: .camera, isMuted: true, simulcasted: false,
+                                   width: 1920, height: 1080, mimeType: "video/VP9", encryptionType: .none)
+        }
+        for sample in 0 ..< 6 {
+            measure("many-fields-update", sample: sample) {
+                for iteration in 0 ..< 200 {
+                    let values = iteration.isMultiple(of: 2) ? first : second
+                    let publications = iteration.isMultiple(of: 2) ? fixture.publications : changedPublications
+                    for index in fixture.participants.indices {
+                        fixture.participants[index].set(info: values[index], publications: [publications[index]], connectionState: .disconnected)
+                    }
+                }
+            }
+        }
+        #expect(fixture.participants.allSatisfy { $0.agentState == .thinking && $0.capabilities.count == 1 })
+        let checksum = fixture.participants.reduce(0) { $0 + ($1.metadata?.count ?? 0) + $1.capabilities.count + $1.videoTracks.count }
+        print("STATE_BENCH_MANY_CHECKSUM \(checksum)")
     }
 
     private struct Fixtures {

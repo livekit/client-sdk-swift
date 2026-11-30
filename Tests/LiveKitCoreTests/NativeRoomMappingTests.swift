@@ -43,7 +43,7 @@ struct NativeRoomMappingTests {
                                          mimeType: "video/VP8", encryptionType: .gcm)
         var other = own
         other.participantIdentity = "bob"
-        other.sid = "TR_bob"
+        other.values.sid = "TR_bob"
         let room = Room()
         let remote = RemoteParticipant(info: participant, publications: [other, own], room: room, connectionState: .connected)
         #expect(remote.joinedAt == Date(timeIntervalSince1970: 1_700_000_000.456))
@@ -99,10 +99,81 @@ struct NativeRoomMappingTests {
         #expect(left.sid == nil && left.identity == nil && left.metadata == nil && left.lastSpokeAt == nil)
     }
 
+    @Test(arguments: [false, true])
+    func agentAttributesRefreshAfterLocalCommand(staleEcho: Bool) {
+        let room = Room()
+        let participant = room.localParticipant
+        var info = participantInfo()
+        info.attributes = ["lk.agent.state": "listening"]
+        participant.set(info: info, publications: [], connectionState: .connected)
+        #expect(participant.agentState == .listening)
+        let changed = ["lk.agent.state": "thinking"]
+        // Model the successful command's immediate write without depending on server echo timing.
+        participant._localState.mutate { local in
+            local.agentAttributesNeedUpdate = true
+            participant._state.mutate { $0?.attributes = changed }
+        }
+        #expect(participant.attributes == changed && participant.agentState == .listening)
+        if staleEcho {
+            participant.set(info: info, publications: [], connectionState: .connected)
+            #expect(participant.agentState == .listening)
+        }
+        info.attributes = changed
+        participant.set(info: info, publications: [], connectionState: .connected)
+        #expect(participant.agentState == .thinking)
+        #expect(!participant._localState.agentAttributesNeedUpdate)
+    }
+
+    @Test
+    func publicationReplacementPreservesLocalAttachmentAndSettings() async {
+        let room = Room()
+        var info = NativeTrackPublication(sid: "TR_a", participantIdentity: "a", name: "before", kind: .video,
+                                          source: .camera, isMuted: false, simulcasted: true, width: 640, height: 480,
+                                          mimeType: "video/VP8", encryptionType: .none)
+        let publication = TrackPublication(info: info, participant: room.localParticipant)
+        let track = Track(name: "track", kind: .video, source: .camera, track: nil, reportStatistics: false)
+        await publication.set(track: track)
+        let settings = TrackSettings(enabled: true, videoQuality: .high, preferredFPS: 24)
+        publication._localState.mutate {
+            $0.trackSettings = settings
+            $0.isMetadataMuted = true
+            $0.isSubscribePreferred = false
+        }
+        info.values.name = "after"
+        info.values.width = 1280
+        info.values.desired = true
+        publication.updateFromInfo(info: info)
+        #expect(publication.name == "after" && publication.dimensions?.width == 1280)
+        #expect(publication.track === track)
+        #expect(publication._localState.trackSettings == settings)
+        #expect(publication._localState.isMetadataMuted && publication._localState.isSubscribePreferred == false)
+    }
+
+    private func participantInfo() -> LiveKitFFI.ParticipantInfo {
+        .init(isEncrypted: false, sid: "PA_a", identity: "a", name: "A", state: .active,
+              metadata: "", attributes: [:], speaking: false, audioLevel: 0, connectionQuality: .excellent,
+              kind: .agent, kindDetails: [], disconnectReason: .unknownReason, joinedAt: 1000,
+              permission: nil, clientProtocol: 2, capabilities: [])
+    }
+
     @Test(arguments: [(NativeDisconnectReason.clientInitiated, LiveKitErrorType.cancelled), (.duplicateIdentity, .duplicateIdentity),
                       (.serverShutdown, .serverShutdown), (.participantRemoved, .participantRemoved), (.roomDeleted, .roomDeleted),
                       (.stateMismatch, .stateMismatch), (.joinFailure, .joinFailure), (.migration, .unknown)])
     func disconnectReasonMapsToErrorType(_ reason: NativeDisconnectReason, _ expected: LiveKitErrorType) {
         #expect(reason.lkErrorType == expected)
+    }
+}
+
+// Fixture construction is deliberately outside the production adapter.
+extension NativeTrackPublication {
+    init(sid: String, participantIdentity: String, name: String, kind: NativeTrackKind,
+         source: NativeTrackSource, isMuted: Bool, simulcasted: Bool, width: UInt32, height: UInt32,
+         mimeType: String, encryptionType: NativeEncryptionType)
+    {
+        self.init(values: .init(sid: sid, name: name, kind: kind, source: source, simulcasted: simulcasted,
+                                width: width, height: height, mimeType: mimeType, muted: isMuted,
+                                encryptionType: encryptionType, audioFeatures: [], frameMetadataFeatures: [],
+                                desired: nil, allowed: nil, publishOptions: nil),
+                  participantIdentity: participantIdentity)
     }
 }

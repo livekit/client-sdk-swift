@@ -91,7 +91,7 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
 
     typealias State = LiveKitFFI.ParticipantInfo
 
-    struct LocalState: Hashable {
+    struct LocalState {
         var sid: Sid?
         var identity: Identity?
         var lastSpokeAt: Date?

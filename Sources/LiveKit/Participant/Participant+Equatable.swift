@@ -51,8 +51,6 @@ private extension Participant {
         var dataTracks: [RemoteDataTrack] = []
         var attributes = [String: String]()
         var agentAttributes: AgentAttributes?
-        // Mirrored out of `info` so they can be read off the signaling thread: the outgoing data
-        // stream registry reads both per send, from the FFI's own threads.
         var clientProtocol: ClientProtocol = .v0
         var capabilities: [ClientCapability] = []
     }
