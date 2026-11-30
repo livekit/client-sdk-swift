@@ -34,7 +34,7 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
     // MARK: - Metrics
 
-    lazy var metricsManager = MetricsManager()
+    let metricsManager = MetricsManager()
 
     // MARK: - Public
 
@@ -296,6 +296,12 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
         // log sdk & os versions
         log("sdk: \(LiveKitSDK.version), ffi: \(LiveKitSDK.ffiVersion), os: \(String(describing: Utils.os()))(\(Utils.osVersionString())), modelId: \(String(describing: Utils.modelIdentifier() ?? "unknown"))")
+
+        // Lazy initialization is not atomic: force these while `self` is still owned by this initializer.
+        _ = localParticipant
+        _ = subscriberDataChannel
+        _ = publisherDataChannel
+        _ = preConnectBuffer
 
         signalClient._delegate.set(delegate: self)
 
