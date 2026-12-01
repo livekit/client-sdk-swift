@@ -35,10 +35,10 @@ final class DataTracks: NSObject, @unchecked Sendable {
     // issued after connecting still apply. Until then there is nothing for it to do — every call
     // it serves concerns tracks this participant has published.
     private let _local = StateSync<LocalDataTrackManager?>(nil)
-    private let remote: RemoteDataTrackManager
+    let remote: RemoteDataTrackManager
     private let managerDelegate: ManagerDelegate
     private let cryptor: DataTrackCryptor
-    private weak var room: Room?
+    weak var room: Room?
     // The subscriber channel is retained (not just delegated) because its Swift wrapper must stay
     // alive for native callbacks to reach us. The publisher channel is owned by `publisher`.
     private let _subscriberChannel = StateSync<LKRTCDataChannel?>(nil)
@@ -49,7 +49,25 @@ final class DataTracks: NSObject, @unchecked Sendable {
     // are discarded on a full reconnect while this subsystem (and the manager's track state)
     // survives, so the manager won't re-announce tracks it already knows; see
     // `reattachRemoteTracks`.
-    private let _remoteTracks = StateSync<[RemoteDataTrack]>([])
+    struct CachedRemoteTrack {
+        let track: RemoteDataTrack
+        let sessionSid: String
+        var wasAttached = false
+        weak var participant: RemoteParticipant?
+    }
+
+    struct RemoteSession {
+        let sid: String
+        let tracks: [String: String]
+        var pendingTracks: [String: String] = [:]
+    }
+
+    struct RemoteState {
+        var tracks: [CachedRemoteTrack] = []
+        var sessions: [Participant.Identity: RemoteSession] = [:]
+    }
+
+    let _remoteState = StateSync(RemoteState())
 
     // Outbound frame drain, and the owner of the publisher channel (including its delegate slot).
     // Drop-oldest with a capacity of one frame: a newer frame evicts the one waiting, and frames
@@ -146,6 +164,9 @@ final class DataTracks: NSObject, @unchecked Sendable {
     /// Takes the response as received: the manager decodes it itself, and re-encoding our decoded
     /// copy would drop any field newer than the pinned protocol.
     func handleJoinResponse(_ encoded: Data) {
+        if let response = try? Livekit_SignalResponse(serializedBytes: encoded) {
+            reconcileRemoteSessions(response.join.otherParticipants)
+        }
         try? remote.handleSfuJoinResponse(res: encoded)
         reattachRemoteTracks()
     }
@@ -165,8 +186,11 @@ final class DataTracks: NSObject, @unchecked Sendable {
 
     /// As received, for the same reason as ``handleJoinResponse(_:)``.
     func handleParticipantUpdate(_ encoded: Data, localIdentity: String) {
+        if let response = try? Livekit_SignalResponse(serializedBytes: encoded) {
+            reconcileRemoteSessions(response.update.participants.filter { $0.identity != localIdentity })
+        }
         try? remote.handleSfuParticipantUpdate(res: encoded, localParticipantIdentity: localIdentity)
-        // A track announced before its publisher was registered is parked in `_remoteTracks`;
+        // A track announced before its publisher was registered is parked in `_remoteState`;
         // now that participants are current, attach any such stragglers.
         reattachRemoteTracks()
     }
@@ -177,7 +201,7 @@ final class DataTracks: NSObject, @unchecked Sendable {
         // `unpublishAll` has already reported each attached track — reporting again here would
         // double up for any publisher that moved with us and has since been recreated. A track
         // still parked here was never attached, so no publish was reported for it either.
-        _remoteTracks.mutate { $0 = [] }
+        _remoteState.mutate { $0 = RemoteState() }
         _local.copy()?.republishTracks()
         // The one place bytes can't be threaded: the SFU sends a `RoomMovedResponse` while the
         // manager consumes a `ParticipantUpdate`, so this one is built — and stays lossy.
@@ -230,66 +254,6 @@ final class DataTracks: NSObject, @unchecked Sendable {
 
     func handlePacket(_ data: Data) {
         remote.handlePacketReceived(packet: data)
-    }
-
-    // MARK: - Remote Tracks
-
-    fileprivate func remoteTrackPublished(_ track: RemoteDataTrack) {
-        guard let room else { return }
-        _remoteTracks.mutate { $0.append(track) }
-        let identity = track.publisherIdentity
-        guard let participant = room.remoteParticipants[identity] else {
-            // The callback can race the participant's registration; the track stays in
-            // `_remoteTracks` and attaches on the next participant update.
-            room.log("Data track published by not-yet-known participant \(identity)", .debug)
-            return
-        }
-        attach(track, to: participant, in: room)
-    }
-
-    fileprivate func remoteTrackUnpublished(sid: DataTrack.Sid) {
-        guard let room else { return }
-        // `info` crosses the FFI boundary, so match before taking the lock and remove by identity.
-        let unpublished = _remoteTracks.copy().filter { $0.info.sid == sid }
-        _remoteTracks.mutate { $0.removeAll { track in unpublished.contains { $0 === track } } }
-        // Resolved from the track's own publisher, not from wherever it happens to be attached: a
-        // full reconnect detaches tracks from their participants, so a publisher unpublishing in
-        // that window would otherwise vanish with no event. (Rust dispatches unconditionally; the
-        // lookup exists only because the Swift delegates carry a participant.) The removal above
-        // keeps this idempotent.
-        for track in unpublished {
-            guard let participant = room.remoteParticipants[track.publisherIdentity] else { continue }
-            participant.removeDataTrack(sid: sid)
-            participant.delegates.notify(label: { "participant.didUnpublishDataTrack" }) {
-                $0.participant?(participant, didUnpublishDataTrack: sid)
-            }
-            room.delegates.notify(label: { "room.didUnpublishDataTrack" }) {
-                $0.room?(room, participant: participant, didUnpublishDataTrack: sid)
-            }
-        }
-    }
-
-    /// Attaches parked remote tracks to participants that have since become known: after a full
-    /// reconnect's join response (participants are recreated) and after participant updates (a
-    /// publish callback can precede its publisher's registration). Idempotent — skips tracks
-    /// already attached and publishers still missing.
-    private func reattachRemoteTracks() {
-        guard let room else { return }
-        for track in _remoteTracks.copy() {
-            guard let participant = room.remoteParticipants[track.publisherIdentity] else { continue }
-            attach(track, to: participant, in: room)
-        }
-    }
-
-    /// No-op (and no events) when this exact track is already attached.
-    private func attach(_ track: RemoteDataTrack, to participant: RemoteParticipant, in room: Room) {
-        guard participant.addDataTrack(track) else { return }
-        participant.delegates.notify(label: { "participant.didPublishDataTrack" }) {
-            $0.participant?(participant, didPublishDataTrack: track)
-        }
-        room.delegates.notify(label: { "room.didPublishDataTrack" }) {
-            $0.room?(room, participant: participant, didPublishDataTrack: track)
-        }
     }
 
     // MARK: - Channels
