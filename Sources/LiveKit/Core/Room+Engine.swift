@@ -426,20 +426,35 @@ extension Room {
             throw LiveKitError(.invalidState)
         }
 
-        guard _state.transport != nil else {
-            log("[Connect] Transport is nil", .error)
-            throw LiveKitError(.invalidState)
-        }
-
-        guard _state.isReconnectingWithMode == nil else {
-            log("[Connect] Reconnect already in progress...", .warning)
-            throw LiveKitError(.invalidState)
-        }
-
+        // Recheck and mark atomically so concurrent callers cannot start competing reconnects.
+        var rejection: (message: String, level: LogLevel)?
         _state.mutate {
+            if $0.connectionState != .connected {
+                rejection = ("[Connect] Must be called with connected state", .error)
+            } else if $0.transport == nil {
+                rejection = ("[Connect] Transport is nil", .error)
+            } else if $0.isReconnectingWithMode != nil {
+                rejection = ("[Connect] Reconnect already in progress...", .warning)
+            }
+            guard rejection == nil else { return }
+
             // Mark as Re-connecting internally
             $0.isReconnectingWithMode = .quick
-            $0.nextReconnectMode = nextReconnectMode
+            // An explicit mode from the caller wins; otherwise keep whatever a server
+            // `LeaveRequest` has already requested.
+            //
+            // `didReceiveLeave` sets `.full` and *then* tears down signalling, and that
+            // teardown is what schedules this call (with no mode). Assigning
+            // unconditionally therefore erased the server's instruction every time,
+            // downgrading a requested full reconnect to a resume — which the server
+            // rejects, since the participant it refers to is already gone.
+            if let nextReconnectMode {
+                $0.nextReconnectMode = nextReconnectMode
+            }
+        }
+        if let rejection {
+            log(rejection.message, rejection.level)
+            throw LiveKitError(.invalidState)
         }
 
         // One reconnect cycle = one span; attempts are its checkpoints.
@@ -523,6 +538,7 @@ extension Room {
                     throw LiveKitError(.onlyForCloud)
                 }
 
+                await regionManager.resetAttempts()
                 finalUrl = try await connectWithCloudRegionFailover(regionManager: regionManager,
                                                                     initialUrl: connectedUrl,
                                                                     initialRegion: nil,
@@ -558,8 +574,8 @@ extension Room {
 
                     self.log("[Connect] Starting retry attempt \(currentAttempt)/\(totalAttempts) with mode: \(currentMode)")
 
-                    // Try full reconnect for the final attempt
-                    if totalAttempts == currentAttempt, self._state.nextReconnectMode == nil {
+                    // Only the first of several attempts resumes
+                    if currentAttempt > 1 || totalAttempts == currentAttempt, self._state.nextReconnectMode == nil {
                         self._state.mutate { $0.nextReconnectMode = .full }
                     }
 
