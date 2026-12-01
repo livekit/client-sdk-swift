@@ -92,6 +92,7 @@ extension TelemetryTests {
             publisher.log("\(marker) error", .error) // no ambient span: the Room's session
             publisher.emitTelemetryEvent("e2e.checkpoint", attributes: ["e2e.marker": marker])
             postDeviceChanges()
+            try await injectDeviceChanges()
 
             try await publisher.debug_simulate(scenario: .quickReconnect)
             try await poll(timeout: 30, interval: 0.2, for: "quick reconnect settled") { publisher.connectionState == .connected }
@@ -215,6 +216,11 @@ extension TelemetryTests {
         for event in device {
             #expect(otlp.logs.contains { $0.eventName == event }, "\(event)")
         }
+        // The injected transitions, each recorded once it differs from the state before it.
+        let pressures = otlp.logs.filter { $0.eventName == "lk.device.memory.changed" }.compactMap { $0.attributes["lk.device.memory.pressure"] }
+        #expect(pressures.contains("critical") && pressures.filter { $0 == "normal" }.count >= 2, "\(pressures)")
+        let appStates = otlp.logs.filter { $0.eventName == "lk.device.app_state.changed" }.compactMap { $0.attributes["lk.device.app_state"] }
+        #expect(appStates.contains("background"), "\(appStates)")
         #expect(otlp.logs.filter(\.eventName.isEmpty).allSatisfy { $0.severity >= 13 }, "log records are warnings and errors only")
         let stats = try #require(telemetryStats())
         #expect(stats.dropped == 0 && stats.cachedBatches == 0, "the whole call shipped: \(telemetryDiagnostics())")
@@ -298,6 +304,19 @@ extension TelemetryTests {
             otlp = try OTLPFile(url: collectorOutput, since: start)
         }
         return otlp
+    }
+
+    /// Memory pressure and app state transitions, injected into a second device instrument: the
+    /// adapter's path into the core, not the OS. Real pressure and backgrounding are device cases.
+    func injectDeviceChanges() async throws {
+        let device = DeviceTelemetry()
+        device.start()
+        device.changes.yield(.memory(.critical))
+        device.changes.yield(.memory(.normal))
+        device.appDidEnterBackground()
+        device.appWillEnterForeground()
+        try await Task.sleep(nanoseconds: 1_000_000_000) // drained in order by the actor
+        device.stop()
     }
 
     /// Posts the OS notifications a simulator or host never sends on its own.
