@@ -25,126 +25,134 @@ import Testing
 /// shape of CLT-3632: rust-sdks caches the `(mid, stream_id)` pairs it has dispatched and skips a
 /// reused section after a few cycles, so `TrackSubscribed` never arrives again.
 ///
-/// Three things this test has to get right. Each of them, when wrong, produced a *different*
-/// confident-looking answer about whether the SDK was broken.
+/// Three things this test has to get right. Each of them, when wrong, produced a confident-looking
+/// but false answer about whether the SDK was broken.
 ///
 /// 1. **Assert on a decoded frame, not on `publication.track != nil`.** A non-nil track only means
 ///    an object is attached. Any change that leaves the previous track in place satisfies a nil
 ///    check while no media flows at all.
 ///
-/// 2. **Follow the publication's track, and hold it strongly.** Pinning the object captured on
-///    entry means a later replacement renders into something the watcher is no longer attached to,
-///    so "no frame" reads as a media failure that is really a test bug. Identity must be a strong
-///    reference compared with `===`: the publication frees its old track on every unsubscribe, and
-///    the replacement is very likely to be allocated at the freed address, so an `ObjectIdentifier`
-///    comparison reports "already attached" for a track the watcher never saw. Reset the frame flag
-///    on entry rather than on object change, or it stays latched from an earlier cycle.
+/// 2. **Measure frames per attachment.** The renderer has to follow track replacements, held by a
+///    strong reference compared with `===`: the publication frees its old track on each
+///    unsubscribe and the replacement is routinely allocated at the freed address, so an
+///    `ObjectIdentifier` comparison reports "already attached" for a track the renderer never saw.
+///    A single counter reset at the start of a wait is not enough either — a late frame from the
+///    track still attached at that moment can satisfy the wait for its successor. Each attachment
+///    therefore gets its own counter, so "a frame arrived" can only mean "on this track, after
+///    this wait began".
 ///
-/// 3. **Hold the unsubscribe interval fixed.** It is not a free parameter: it changes what the
-///    *server* does. Resubscribing quickly makes the SFU keep two sections and alternate them;
-///    leaving a gap makes it reuse a single section. Only the alternating regime exposes a client
-///    that resolves a section by a stale `mid`, so a test that waits on a detach — which some
-///    builds produce and others do not — silently tests the easy path in one variant and the hard
-///    path in another.
-/// Serialized: each interval stands up rooms and publishes against the same dev server, so running
-/// them concurrently would make them compete for its capacity rather than measure resubscribe.
-///
-/// The time limit comes from ``TestLimits/e2e`` rather than a bare `.timeLimit`, which needs iOS 16
-/// while the package deploys to iOS 13. Applied at suite level it bounds each case individually, so
-/// every interval gets the full budget.
+/// 3. **Keep frames coming for the whole run, and hold the interval fixed.** The interval is not a
+///    free parameter: it changes what the *server* does. Resubscribing quickly keeps the SFU
+///    alternating between two receive sections; leaving a gap lets it settle on reusing one. Only
+///    the alternating regime exposes a client that resolves a section by a stale `mid`, which is
+///    why ``assertAlternatingRegime(_:)`` fails the test if the run never got there instead of
+///    passing on the easy path.
 @Suite(.serialized, .tags(.e2e), TestLimits.e2e)
 struct ResubscribeCycleTests {
-    /// Counts decoded frames and opts **out** of adaptive stream.
-    ///
-    /// `VideoTrackWatcher` reports `isAdaptiveStreamEnabled = true`, which makes the server's
-    /// willingness to send depend on how the SDK judges this renderer's visibility. That is a
-    /// second moving part on top of the subscription itself, and it makes a long-interval run
-    /// stall intermittently with the section still answered `sendonly`.
-    private final class FrameCounter: VideoRenderer, @unchecked Sendable {
-        private let seen = StateSync(false)
-        var sawFrame: Bool { seen.copy() }
-        func reset() { seen.mutate { $0 = false } }
-        var isAdaptiveStreamEnabled: Bool { false }
-        var adaptiveStreamSize: CGSize { .init(width: 1920, height: 1080) }
-        func set(size _: CGSize) {}
-        func render(frame _: LiveKit.VideoFrame) { seen.mutate { $0 = true } }
-    }
-
     private struct NoFrameDecoded: Error, CustomStringConvertible {
         let label: String
         var description: String { "\(label): no frame decoded on the publication's current track" }
     }
 
     private static let cycles = 10
+    private static let dimensions: Dimensions = .h720_169
 
-    /// Resubscribing this quickly keeps the SFU alternating between two receive sections, which is
-    /// the regime that discriminates: a client resolving a section by a stale `mid` fails here on
-    /// the first cycle, while the same client passes when the server settles on reusing a single
-    /// section. Observed against `livekit-server --dev` 1.13.10.
-    ///
-    /// A ~2 s interval, where the server reuses one section, is deliberately **not** covered. It
-    /// stalls reproducibly around the ninth cycle on current `main` — track attached, section
-    /// answered `sendonly`, no frame for 25 s — which is a separate defect from the one this test
-    /// guards and is not adaptive stream (it reproduces with a renderer that opts out). Adding it
-    /// here would ship a red test for an unrelated reason.
-    static let intervals: [TimeInterval] = [0.2]
+    /// Fast enough to keep the SFU alternating between two receive sections, which is the regime
+    /// that discriminates: a client resolving a section by a stale `mid` fails here on the first
+    /// cycle, while the same client passes once the server settles on reusing a single section.
+    /// Observed against `livekit-server --dev` 1.13.10.
+    private static let unsubscribeInterval: TimeInterval = 0.2
 
-    /// The direction the server answered for each m-section, in order.
-    ///
-    /// Whether a rebind shows up as a direction change decides which libwebrtc rule fires the
-    /// track event: `inactive` → `sendonly` trips the pre-existing "started receiving" rule, so
-    /// the event arrives without needing webrtc-sdk/webrtc#321.
-    fileprivate static func answeredDirections(_ sdp: String) -> String {
-        var out: [String] = []
+    /// One m-section's kind and the direction the server answered for it.
+    private struct Section: Equatable {
+        let kind: String
+        let direction: String
+    }
+
+    private static func sections(_ sdp: String) -> [Section] {
+        var out: [Section] = []
         var kind: String?
         var direction = "?"
         for raw in sdp.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.hasPrefix("m=") {
-                if let kind { out.append("\(kind):\(direction)") }
+                if let kind { out.append(Section(kind: kind, direction: direction)) }
                 kind = String(line.dropFirst(2).prefix(while: { $0 != " " }))
                 direction = "?"
             } else if ["a=inactive", "a=sendonly", "a=recvonly", "a=sendrecv"].contains(line) {
                 direction = String(line.dropFirst(2))
             }
         }
-        if let kind { out.append("\(kind):\(direction)") }
-        return out.joined(separator: ",")
+        if let kind { out.append(Section(kind: kind, direction: direction)) }
+        return out
     }
 
-    /// Waits for frames on whatever track a publication currently holds, re-attaching its renderer
-    /// across replacements. See notes 1 and 2 on the suite.
+    private static func describe(_ sdp: String?) -> String {
+        sdp.map { sections($0).map { "\($0.kind):\($0.direction)" }.joined(separator: ",") } ?? "-"
+    }
+
+    /// Which m-section index is carrying the track, or `nil` if none is.
+    private static func sendingVideoIndex(_ sdp: String?) -> Int? {
+        guard let sdp else { return nil }
+        return sections(sdp).firstIndex { $0.kind == "video" && $0.direction == "sendonly" }
+    }
+
+    /// Fails unless the run actually exercised section reuse.
+    ///
+    /// Without this the test is silently conditional on the server's mood: if the SFU answers every
+    /// resubscribe on the same section, the regression this guards against cannot reproduce and the
+    /// test passes having proved nothing.
+    private static func assertAlternatingRegime(_ indices: [Int?], observed: [String]) {
+        let distinct = Set(indices.compactMap(\.self))
+        guard distinct.count < 2 else { return }
+        Issue.record("""
+        the SFU never moved the track between sections, so the reused-section regime was not \
+        exercised and a stale-mid regression could not have been caught. Sections carrying the \
+        track, per cycle: \(indices.map { $0.map(String.init) ?? "none" }.joined(separator: ","))
+        \(observed.joined(separator: "\n"))
+        """)
+    }
+
+    /// Follows whatever track a publication currently holds, with a fresh counter per attachment.
     private final class FrameFollower {
         private let publication: RemoteTrackPublication
         private let room: Room
-        private let counter = FrameCounter()
-        /// Strong, so a freed track's address cannot be recycled under the identity check.
         private var attached: VideoTrack?
+        private var counter: FrameCounter?
 
         init(publication: RemoteTrackPublication, room: Room) {
             self.publication = publication
             self.room = room
         }
 
+        private func detach() async {
+            if let attached, let counter { await attached.remove(videoRenderer: counter) }
+            attached = nil
+            counter = nil
+        }
+
         private func diagnostics() async -> String {
             let sdp = await room._state.transport?.publisher.remoteDescription?.sdp
             return "sameObject=\(attached === (publication.track as? VideoTrack))"
                 + " trackAttached=\(publication.track != nil)"
-                + " answered=[\(sdp.map(ResubscribeCycleTests.answeredDirections) ?? "-")]"
+                + " answered=[\(ResubscribeCycleTests.describe(sdp))]"
         }
 
-        /// Returns once a frame has been decoded *since this call*.
+        /// Returns once a frame has been decoded on the publication's current track, after this
+        /// call began. Detaches first so nothing observed earlier can satisfy it.
         func awaitFrame(_ label: String, timeout: TimeInterval = 25) async throws {
-            counter.reset()
+            await detach()
             let deadline = Date().addingTimeInterval(timeout)
             while Date() < deadline {
                 if let track = publication.track as? VideoTrack {
                     if attached !== track {
-                        if let previous = attached { await previous.remove(videoRenderer: counter) }
-                        await track.add(videoRenderer: counter)
+                        await detach()
+                        let fresh = FrameCounter()
+                        await track.add(videoRenderer: fresh)
                         attached = track
+                        counter = fresh
                     }
-                    if counter.sawFrame { return }
+                    if counter?.sawFrame == true { return }
                 }
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
@@ -153,53 +161,73 @@ struct ResubscribeCycleTests {
         }
     }
 
-    /// Publishes a buffer-backed video track from `publisher` and returns the publication the
-    /// subscriber sees for it, with the capture task the caller must keep alive for frames to flow.
-    private static func publishAndLocate(from publisher: Room,
-                                         to subscriber: Room) async throws -> (RemoteTrackPublication, Task<Void, any Error>)
-    {
-        let bufferTrack = await LocalVideoTrack.createBufferTrack(
-            options: BufferCaptureOptions(dimensions: .h720_169),
-        )
-        let bufferCapturer = try #require(bufferTrack.capturer as? BufferCapturer)
-        let captureTask = try await createSampleVideoTrack { buffer in
-            bufferCapturer.capture(buffer)
-        }
-        try await publisher.localParticipant.publish(videoTrack: bufferTrack)
-
-        try await poll(timeout: 20, for: "subscriber sees the remote video publication") {
-            subscriber.remoteParticipants.values
-                .flatMap(\.videoTracks)
-                .contains { $0 is RemoteTrackPublication }
-        }
-        let publication = try #require(subscriber.remoteParticipants.values
-            .flatMap(\.videoTracks)
-            .compactMap { $0 as? RemoteTrackPublication }
-            .first)
-        return (publication, captureTask)
+    /// Counts decoded frames and opts out of adaptive stream.
+    ///
+    /// With adaptive stream on, whether the server keeps sending depends on how the SDK judges
+    /// this renderer's visibility — a second mechanism layered over the subscription itself, and
+    /// not the one under test.
+    private final class FrameCounter: VideoRenderer, @unchecked Sendable {
+        private let seen = StateSync(false)
+        var sawFrame: Bool { seen.copy() }
+        var isAdaptiveStreamEnabled: Bool { false }
+        var adaptiveStreamSize: CGSize { .init(width: 1920, height: 1080) }
+        func set(size _: CGSize) {}
+        func render(frame _: LiveKit.VideoFrame) { seen.mutate { $0 = true } }
     }
 
-    @Test(arguments: ResubscribeCycleTests.intervals)
-    func framesResumeOnEveryResubscribe(unsubscribeInterval: TimeInterval) async throws {
+    /// Publishes a continuously fed video track and returns the publication the subscriber sees.
+    ///
+    /// The frames come from ``BufferCapturer/startFeedingFrames(dimensions:)`` rather than the
+    /// sample asset: the asset is played once and runs out after a few hundred frames, which a
+    /// multi-cycle test outlives. The feeder is cancelled here if anything after it throws, since
+    /// the caller never gets a handle to cancel in that case.
+    private static func publishAndLocate(from publisher: Room,
+                                         to subscriber: Room) async throws -> (RemoteTrackPublication, Task<Void, Never>)
+    {
+        let track = await LocalVideoTrack.createBufferTrack(options: BufferCaptureOptions(dimensions: dimensions))
+        let capturer = try #require(track.capturer as? BufferCapturer)
+        let feeder = capturer.startFeedingFrames(dimensions: dimensions)
+        do {
+            try await publisher.localParticipant.publish(videoTrack: track)
+
+            try await poll(timeout: 20, for: "subscriber sees the remote video publication") {
+                subscriber.remoteParticipants.values
+                    .flatMap(\.videoTracks)
+                    .contains { $0 is RemoteTrackPublication }
+            }
+            let publication = try #require(subscriber.remoteParticipants.values
+                .flatMap(\.videoTracks)
+                .compactMap { $0 as? RemoteTrackPublication }
+                .first)
+            return (publication, feeder)
+        } catch {
+            feeder.cancel()
+            throw error
+        }
+    }
+
+    @Test func framesResumeOnEveryResubscribe() async throws {
         try await TestEnvironment.withRooms([
             RoomTestingOptions(singlePeerConnection: true, canPublish: true),
             RoomTestingOptions(singlePeerConnection: true, canSubscribe: true),
         ]) { rooms in
             let subscriber = rooms[1]
-            let (publication, captureTask) = try await Self.publishAndLocate(from: rooms[0], to: subscriber)
-            defer { captureTask.cancel() }
+            let (publication, feeder) = try await Self.publishAndLocate(from: rooms[0], to: subscriber)
+            defer { feeder.cancel() }
 
             let frames = FrameFollower(publication: publication, room: subscriber)
             try await frames.awaitFrame("initial subscription")
 
             var observed: [String] = []
+            var carryingSection: [Int?] = []
+
             for cycle in 1 ... Self.cycles {
                 try await publication.set(subscribed: false)
 
-                // Fixed, never awaited on a detach: whether the track clears here depends on the
-                // SDK build, and making the gap depend on that would change the server's section
-                // strategy along with it. See note 3.
-                let unsubDeadline = Date().addingTimeInterval(unsubscribeInterval)
+                // Fixed, and never awaited on a detach: whether the track clears here depends on
+                // the SDK build, and making the gap depend on that would change the server's
+                // section strategy along with it. See note 3.
+                let unsubDeadline = Date().addingTimeInterval(Self.unsubscribeInterval)
                 var detached = false
                 while Date() < unsubDeadline {
                     if publication.track == nil { detached = true }
@@ -211,16 +239,13 @@ struct ResubscribeCycleTests {
                 try await frames.awaitFrame("cycle \(cycle)")
 
                 let resubscribed = await subscriber._state.transport?.publisher.remoteDescription?.sdp
+                carryingSection.append(Self.sendingVideoIndex(resubscribed))
                 observed.append("cycle \(cycle): detached=\(detached)"
-                    + " unsubbed=[\(whileUnsubscribed.map(Self.answeredDirections) ?? "-")]"
-                    + " resubbed=[\(resubscribed.map(Self.answeredDirections) ?? "-")]")
+                    + " unsubbed=[\(Self.describe(whileUnsubscribed))]"
+                    + " resubbed=[\(Self.describe(resubscribed))]")
             }
 
-            // Printed on a pass too: which regime ran is the context for any later failure.
-            print("[resubscribe] interval=\(unsubscribeInterval)s")
-            for line in observed {
-                print("[resubscribe] \(line)")
-            }
+            Self.assertAlternatingRegime(carryingSection, observed: observed)
         }
     }
 }
