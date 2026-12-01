@@ -84,8 +84,7 @@ jobs:
             platform: "tvOS Simulator,name=Apple TV 4K (4th generation),OS=27.2"
 
     runs-on: ${{ matrix.os }}
-    # Xcode 27 visionOS can spend 28 minutes compiling/starting before 18 minutes of core tests.
-    timeout-minutes: ${{ startsWith(matrix.platform, 'visionOS ') && matrix.os == 'xcode-27' && 80 || 60 }}
+    timeout-minutes: 60
     env:
       LIBDISPATCH_COOPERATIVE_POOL_STRICT: ${{ matrix.strict-concurrency-env == true && '1' || '0' }}
       NSUnbufferedIO: "YES"
@@ -163,7 +162,7 @@ jobs:
       # Xcode 27 hands swiftc the Clang-only -fapplication-extension when it links the test bundles
       # under APPLICATION_EXTENSION_API_ONLY; linking through clang keeps that row on the primary toolchain.
       - name: Build & Test
-        timeout-minutes: ${{ startsWith(matrix.platform, 'visionOS ') && matrix.os == 'xcode-27' && 60 || 45 }}
+        timeout-minutes: 45
         run: |
           test_platform='${{ matrix.platform }}'
           if [[ "$test_platform" == *Simulator* ]]; then
