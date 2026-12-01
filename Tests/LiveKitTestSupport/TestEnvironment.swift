@@ -133,7 +133,9 @@ public enum TestEnvironment {
     /// assertion in the suite would still pass, measuring the wrong transport, so this fails the
     /// case instead.
     private static func assertNegotiatedTransportMode(_ rooms: [RoomFixture]) throws {
-        for fixture in rooms where fixture.room._state.roomOptions.singlePeerConnection {
+        for fixture in rooms where fixture.room._state.roomOptions.singlePeerConnection
+            && !fixture.toleratesTransportFallback
+        {
             guard case .publisherOnly = fixture.room._state.transport else {
                 throw TransportModeMismatch(identity: fixture.identity)
             }
@@ -159,6 +161,22 @@ public enum TestEnvironment {
         }
     }
 
+    /// `singlePeerConnection` is only passed when the case or the environment asks for a mode;
+    /// otherwise the SDK default stands, so flipping it is actually exercised by the shared suites.
+    private static func makeRoomOptions(_ options: RoomTestingOptions,
+                                        encryptionOptions: EncryptionOptions?) -> RoomOptions
+    {
+        if let singlePC = resolvedSinglePeerConnection(options.singlePeerConnection) {
+            RoomOptions(defaultAudioPublishOptions: options.defaultAudioPublishOptions,
+                        dataStreamOptions: options.dataStreamOptions, encryptionOptions: encryptionOptions,
+                        reportRemoteTrackStatistics: true, singlePeerConnection: singlePC)
+        } else {
+            RoomOptions(defaultAudioPublishOptions: options.defaultAudioPublishOptions,
+                        dataStreamOptions: options.dataStreamOptions, encryptionOptions: encryptionOptions,
+                        reportRemoteTrackStatistics: true)
+        }
+    }
+
     public static func withRooms(_ options: [RoomTestingOptions] = [],
                                  _ block: @escaping ([Room]) async throws -> Void) async throws
     {
@@ -175,17 +193,7 @@ public enum TestEnvironment {
             let encryptionOptions = $0.element.isE2eeEnabled
                 ? $0.element.encryptionOptions ?? EncryptionOptions(keyProvider: BaseKeyProvider(isSharedKey: true, sharedKey: sharedKey))
                 : nil
-            // Only specified when the case or the environment asks for a mode; otherwise the
-            // SDK default stands, so flipping it is actually exercised by the shared suites.
-            let roomOptions = if let singlePC = resolvedSinglePeerConnection($0.element.singlePeerConnection) {
-                RoomOptions(defaultAudioPublishOptions: $0.element.defaultAudioPublishOptions,
-                            dataStreamOptions: $0.element.dataStreamOptions, encryptionOptions: encryptionOptions,
-                            reportRemoteTrackStatistics: true, singlePeerConnection: singlePC)
-            } else {
-                RoomOptions(defaultAudioPublishOptions: $0.element.defaultAudioPublishOptions,
-                            dataStreamOptions: $0.element.dataStreamOptions, encryptionOptions: encryptionOptions,
-                            reportRemoteTrackStatistics: true)
-            }
+            let roomOptions = makeRoomOptions($0.element, encryptionOptions: encryptionOptions)
 
             let room = Room(delegate: $0.element.delegate, connectOptions: connectOptions, roomOptions: roomOptions)
             let roomName = $0.element.roomName ?? sharedRoomName
@@ -206,7 +214,8 @@ public enum TestEnvironment {
             return RoomFixture(room: room,
                                identity: identity,
                                url: url,
-                               token: token)
+                               token: token,
+                               toleratesTransportFallback: $0.element.toleratesTransportFallback)
         }
 
         let allRooms = rooms.map(\.room)
@@ -236,6 +245,7 @@ public enum TestEnvironment {
         let identity: String
         let url: String
         let token: String
+        let toleratesTransportFallback: Bool
     }
 
     private static func connectAndDiscover(_ rooms: [RoomFixture], sharedRoomName: String) async throws {

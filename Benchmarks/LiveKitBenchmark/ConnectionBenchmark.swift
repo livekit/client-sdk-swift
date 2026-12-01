@@ -55,7 +55,9 @@ let connectionBenchmarks: @Sendable () -> Void = {
         let tokenGen = TokenGenerator(apiKey: config.apiKey, apiSecret: config.apiSecret)
 
         for _ in benchmark.scaledIterations {
-            let room = Room()
+            // Explicit: single PC is the default now, so a bare `Room()` here would measure it
+            // and duplicate BM-CONN-003 rather than the dual-PC baseline this case exists for.
+            let room = Room(roomOptions: RoomOptions(singlePeerConnection: false))
             let roomName = "benchmark-conn-001-\(UUID().uuidString.prefix(8))"
             let token = tokenGen.generate(roomName: roomName, identity: "bench-sender")
 

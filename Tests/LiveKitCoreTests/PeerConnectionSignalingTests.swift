@@ -301,6 +301,38 @@ struct PeerConnectionSignalingTests {
         }
     }
 
+    /// A full reconnect after a `/rtc` fallback stays connected.
+    ///
+    /// `fullConnectSequence` used to re-read `roomOptions.singlePeerConnection` rather than what
+    /// the session negotiated, so against a server with no `/rtc/v1` the reconnect asked for single
+    /// PC again and rebuilt the v1 join URL. The fallback does not fire a second time — the
+    /// reconnect skips the validation that raises `serviceNotFound` — so the room stayed
+    /// disconnected. Only reachable once single PC is the default, which is why it rides with it.
+    ///
+    /// `useV0SignalPath` is set directly because the dev server does serve `/rtc/v1`: the flag is
+    /// exactly what a real fallback records, and setting it reproduces the state without needing a
+    /// legacy server.
+    @Test func fullReconnectHonoursALegacyFallback() async throws {
+        let reconnectWatcher = ReconnectWatcher()
+
+        try await TestEnvironment.withRooms([
+            roomTestingOptions(mode: .singlePC, delegate: reconnectWatcher, canPublish: true),
+        ]) { rooms in
+            let room = rooms[0]
+
+            await room.signalClient._state.mutate { $0.useV0SignalPath = true }
+
+            reconnectWatcher.prepareForReconnect(expectedTrackCount: room.localParticipant.trackPublications.count)
+            try await room.debug_simulate(scenario: .fullReconnect)
+            try await reconnectWatcher.waitForReconnect(withTracks: false)
+
+            #expect(room.connectionState == .connected, "the reconnect must honour the recorded fallback")
+            if case .publisherOnly = room._state.transport {
+                Issue.record("the reconnect asked for single PC again instead of honouring the fallback")
+            }
+        }
+    }
+
     @Test(arguments: SignalingMode.allCases)
     func publishManyTracks(mode: SignalingMode) async throws {
         try await TestEnvironment.withRooms([
@@ -395,7 +427,13 @@ struct PeerConnectionSignalingTests {
 
     @Test(.enabled(if: isLocalhost, "Requires localhost server"))
     func v1LocalhostFallback() async throws {
-        try await TestEnvironment.withRooms([roomTestingOptions(mode: .singlePC, canPublish: true)]) { rooms in
+        // The fallback is this case's subject, so it opts out of the negotiated-mode check that
+        // every other case wants: against a server with no `/rtc/v1` the check would fail the run
+        // before the body could observe the fallback it exists to tolerate.
+        let options = RoomTestingOptions(singlePeerConnection: true,
+                                         toleratesTransportFallback: true,
+                                         canPublish: true)
+        try await TestEnvironment.withRooms([options]) { rooms in
             let room = rooms[0]
             #expect(room.connectionState == .connected)
 

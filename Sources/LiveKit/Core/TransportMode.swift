@@ -17,9 +17,9 @@
 internal import LiveKitWebRTC
 
 enum TransportMode: Equatable {
-    /// Single peer connection: publisher handles both publishing and receiving.
+    /// Single peer connection (default): publisher handles both publishing and receiving.
     case publisherOnly(publisher: Transport)
-    /// Dual peer connection with subscriber as primary (default).
+    /// Dual peer connection with subscriber as primary.
     case subscriberPrimary(publisher: Transport, subscriber: Transport)
     /// Dual peer connection with publisher as primary.
     case publisherPrimary(publisher: Transport, subscriber: Transport)
