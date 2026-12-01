@@ -1,5 +1,5 @@
 # Collector for the telemetry end-to-end test: accepts OTLP/HTTP on :4319 and writes every batch
-# as one JSON line the test reads back. Run: otelcol-contrib --config Tests/LiveKitCoreTests/Telemetry/otelcol.yaml
+# as one JSON line the test reads back. Run: otelcol-contrib --config .github/otelcol.yaml
 # (CI downloads the binary in ci.yaml: macOS runners have no container runtime.)
 receivers:
   otlp:
