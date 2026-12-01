@@ -337,7 +337,7 @@ Telemetry records can contain:
 - Identifiers: room name and room ID, local participant identity and ID, remote participant identities, track IDs, and session and trace IDs.
 - Custom events and attributes that your app supplies with `Room.emitTelemetryEvent(_:attributes:)` and `Room.setTelemetryAttribute(_:value:)`, unchanged.
 
-Room names and participant identities come from your tokens and can identify a person. Before upload, the telemetry core replaces credential patterns (JWTs, bearer tokens and `token` values) in log text. This is not general personal-data redaction, and it does not change custom events or attributes. Do not put secrets or unnecessary personal data in room names, participant identities, custom events or attributes.
+Telemetry is not anonymous. Room names and participant identities come from your tokens and can identify a person, and SDK warning and error logs can contain them too. Before upload, the telemetry core replaces credential patterns (JWTs, bearer tokens and `token` values) in log text. This is not general personal-data redaction, and it does not change identifiers, custom events or attributes. Do not put secrets or unnecessary personal data in room names, participant identities, custom events or attributes.
 
 The SDK keeps telemetry in the app's Caches directory (`Caches/livekit-telemetry/<bundle ID>`) until it uploads it. On the default path, the participant token authorizes each upload. When the SDK processes the cache, it deletes cached telemetry that is older than 24 hours. It does not delete files at an exact time, for example while the app does not run. This limit applies only to the cache on the device. It is not the retention period of uploaded data.
 
