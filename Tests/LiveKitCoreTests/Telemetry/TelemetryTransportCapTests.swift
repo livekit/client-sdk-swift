@@ -78,7 +78,7 @@ final class WeakReference<Value: AnyObject>: @unchecked Sendable {
     private static func transport() -> URLSessionTelemetryTransport {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ChunkedCollector.self, StalledCollector.self, EndlessCollector.self]
-        return URLSessionTelemetryTransport(session: URLSession(configuration: configuration))
+        return URLSessionTelemetryTransport(configuration: configuration)
     }
 
     private static func request(_ host: String) -> ExportRequest {

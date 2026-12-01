@@ -189,8 +189,8 @@ struct TelemetryTests {
     @Test func transportPassesAnswersThroughAndStaysOnItsOrigin() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [CollectorStub.self]
-        let session = URLSession(configuration: configuration, delegate: SameOriginRedirects(), delegateQueue: nil)
-        let transport = URLSessionTelemetryTransport(session: session)
+        let transport = URLSessionTelemetryTransport(configuration: configuration)
+        let session = URLSession(configuration: configuration)
         let request = ExportRequest(url: "http://collector.test/v1/logs", headers: ["Authorization": "Bearer token"], body: Data([1, 2, 3]))
 
         CollectorStub.answer.mutate { $0 = .success(.init(status: 429, headers: ["Retry-After": "7"], body: Data("quota".utf8))) }
@@ -208,8 +208,8 @@ struct TelemetryTests {
         {
             let redirect = try URLRequest(url: #require(URL(string: target)))
             let followed = await withCheckedContinuation { continuation in
-                SameOriginRedirects().urlSession(session, task: task, willPerformHTTPRedirection: HTTPURLResponse(),
-                                                 newRequest: redirect) { continuation.resume(returning: $0 != nil) }
+                transport.reader.urlSession(session, task: task, willPerformHTTPRedirection: HTTPURLResponse(),
+                                            newRequest: redirect) { continuation.resume(returning: $0 != nil) }
             }
             #expect(followed == follows, "\(target)")
         }

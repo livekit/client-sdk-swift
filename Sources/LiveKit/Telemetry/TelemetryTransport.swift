@@ -22,18 +22,15 @@ import Foundation
 /// Moves the core's requests: status, headers and body go back untouched and the core decides
 /// what they mean. Only a missing answer is an error.
 final class URLSessionTelemetryTransport: TelemetryTransport {
-    /// Ephemeral (no cookies, no cache), and never follows a redirect to another origin: the
-    /// request carries the participant token.
-    static let defaultSession = URLSession(configuration: .ephemeral, delegate: SameOriginRedirects(), delegateQueue: nil)
-
     /// Reads every answer of this transport; owned by `session`, which this transport owns.
     let reader = BoundedReader(limit: URLSessionTelemetryTransport.maxResponseBytes)
     private let session: URLSession
 
-    /// `session` gives the configuration only: requests run on a session of this transport's own,
-    /// whose delegate bounds every answer while it is read, on every OS.
-    init(session: URLSession = URLSessionTelemetryTransport.defaultSession) {
-        self.session = URLSession(configuration: session.configuration, delegate: reader, delegateQueue: nil)
+    /// Ephemeral by default (no cookies, no cache). The session's delegate bounds every answer
+    /// while it is read, on every OS, and follows no redirect to another origin: the request
+    /// carries the participant token.
+    init(configuration: URLSessionConfiguration = .ephemeral) {
+        session = URLSession(configuration: configuration, delegate: reader, delegateQueue: nil)
     }
 
     deinit {
@@ -157,15 +154,9 @@ final class BoundedReader: NSObject, URLSessionDataDelegate, @unchecked Sendable
 }
 
 /// A redirect to another scheme, host or port is not followed: the 3xx comes back as the answer.
-final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+enum SameOriginRedirects {
     static func follows(_ request: URLRequest, of task: URLSessionTask) -> Bool {
         let from = task.originalRequest?.url, to = request.url
         return from?.scheme == to?.scheme && from?.host == to?.host && from?.port == to?.port
-    }
-
-    func urlSession(_: URLSession, task: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void)
-    {
-        completionHandler(Self.follows(request, of: task) ? request : nil)
     }
 }
