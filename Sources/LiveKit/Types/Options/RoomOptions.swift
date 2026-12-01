@@ -69,8 +69,8 @@ public final class RoomOptions: NSObject, Sendable, Loggable {
     /// Defaults to `true`, matching client-sdk-js and rust-sdks.
     ///
     /// - Note: Requires LiveKit Cloud or LiveKit OSS >= 1.9.2. Against an older server the SDK
-    ///   falls back to the legacy dual peer connection path automatically, so this costs one
-    ///   failed request rather than a failed connect.
+    ///   falls back to the legacy dual peer connection path automatically, so this costs a failed
+    ///   `/rtc/v1` attempt rather than a failed connect.
     public let singlePeerConnection: Bool
 
     override public init() {

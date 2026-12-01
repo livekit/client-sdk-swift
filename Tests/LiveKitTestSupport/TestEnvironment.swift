@@ -150,31 +150,16 @@ public enum TestEnvironment {
         }
     }
 
-    /// Forces a transport mode for a whole run, so CI can exercise the shared suites both ways:
-    /// `LK_TEST_SINGLE_PC=1` or `=0`. Unset leaves each case to its own choice, which is the
-    /// SDK default unless the case asked for something else.
-    private static func resolvedSinglePeerConnection(_ requested: Bool?) -> Bool? {
-        switch ProcessInfo.processInfo.environment["LK_TEST_SINGLE_PC"] {
-        case "1": true
-        case "0": false
-        default: requested
-        }
-    }
-
-    /// `singlePeerConnection` is only passed when the case or the environment asks for a mode;
-    /// otherwise the SDK default stands, so flipping it is actually exercised by the shared suites.
+    /// A case that does not ask for a mode gets the SDK default, so flipping that default is
+    /// actually exercised by the shared suites. Cases that do ask — `PeerConnectionSignalingTests`,
+    /// `TransceiverReleaseTests`, `PublishTrackTests` — keep dual PC covered.
     private static func makeRoomOptions(_ options: RoomTestingOptions,
                                         encryptionOptions: EncryptionOptions?) -> RoomOptions
     {
-        if let singlePC = resolvedSinglePeerConnection(options.singlePeerConnection) {
-            RoomOptions(defaultAudioPublishOptions: options.defaultAudioPublishOptions,
-                        dataStreamOptions: options.dataStreamOptions, encryptionOptions: encryptionOptions,
-                        reportRemoteTrackStatistics: true, singlePeerConnection: singlePC)
-        } else {
-            RoomOptions(defaultAudioPublishOptions: options.defaultAudioPublishOptions,
-                        dataStreamOptions: options.dataStreamOptions, encryptionOptions: encryptionOptions,
-                        reportRemoteTrackStatistics: true)
-        }
+        RoomOptions(defaultAudioPublishOptions: options.defaultAudioPublishOptions,
+                    dataStreamOptions: options.dataStreamOptions, encryptionOptions: encryptionOptions,
+                    reportRemoteTrackStatistics: true,
+                    singlePeerConnection: options.singlePeerConnection ?? RoomOptions().singlePeerConnection)
     }
 
     public static func withRooms(_ options: [RoomTestingOptions] = [],
