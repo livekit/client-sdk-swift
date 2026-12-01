@@ -24,10 +24,6 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
     private class DelegateAdapter: NSObject, LKRTCFrameCryptorDelegate {
         weak var target: E2EEManager?
 
-        init(target: E2EEManager? = nil) {
-            self.target = target
-        }
-
         func frameCryptor(_ frameCryptor: LKRTCFrameCryptor,
                           didStateChangeWithParticipantId participantId: String,
                           with stateChanged: LKRTCFrameCryptorState)
@@ -71,7 +67,7 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
     // Reference to Room
     private weak var _room: Room?
 
-    private lazy var delegateAdapter: DelegateAdapter = .init(target: self)
+    private let delegateAdapter = DelegateAdapter()
 
     private var _state = StateSync(State())
 
@@ -104,6 +100,7 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
         let (requests, continuation) = AsyncStream.makeStream(of: Request.self)
         requestContinuation = continuation
         super.init()
+        delegateAdapter.target = self
         observe(requests: requests)
         observeKeyIndex()
     }
@@ -114,6 +111,7 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
         let (requests, continuation) = AsyncStream.makeStream(of: Request.self)
         requestContinuation = continuation
         super.init()
+        delegateAdapter.target = self
         observe(requests: requests)
         observeKeyIndex()
     }

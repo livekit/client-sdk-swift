@@ -34,7 +34,7 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
     // MARK: - Metrics
 
-    lazy var metricsManager = MetricsManager()
+    let metricsManager = MetricsManager()
 
     // MARK: - Public
 
@@ -196,6 +196,8 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         var reconnectTask: AnyTaskCancellable?
         var disconnectError: LiveKitError?
         var hasPublished: Bool = false
+        // Reset by `cleanUp`: a loss from before a new connection must not resume it
+        var hasLostConnectivity: Bool = false
 
         // Dependency plane: which per-connection / per-join subsystems exist. Payloads are staged
         // and retired only through its transitions (connect / configureTransports / cleanUp).
@@ -297,6 +299,12 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         // log sdk & os versions
         log("sdk: \(LiveKitSDK.version), ffi: \(LiveKitSDK.ffiVersion), os: \(String(describing: Utils.os()))(\(Utils.osVersionString())), modelId: \(String(describing: Utils.modelIdentifier() ?? "unknown"))")
 
+        // Lazy initialization is not atomic: force these while `self` is still owned by this initializer.
+        _ = localParticipant
+        _ = subscriberDataChannel
+        _ = publisherDataChannel
+        _ = preConnectBuffer
+
         signalClient._delegate.set(delegate: self)
 
         log()
@@ -310,6 +318,8 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         Task { @MainActor in
             AppStateListener.shared.delegates.add(delegate: self)
         }
+
+        ConnectivityListener.shared.add(delegate: self)
 
         Task {
             await metricsManager.register(room: self)
@@ -579,6 +589,7 @@ extension Room {
     //   recursive cleanUp call through the onFailure path.
     //
     // Cancellation contract — cleanUp() must NEVER be guarded by Task.isCancelled:
+    // A Leave handler continues cleanup after SignalClient.cleanUp cancels its message loop.
     //
     //   disconnect()
     //       cancelReconnect() ──► reconnectTask cancelled
@@ -759,6 +770,32 @@ extension Room {
     }
 }
 
+// MARK: - ConnectivityListenerDelegate
+
+extension Room: ConnectivityListenerDelegate {
+    func connectivityListener(_: ConnectivityListener, didUpdate hasConnectivity: Bool) {
+        guard shouldResume(onConnectivity: hasConnectivity) else { return }
+
+        Task {
+            do {
+                try await startReconnect(reason: .networkSwitch)
+            } catch {
+                log("Failed calling startReconnect, error: \(error)")
+            }
+        }
+    }
+
+    /// Records a loss. Returns `true` when connectivity returns after a loss and the room is connected with no reconnect in progress.
+    func shouldResume(onConnectivity hasConnectivity: Bool) -> Bool {
+        _state.mutate {
+            let hadLostConnectivity = $0.hasLostConnectivity
+            $0.hasLostConnectivity = !hasConnectivity
+            // A connection from before the loss can stay silent for a long time before it fails
+            return hasConnectivity && hadLostConnectivity && $0.connectionState == .connected && $0.isReconnectingWithMode == nil
+        }
+    }
+}
+
 // MARK: - AppStateDelegate
 
 extension Room: AppStateDelegate {
@@ -815,9 +852,10 @@ extension Room: AppStateDelegate {
 
 // MARK: - Devices
 
-@available(*, deprecated, renamed: "AudioManager.shared.isVoiceProcessingBypassed")
+// swiftformat:disable:next extensionAttributes
 public extension Room {
     /// Set this to true to bypass initialization of voice processing.
+    @available(*, deprecated, renamed: "AudioManager.shared.isVoiceProcessingBypassed")
     @objc
     static var bypassVoiceProcessing: Bool {
         get { AudioManager.shared.isVoiceProcessingBypassed }

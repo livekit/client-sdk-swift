@@ -1,5 +1,5 @@
-// swift-tools-version:6.1
-// (Xcode16.3+)
+// swift-tools-version:6.2
+// (Xcode26.0+)
 
 import PackageDescription
 
@@ -10,6 +10,7 @@ let package = Package(
         .macOS(.v10_15),
         .macCatalyst(.v14),
         .tvOS(.v17),
+        .visionOS(.v26),
     ],
     products: [
         .library(
@@ -19,8 +20,8 @@ let package = Package(
     ],
     dependencies: [
         // LK-Prefixed Dynamic WebRTC XCFramework
-        .package(url: "https://github.com/livekit/webrtc-xcframework.git", exact: "150.7871.05"),
-        .package(url: "https://github.com/livekit/livekit-ffi-xcframework.git", exact: "0.13.1"),
+        .package(url: "https://github.com/livekit/webrtc-xcframework.git", exact: "150.7871.08"),
+        .package(url: "https://github.com/livekit/livekit-ffi-xcframework.git", exact: "0.13.4"),
         // Test-only: conformance oracle for the nanopb facades.
         .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.31.0"),
         // Only used for DocC generation
