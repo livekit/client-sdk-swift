@@ -60,7 +60,7 @@ extension Room: TransportDelegate {
         {
             Task {
                 do {
-                    try await startReconnect(reason: .transport)
+                    try await startReconnect(reason: .peerConnection(singlePC: transport.singlePCMode, target: transport.target))
                 } catch {
                     log("Failed calling startReconnect, error: \(error)", .error)
                 }

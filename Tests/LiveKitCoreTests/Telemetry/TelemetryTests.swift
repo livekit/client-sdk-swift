@@ -32,9 +32,9 @@ import UIKit
 /// End to end through the Rust core into a local OpenTelemetry collector: `livekit-server --dev`
 /// and `otelcol-contrib --config .github/otelcol.yaml`, which writes every
 /// OTLP request as a JSON line (CI starts both; see ci.yaml). The pipeline is process-wide, hence
-/// one serialized suite. The story ends with the opt-out, which lasts for the process: it is
-/// declared last, and a serialized suite runs its tests in declaration order. The tests before
-/// it need telemetry on and fail, rather than pass vacuously, should that order ever change.
+/// explicit sequence for all checks that need telemetry before the irreversible opt-out.
+/// Run the full test target serially, as LiveKitCI does: suite serialization alone cannot
+/// isolate this process-wide pipeline from other suites that create Rooms.
 @Suite(.serialized, .tags(.e2e), TestLimits.e2e)
 struct TelemetryTests {
     static let fileCollector = "http://127.0.0.1:4319"
@@ -43,7 +43,7 @@ struct TelemetryTests {
     /// `ConnectOptions.reconnectAttempts` is a plain `Int`. A negative count makes the retry
     /// helper run its one final attempt with that count as the attempt number, which the
     /// reconnect span must record without trapping.
-    @Test func aNegativeRetryCountStillReconnects() async throws {
+    private func aNegativeRetryCountStillReconnects() async throws {
         try await TestEnvironment.withRooms([RoomTestingOptions()]) { rooms in
             let room = rooms[0]
             try Self.requireCollecting()
@@ -92,7 +92,7 @@ struct TelemetryTests {
     /// publication itself must end the pending `lk.subscribe`: left open, the core keeps polling
     /// at its fast interval and ends the span as `timed_out` 30 s later. A subscribe after that
     /// is a new intent, and a cancellation report that arrives after it must not end it.
-    @Test func aSubscribeTakenBackBeforeItAttachesIsNotLeftPending() async throws {
+    private func aSubscribeTakenBackBeforeItAttachesIsNotLeftPending() async throws {
         try await Self.withUnattachedPublication { subscriber, publish, pending in
             let publication = try await publish()
             try await poll(timeout: 10, for: "the automatic intent reaches the core") { pending() }
@@ -115,7 +115,7 @@ struct TelemetryTests {
     /// delivered the remote publish, which is where the automatic intent starts. The queue is
     /// held here, so the order is fixed. The late start must not reopen `lk.subscribe`, and a
     /// subscribe after that still opens one.
-    @Test func aPublishDeliveredAfterTheUnsubscribeDoesNotReopenIt() async throws {
+    private func aPublishDeliveredAfterTheUnsubscribeDoesNotReopenIt() async throws {
         try await Self.withUnattachedPublication { subscriber, publish, pending in
             let held = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
             let armed = StateSync(true)
@@ -143,7 +143,7 @@ struct TelemetryTests {
     }
 
     /// An attached track that the app unsubscribes still ends through `didUnsubscribe`.
-    @Test func anAttachedSubscriptionEndsThroughTheDelegate() async throws {
+    private func anAttachedSubscriptionEndsThroughTheDelegate() async throws {
         try Self.requireCollecting()
         try await TestEnvironment.withRooms([RoomTestingOptions(canPublish: true), RoomTestingOptions(canSubscribe: true)]) { rooms in
             let publisher = rooms[0], subscriber = rooms[1]
@@ -171,7 +171,7 @@ struct TelemetryTests {
 
     /// The core's RTC window is one minute by default, and a Room polls at half of it while
     /// nothing waits for first media: the interval the installed pipeline actually uses.
-    @Test func theDefaultStatsWindowIsOneMinute() async throws {
+    private func theDefaultStatsWindowIsOneMinute() async throws {
         try Self.requireCollecting()
         try await TestEnvironment.withRoom(RoomTestingOptions()) { room in
             let scope = try #require(room.telemetryScope)
@@ -179,7 +179,7 @@ struct TelemetryTests {
         }
     }
 
-    /// The tests before the story need telemetry on: they run before its opt-out.
+    /// Every lifecycle helper must observe a live pipeline before the story opts out.
     static func requireCollecting() throws {
         try #require(!telemetryIsDisabled(), "the opt-out at the end of this suite already ran")
     }
@@ -227,10 +227,39 @@ struct TelemetryTests {
         #expect(message.count.copy() == 1)
     }
 
+    @Test func reconnectAttributionKeepsModeAndTarget() {
+        #expect(ReconnectTrigger.peerConnection(singlePC: true, target: .publisher).telemetry == .transportFailed)
+        #expect(ReconnectTrigger.peerConnection(singlePC: false, target: .publisher).telemetry == .publisherFailed)
+        #expect(ReconnectTrigger.peerConnection(singlePC: false, target: .subscriber).telemetry == .subscriberFailed)
+    }
+
+    @Test func reconnectChecksRejectUnboundedOrIncompleteCycles() {
+        func span(_ reason: String, _ mode: String, _ start: UInt64, _ end: UInt64, attempts: Bool = true) -> OTLPFile.Span {
+            .init(name: "lk.reconnect", traceId: "test", start: start, end: end,
+                  attributes: ["lk.reconnect.reason": reason, "lk.reconnect.mode": mode, "lk.outcome": "ok", "lk.reconnect.attempts": "1"],
+                  events: attempts ? ["attempt 1 \(mode)"] : [], eventTimes: [:])
+        }
+        let quick = span("debug", "quick", 1, 2), full = span("debug", "full", 5, 6)
+        let inherited = span("signal_disconnected", "full", 3, 4)
+        #expect(Self.validReconnects([quick, full]))
+        #expect(Self.validReconnects([quick, inherited, full]))
+        #expect(!Self.validReconnects([quick, full] + Array(repeating: inherited, count: 100)))
+        #expect(!Self.validReconnects([quick, span("signal_disconnected", "full", 3, 4, attempts: false), full]))
+        #expect(!Self.validReconnects([quick, span("websocket", "quick", 3, 4), full]))
+        #expect(!Self.validReconnects([quick, span("signal_disconnected", "full", 7, 8), full]))
+        #expect(!Self.validReconnects([span("debug", "quick", 1, 2, attempts: false), full]))
+    }
+
     /// One call and its aftermath: connect → publish (one publish fails on a denied microphone) →
     /// subscribe to first media → quick and full reconnect → app data → disconnect → opt-out.
     @Test(.enabled(if: collectorAvailable, "no LK_TELEMETRY_ENDPOINT and no collector on 127.0.0.1:4319"))
     func aCallFromConnectToOptOut() async throws {
+        try await aNegativeRetryCountStillReconnects()
+        try await aSubscribeTakenBackBeforeItAttachesIsNotLeftPending()
+        try await aPublishDeliveredAfterTheUnsubscribeDoesNotReopenIt()
+        try await anAttachedSubscriptionEndsThroughTheDelegate()
+        try await theDefaultStatsWindowIsOneMinute()
+
         // The core reads the override when the pipeline starts: restart it pointed at the collector,
         // or at a backend of your own when `LK_TELEMETRY_ENDPOINT` is already set (see the PR).
         setenv("LK_TELEMETRY_ENDPOINT", Self.fileCollector, 0)

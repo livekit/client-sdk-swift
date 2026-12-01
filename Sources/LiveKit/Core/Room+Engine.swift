@@ -264,6 +264,15 @@ public enum StartReconnectReason: Sendable {
     case debug
 }
 
+/// Internal reconnect cause, including the mode and target of a failed peer connection.
+enum ReconnectTrigger: Sendable {
+    case websocket
+    case transport
+    case peerConnection(singlePC: Bool, target: Livekit_SignalTarget)
+    case networkSwitch
+    case debug
+}
+
 // Room+ConnectSequences
 extension Room {
     /// The outcome of ``connectSignal(_:_:singlePC:earlyPublisher:)``: what the server answered,
@@ -410,7 +419,7 @@ extension Room {
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
-    func startReconnect(reason: StartReconnectReason, nextReconnectMode: ReconnectMode? = nil) async throws {
+    func startReconnect(reason: ReconnectTrigger, nextReconnectMode: ReconnectMode? = nil) async throws {
         log("[Connect] Starting, reason: \(reason)")
 
         guard case .connected = _state.connectionState else {

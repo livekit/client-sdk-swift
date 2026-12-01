@@ -142,13 +142,8 @@ extension TelemetryTests {
             #expect(Set(connect.events).isSuperset(of: ["ws_open", "signal", "join_recv", "pc_created"]), "\(connect.events)")
             #expect(connect.attributes["lk.outcome"] == "ok" && connect.attributes["lk.connect.attempt"] == "1")
         }
-        // One span per reconnect cycle. The two debug cycles are the story's; the Room can add one of
-        // its own (a quick reconnect after an unpublish starts a second one, on main too).
         let reconnects = publisherSpans.filter { $0.name == "lk.reconnect" }
-        #expect(reconnects.allSatisfy { $0.attributes["lk.outcome"] == "ok" }, "\(reconnects.map(\.attributes))")
-        let debugReconnects = reconnects.filter { $0.attributes["lk.reconnect.reason"] == "debug" }.sorted { $0.start < $1.start }
-        #expect(debugReconnects.map { $0.attributes["lk.reconnect.mode"] } == ["quick", "full"], "\(reconnects.map(\.attributes))")
-        #expect(debugReconnects.allSatisfy { $0.events.contains { $0.hasPrefix("attempt 1 ") } }, "\(debugReconnects.map(\.events))")
+        #expect(Self.validReconnects(reconnects), "\(reconnects.map { ($0.attributes, $0.events) })")
 
         // Publish: two tracks, one denied microphone; subscribe: intent → first media.
         let publishes = publisherSpans.filter { $0.name == "lk.publish" }
@@ -178,6 +173,23 @@ extension TelemetryTests {
                 "the subscribe intent starts at join")
     }
 
+    /// Two requested cycles, with at most one inherited signal-triggered full reconnect between them.
+    static func validReconnects(_ spans: [OTLPFile.Span]) -> Bool {
+        let ordered = spans.sorted { $0.start < $1.start }
+        let debug = ordered.filter { $0.attributes["lk.reconnect.reason"] == "debug" }
+        guard (2 ... 3).contains(ordered.count), debug.count == 2,
+              debug.map({ $0.attributes["lk.reconnect.mode"] }) == ["quick", "full"],
+              ordered.allSatisfy({ span in
+                  guard let mode = span.attributes["lk.reconnect.mode"] else { return false }
+                  return span.attributes["lk.outcome"] == "ok" && span.events == ["attempt 1 \(mode)"] && span.attributes["lk.reconnect.attempts"] == "1"
+              }) else { return false }
+        return ordered.filter { $0.attributes["lk.reconnect.reason"] != "debug" }.allSatisfy {
+            $0.attributes["lk.reconnect.reason"] == "signal_disconnected"
+                && $0.attributes["lk.reconnect.mode"] == "full"
+                && $0.start >= debug[0].end && $0.end <= debug[1].start
+        }
+    }
+
     /// After a full reconnect the intent starts at the rejoin, not at the later subscription.
     func expectRejoin(_ otlp: OTLPFile, of call: Call) throws {
         let rejoin = try #require(otlp.spans.first { $0.traceId == call.subscriber && $0.name == "lk.reconnect" })
@@ -190,7 +202,7 @@ extension TelemetryTests {
         let mine = otlp.logs.filter { [call.publisher, call.subscriber].contains($0.traceId) }
 
         // RTC windows from one report per peer connection, each track in its direction.
-        // (No inbound audio: the test microphone never sends a packet.)
+        // Inbound audio depends on the platform microphone; synthetic video is deterministic.
         let windows = mine.filter { $0.eventName == "lk.rtc.stats.sample" }
         for (trace, kind, direction) in [(call.publisher, "audio", "outbound"), (call.publisher, "video", "outbound"), (call.subscriber, "video", "inbound")] {
             #expect(windows.contains { $0.traceId == trace && $0.attributes["lk.track.kind"] == kind && $0.attributes["lk.track.direction"] == direction },
@@ -217,6 +229,9 @@ extension TelemetryTests {
             #expect(otlp.logs.contains { $0.eventName == event }, "\(event)")
         }
         // The injected transitions, each recorded once it differs from the state before it.
+        let thermalStates = Set(otlp.logs.filter { $0.eventName == "lk.device.thermal.changed" }
+            .compactMap { $0.attributes["lk.device.thermal.state"] })
+        #expect(thermalStates.isSuperset(of: ["nominal", "fair", "serious", "critical"]), "\(thermalStates)")
         let pressures = otlp.logs.filter { $0.eventName == "lk.device.memory.changed" }.compactMap { $0.attributes["lk.device.memory.pressure"] }
         #expect(pressures.contains("critical") && pressures.filter { $0 == "normal" }.count >= 2, "\(pressures)")
         let appStates = otlp.logs.filter { $0.eventName == "lk.device.app_state.changed" }.compactMap { $0.attributes["lk.device.app_state"] }
@@ -309,6 +324,10 @@ extension TelemetryTests {
     /// Memory pressure and app state transitions, injected into a second device instrument: the
     /// adapter's path into the core, not the OS. Real pressure and backgrounding are device cases.
     func injectDeviceChanges() async throws {
+        // Simulated core input, not a claim that ProcessInfo observed actual heat or power changes.
+        for thermal: ThermalState in [.nominal, .fair, .serious, .critical, .nominal] {
+            telemetrySetDeviceState(state: DeviceState(thermal: thermal, appState: .foreground, memory: .normal, network: .wifi))
+        }
         let device = DeviceTelemetry()
         device.start()
         device.changes.yield(.memory(.critical))

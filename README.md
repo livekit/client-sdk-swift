@@ -332,10 +332,12 @@ Telemetry records can contain:
 - Timing and outcome of connect, reconnect, publish and subscribe operations, and the disconnect reason.
 - WebRTC quality statistics per track, for example bitrate, packet loss, jitter, round-trip time, frame rate, freezes and audio level. The audio level is a measured number, not a recording.
 - Device and network state: thermal state, Low Power Mode, memory pressure, foreground or background state, network type, and audio route changes and interruptions.
-- Warning and error logs from the SDK, the Rust core and WebRTC, with their known source file, line and function.
+- Warning and error logs from the SDK and Rust core, and error logs from WebRTC, with their known source file, line and function.
 - SDK version, OS name and version, and device model identifier.
 - Identifiers: room name and room ID, local participant identity and ID, remote participant identities, track IDs, and session and trace IDs.
 - Custom events and attributes that your app supplies with `Room.emitTelemetryEvent(_:attributes:)` and `Room.setTelemetryAttribute(_:value:)`, unchanged.
+
+SDK warning and error messages are described once before being sent to telemetry and the configured `Logger`. The logger receives that `String`, rather than the original `CustomStringConvertible` value; custom loggers should not rely on its concrete type or structured fields at these levels.
 
 Telemetry is not anonymous. Room names and participant identities come from your tokens and can identify a person, and SDK warning and error logs can contain them too. Before upload, the telemetry core replaces credential patterns (JWTs, bearer tokens and `token` values) in log text. This is not general personal-data redaction, and it does not change identifiers, custom events or attributes. Do not put secrets or unnecessary personal data in room names, participant identities, custom events or attributes.
 

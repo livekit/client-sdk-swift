@@ -247,11 +247,13 @@ extension SpanStep {
     }
 }
 
-extension StartReconnectReason {
+extension ReconnectTrigger {
     var telemetry: TelemetryReconnectReason {
         switch self {
         case .websocket: .signalDisconnected
         case .transport: .transportFailed
+        case let .peerConnection(singlePC, target):
+            singlePC ? .transportFailed : (target == .publisher ? .publisherFailed : .subscriberFailed)
         case .networkSwitch: .networkChanged
         case .debug: .debug
         }
