@@ -31,7 +31,7 @@ struct DataTrackRejoinTests {
         try await poll(for: "old track publication") { events.published.copy().count == 1 }
         let old = try #require(room.remoteParticipants[identity])
         let track = try #require(old.dataTracks["old"])
-        let disconnected = oldInfo.modifying { $0.state = .disconnected; $0.dataTracks = [] }
+        let disconnected = oldInfo.modifying { $0.state = .disconnected }
         let replacement = info(sid: "PA_new")
 
         try await update(room, disconnectFirst ? [disconnected, replacement] : [replacement, disconnected])
@@ -67,7 +67,7 @@ struct DataTrackRejoinTests {
             await room.cleanUp(isFullReconnect: true)
         }
         let replacementTrack = trackInfo("old").modifying { $0.sid = "DTR_new" }
-        let disconnected = oldInfo.modifying { $0.state = .disconnected; $0.dataTracks = [] }
+        let disconnected = oldInfo.modifying { $0.state = .disconnected }
         let replacement = info(sid: "PA_new", tracks: [replacementTrack])
         try await update(room, disconnectFirst ? [disconnected, replacement] : [replacement, disconnected])
         try await barrier(room, events: events)

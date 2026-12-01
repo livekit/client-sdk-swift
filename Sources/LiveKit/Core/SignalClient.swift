@@ -410,6 +410,12 @@ extension SignalClient {
 }
 
 private extension SignalClient {
+    func completeJoinResponse(_ response: Livekit_JoinResponse, from socket: WebSocket?) {
+        // A delayed callback from a retired connection must not complete a new connect().
+        guard _state.socket === socket else { return }
+        _connectResponseCompleter.resume(returning: .join(response))
+    }
+
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     func _process(_ signalResponse: Livekit_SignalResponse, encoded: Data) async {
         guard connectionState != .disconnected else {
@@ -427,13 +433,15 @@ private extension SignalClient {
             // owned: the oneof getter hands out a view into the decoded
             // `SignalResponse`, and this is kept for the whole session
             _state.mutate { $0.lastJoinResponse = joinResponse.owned() }
-            // The encoded form second: consumers that parse the wire format themselves must see
-            // it only once the room has applied the decoded one. Ordered but not awaited — this
-            // runs on the response queue, so waiting here would put app delegate code in front
-            // of every later signal message.
-            _delegate.notifyDetached(inOrder: { await $0.signalClient(self, didReceiveConnectResponse: .join(joinResponse)) },
-                                     { await $0.signalClient(self, didReceiveEncodedResponse: .join(encoded)) })
-            _connectResponseCompleter.resume(returning: .join(joinResponse))
+            // Apply the snapshot as one delegate operation before connect() can resume
+            // response queues. Later updates must not overtake its encoded data-track view.
+            Task.detachedDiscarding { [delegate = _delegate, socket = _state.socket] in
+                try await delegate.notifyAsync { delegate in
+                    await delegate.signalClient(self, didReceiveConnectResponse: .join(joinResponse))
+                    await delegate.signalClient(self, didReceiveEncodedResponse: .join(encoded))
+                }
+                await self.completeJoinResponse(joinResponse, from: socket)
+            }
             await _restartPingTimer()
 
         case let .reconnect(response):

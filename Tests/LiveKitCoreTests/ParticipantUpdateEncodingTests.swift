@@ -40,6 +40,20 @@ struct ParticipantUpdateEncodingTests {
             == Data([0x2A, 0x03]) + updateUnknown + responseUnknown)
     }
 
+    @Test func disconnectedMetadataIsRemovedWithoutLosingUnknownFields() throws {
+        let participant = Livekit_ParticipantInfo.with {
+            $0.sid = "PA_old"
+            $0.state = .disconnected
+            $0.dataTracks = [.with { $0.sid = "DTR_old"; $0.name = "old"; $0.pubHandle = 1 }]
+        }
+        let unknown = Data([0xA0, 0x06, 0x07])
+        let payload = try participant.serializedData() + unknown
+        let expected = try participant.modifying { $0.dataTracks = [] }.serializedData() + unknown
+        let encoded = Data([0x2A, UInt8(payload.count + 2), 0x0A, UInt8(payload.count)]) + payload + unknown
+        let filtered = try SignalClient.filterParticipantUpdate(encoded, removing: [])
+        #expect(filtered == Data([0x2A, UInt8(expected.count + 2), 0x0A, UInt8(expected.count)]) + expected + unknown)
+    }
+
     @Test(arguments: [Data([0x2A, 0x80]), Data([0x2A, 0x02, 0x0A, 0x07]), Data([0x28, 0x01])])
     func malformedUpdateFails(encoded: Data) {
         #expect(throws: LiveKitError.self) {

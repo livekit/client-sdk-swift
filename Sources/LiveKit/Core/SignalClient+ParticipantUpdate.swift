@@ -25,12 +25,15 @@ extension SignalClient {
     /// Keep accepted participants' original bytes: re-encoding decoded messages would lose
     /// unknown fields that the data track managers may understand.
     nonisolated static func filterParticipantUpdate(_ encoded: Data, removing ignored: IndexSet) throws -> Data {
-        guard !ignored.isEmpty else { return encoded }
         var index = 0
         return try mapMessageFields(encoded, field: UInt32(livekit_SignalResponse_update_tag)) { update in
             try mapMessageFields(update, field: UInt32(livekit_ParticipantUpdate_participants_tag)) { participant in
                 defer { index += 1 }
-                return ignored.contains(index) ? nil : participant
+                guard !ignored.contains(index) else { return nil }
+                // Rust reads publications without checking participant state. Departures
+                // can retain their last metadata, which must not republish those tracks.
+                guard try Livekit_ParticipantInfo(serializedBytes: participant).state == .disconnected else { return participant }
+                return try mapMessageFields(participant, field: UInt32(livekit_ParticipantInfo_data_tracks_tag)) { _ in nil }
             }
         }
     }

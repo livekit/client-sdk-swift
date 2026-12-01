@@ -32,7 +32,7 @@ extension DataTracks {
         let updates = participants.reduce(into: [Participant.Identity: RemoteSession]()) {
             $0[Participant.Identity(from: $1.identity)] = RemoteSession(
                 sid: $1.sid,
-                tracks: $1.dataTracks.reduce(into: [:]) { $0[$1.sid] = $1.owned() },
+                tracks: $1.state == .disconnected ? [:] : $1.dataTracks.reduce(into: [:]) { $0[$1.sid] = $1.owned() },
             )
         }
         let (replaced, retired) = _remoteState.mutate { state in
