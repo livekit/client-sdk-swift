@@ -45,7 +45,7 @@ enum Telemetry {
     /// Owns the opt-out's clean-up: one refused configure, which waits for the core's purge and
     /// then deletes ``storageDirectory`` (a failure stays with the core for a later opt-out). It
     /// blocks while it runs, so it runs here, never on the caller; at most once per process.
-    static let cleanUpQueue = DispatchQueue(label: "LiveKitSDK.telemetry.cleanup", qos: .utility)
+    static let cleanUpQueue = DispatchQueue(label: "io.livekit.telemetry.cleanup", qos: .utility)
     private static let cleanUpScheduled = StateSync(false)
 
     /// Test seam: runs on ``cleanUpQueue`` right before the refused configure.

@@ -331,7 +331,7 @@ Telemetry records can contain:
 
 - Timing and outcome of connect, reconnect, publish and subscribe operations, and the disconnect reason.
 - WebRTC quality statistics per track, for example bitrate, packet loss, jitter, round-trip time, frame rate, freezes and audio level. The audio level is a measured number, not a recording.
-- Device and network state: thermal state, Low Power Mode, memory pressure, foreground or background state, network type, battery level and charging state, and audio route changes and interruptions.
+- Device and network state: thermal state, Low Power Mode, memory pressure, foreground or background state, network type, and audio route changes and interruptions.
 - Warning and error logs from the SDK, the Rust core and WebRTC, with their known source file, line and function.
 - SDK version, OS name and version, and device model identifier.
 - Identifiers: room name and room ID, local participant identity and ID, remote participant identities, track IDs, and session and trace IDs.

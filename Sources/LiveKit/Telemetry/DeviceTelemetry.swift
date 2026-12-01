@@ -22,8 +22,8 @@ import Network
 import UIKit
 #endif
 
-/// The device instrument: thermal state, low-power mode, memory pressure, network path, battery
-/// and app lifecycle as `DeviceState`, audio-session changes as events. Every OS callback yields
+/// The device instrument: thermal state, low-power mode, memory pressure, network path and app
+/// lifecycle as `DeviceState`, audio-session changes as events. Every OS callback yields
 /// into one stream that this actor drains in order; the core turns state into `lk.device.*`
 /// records and upload holds. Nothing polls.
 actor DeviceTelemetry: TelemetryInstrument {
@@ -34,11 +34,10 @@ actor DeviceTelemetry: TelemetryInstrument {
         case app(AppState)
         case memory(MemoryPressure)
         case network(NetworkType, expensive: Bool, constrained: Bool)
-        case battery(level: UInt32?, charging: Bool)
         case event(DeviceEvent)
     }
 
-    private static let queue = DispatchQueue(label: "LiveKitSDK.telemetry.device", qos: .utility)
+    private static let queue = DispatchQueue(label: "io.livekit.telemetry.device", qos: .utility)
     private static let executor = DispatchQueueExecutor(queue: queue)
 
     nonisolated var unownedExecutor: UnownedSerialExecutor {
@@ -87,7 +86,6 @@ private extension DeviceTelemetry {
         observeProcessInfo()
         observeMemory()
         observeNetwork() // delivers the current path at once: the first state push
-        observeBattery()
         observeAudioSession()
         observeAppState()
     }
@@ -111,7 +109,6 @@ private extension DeviceTelemetry {
         case let .memory(pressure): state.memory = pressure
         case let .network(type, expensive, constrained):
             (state.network, state.networkExpensive, state.networkConstrained) = (type, expensive, constrained)
-        case let .battery(level, charging): (state.batteryLevel, state.batteryCharging) = (level, charging)
         case let .event(event):
             telemetryDeviceEvent(event: event)
             return
@@ -169,28 +166,6 @@ private extension DeviceTelemetry {
         }
         monitor.start(queue: Self.queue)
         pathMonitor = monitor
-    }
-}
-
-// MARK: - Battery
-
-private extension DeviceTelemetry {
-    func observeBattery() {
-        #if os(iOS) || os(visionOS)
-        let changes = changes
-        let read: @Sendable () -> Void = {
-            Task { @MainActor in
-                let device = UIDevice.current
-                device.isBatteryMonitoringEnabled = true // ponytail: stays on for the process
-                let level = device.batteryLevel // -1 while unknown
-                changes.yield(.battery(level: level < 0 ? nil : UInt32((level * 100).rounded()),
-                                       charging: device.batteryState == .charging || device.batteryState == .full))
-            }
-        }
-        read()
-        observe(UIDevice.batteryLevelDidChangeNotification) { _ in read(); return nil }
-        observe(UIDevice.batteryStateDidChangeNotification) { _ in read(); return nil }
-        #endif
     }
 }
 
