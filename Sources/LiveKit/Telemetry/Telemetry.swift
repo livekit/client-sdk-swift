@@ -313,6 +313,11 @@ extension CaptureDevice {
 }
 
 extension DisconnectReason {
+    /// The reason a server `LeaveRequest` gives, as the core names it.
+    init(_ reason: Livekit_DisconnectReason) {
+        self = telemetryDisconnectReason(proto: Int32(reason.rawValue))
+    }
+
     /// The error a Room's clean-up was given; none is the app's own `disconnect()`.
     init(_ error: Error?) {
         guard let error else { self = .clientInitiated; return }

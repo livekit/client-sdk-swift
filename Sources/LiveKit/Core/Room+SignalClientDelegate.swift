@@ -64,7 +64,8 @@ extension Room: SignalClientDelegate {
             // Abort current attempt
             await signalClient.cleanUp(withError: error)
         case .disconnect:
-            await cleanUp(withError: error, telemetryReason: telemetryDisconnectReason(proto: Int32(reason.rawValue)))
+            telemetryScope?.disconnected(reason: DisconnectReason(reason))
+            await cleanUp(withError: error)
         default:
             log("Unknown leave action: \(action), ignoring", .warning)
         }

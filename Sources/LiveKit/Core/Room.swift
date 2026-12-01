@@ -673,13 +673,12 @@ extension Room {
     // propagation. This method is internal and never called from ObjC.
     // swiftlint:disable:next function_body_length
     @nonobjc func cleanUp(withError disconnectError: Error? = nil,
-                          isFullReconnect: Bool = false,
-                          telemetryReason: DisconnectReason? = nil) async
+                          isFullReconnect: Bool = false) async
     {
         log("withError: \(String(describing: disconnectError)), isFullReconnect: \(isFullReconnect)")
         // connect() cleans up first too; only a session that existed has ended.
         if !isFullReconnect, _state.connectionState != .disconnected {
-            telemetryScope?.disconnected(reason: telemetryReason ?? DisconnectReason(disconnectError))
+            telemetryScope?.disconnected(reason: DisconnectReason(disconnectError)) // a no-op after a more specific report
         }
 
         // Reap all in-flight RPCs with `recipientDisconnected` (1503). Runs before the

@@ -410,9 +410,7 @@ extension Room {
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
-    func startReconnect(reason: StartReconnectReason, nextReconnectMode: ReconnectMode? = nil,
-                        telemetryReason: TelemetryReconnectReason? = nil) async throws
-    {
+    func startReconnect(reason: StartReconnectReason, nextReconnectMode: ReconnectMode? = nil) async throws {
         log("[Connect] Starting, reason: \(reason)")
 
         guard case .connected = _state.connectionState else {
@@ -458,7 +456,7 @@ extension Room {
         }
 
         // One reconnect cycle = one span; attempts are its checkpoints.
-        let reconnectSpan = telemetryScope?.start(name: .reconnect(reason: telemetryReason ?? reason.telemetry), parent: nil)
+        let reconnectSpan = telemetryScope?.start(name: .reconnect(reason: reason.telemetry), parent: nil)
 
         // quick connect sequence, does not update connection state
         @Sendable func quickReconnectSequence() async throws {
@@ -630,7 +628,8 @@ extension Room {
                 // Only clean up if the reconnect task wasn't cancelled — when cancelled,
                 // the caller (disconnect() or a new reconnect) handles cleanup separately.
                 if !Task.isCancelled {
-                    await cleanUp(withError: error, telemetryReason: .reconnectFailed) // the cause is on the reconnect span
+                    telemetryScope?.disconnected(reason: .reconnectFailed) // the cause is on the reconnect span
+                    await cleanUp(withError: error)
                 }
             }
         }

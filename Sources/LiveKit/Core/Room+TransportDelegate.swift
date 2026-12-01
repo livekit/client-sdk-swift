@@ -60,8 +60,7 @@ extension Room: TransportDelegate {
         {
             Task {
                 do {
-                    try await startReconnect(reason: .transport,
-                                             telemetryReason: transport.target == .publisher ? .publisherFailed : .subscriberFailed)
+                    try await startReconnect(reason: .transport)
                 } catch {
                     log("Failed calling startReconnect, error: \(error)", .error)
                 }
