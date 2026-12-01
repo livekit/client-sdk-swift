@@ -165,7 +165,8 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
                 log("[adaptiveStream] did reset trackSettings: \(_state.trackSettings), kind: \(newValue.kind)")
 
                 // a new server subscription starts from defaults, so send what was requested again
-                if shouldReplayTrackSettings {
+                let state = _state.copy()
+                if Self.shouldReplayTrackSettings(adaptiveStream: isAdaptiveStreamEnabled, hasManualTrackSettings: state.hasManualTrackSettings, fecProtection: state.fecProtection) {
                     Task { [weak self] in await self?.replayTrackSettings() }
                 }
 

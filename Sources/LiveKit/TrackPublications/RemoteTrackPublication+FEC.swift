@@ -45,11 +45,18 @@ public extension RemoteTrackPublication {
 }
 
 extension RemoteTrackPublication {
-    /// Whether a newly attached track needs its settings sent again: settings the user chose
-    /// without adaptive stream, or FEC protection other than disabled.
-    var shouldReplayTrackSettings: Bool {
-        let state = _state.copy()
-        return state.hasManualTrackSettings || state.fecProtection.map { $0 != .disabled } == true
+    /// Whether a newly attached track needs its settings sent again. Without adaptive stream:
+    /// settings the user chose, or FEC protection other than disabled.
+    ///
+    /// With adaptive stream nothing is replayed: the reset settings are disabled, and sending them
+    /// would pause a subscription the server kept until the next timer tick. The timer's first
+    /// update carries the FEC protection instead, since every update reads it at send time.
+    static func shouldReplayTrackSettings(adaptiveStream: Bool,
+                                          hasManualTrackSettings: Bool,
+                                          fecProtection: FECProtection?) -> Bool
+    {
+        guard !adaptiveStream else { return false }
+        return hasManualTrackSettings || fecProtection.map { $0 != .disabled } == true
     }
 
     /// Sends the current track settings and FEC protection again for a newly attached track.

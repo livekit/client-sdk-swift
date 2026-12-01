@@ -70,6 +70,15 @@ struct FECProtectionTests {
         #expect(adaptive.videoQuality == .low)
     }
 
+    @Test func replaysSettingsOnlyWithoutAdaptiveStream() {
+        // with adaptive stream the reset settings are disabled, so a replay would pause the track
+        #expect(!RemoteTrackPublication.shouldReplayTrackSettings(adaptiveStream: true, hasManualTrackSettings: false, fecProtection: .fixed(.high)))
+        #expect(RemoteTrackPublication.shouldReplayTrackSettings(adaptiveStream: false, hasManualTrackSettings: false, fecProtection: .fixed(.high)))
+        #expect(RemoteTrackPublication.shouldReplayTrackSettings(adaptiveStream: false, hasManualTrackSettings: true, fecProtection: nil))
+        #expect(!RemoteTrackPublication.shouldReplayTrackSettings(adaptiveStream: false, hasManualTrackSettings: false, fecProtection: FECProtection.disabled))
+        #expect(!RemoteTrackPublication.shouldReplayTrackSettings(adaptiveStream: false, hasManualTrackSettings: false, fecProtection: nil))
+    }
+
     @Test func mapsToSenderProtection() {
         let fixed = FECProtection.fixed(.medium).toRTCType()
         #expect(fixed.mode == .fixed)
