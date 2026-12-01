@@ -102,6 +102,8 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
         var lastSpokeAt: Date?
         var metadata: String?
         var joinedAt: Date?
+        var sessionJoinedAt: Int64 = 0
+        var sessionJoinedAtMs: Int64 = 0
         var kind: Kind = .unknown
         var state: ParticipantState = .unknown
         var connectionQuality: ConnectionQuality = .unknown
@@ -255,9 +257,25 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
         publication.track?._state.mutate { $0.sid = publication.sid }
     }
 
+    /// Match the server's session order without losing seconds to the public Date's millisecond precision.
+    func isOlderSession(_ info: Livekit_ParticipantInfo) -> Bool {
+        _state.read {
+            guard let sid = $0.sid?.stringValue, !sid.isEmpty, !info.sid.isEmpty, sid != info.sid else { return false }
+            if info.joinedAt != $0.sessionJoinedAt {
+                return info.joinedAt < $0.sessionJoinedAt
+            }
+            if info.joinedAtMs != 0, $0.sessionJoinedAtMs != 0, info.joinedAtMs != $0.sessionJoinedAtMs {
+                return info.joinedAtMs < $0.sessionJoinedAtMs
+            }
+            return info.sid < sid
+        }
+    }
+
     func set(info: Livekit_ParticipantInfo, connectionState _: ConnectionState) {
         _state.mutate {
             $0.sid = Sid(from: info.sid)
+            $0.sessionJoinedAt = info.joinedAt
+            $0.sessionJoinedAtMs = info.joinedAtMs
             $0.identity = Identity(from: info.identity)
             $0.name = info.name
             $0.metadata = info.metadata

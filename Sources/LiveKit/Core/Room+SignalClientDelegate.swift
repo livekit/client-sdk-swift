@@ -257,14 +257,16 @@ extension Room: SignalClientDelegate {
         }
     }
 
-    func signalClient(_: SignalClient, didUpdateParticipants participants: [Livekit_ParticipantInfo]) async {
+    @discardableResult
+    func signalClient(_: SignalClient, didUpdateParticipants participants: [Livekit_ParticipantInfo]) async -> IndexSet {
         log("participants: \(participants)")
 
         var disconnectedParticipants = [(identity: Participant.Identity, participant: RemoteParticipant?)]()
         var newParticipants = [RemoteParticipant]()
+        var ignoredParticipants = IndexSet()
 
         _state.mutate {
-            for info in participants {
+            for (index, info) in participants.enumerated() {
                 let infoIdentity = Participant.Identity(from: info.identity)
 
                 if infoIdentity == localParticipant.identity {
@@ -272,13 +274,13 @@ extension Room: SignalClientDelegate {
                     continue
                 }
 
+                let participant = $0.remoteParticipants[infoIdentity]
+                if participant?.isOlderSession(info) == true {
+                    ignoredParticipants.insert(index)
+                    continue
+                }
+
                 if info.state == .disconnected {
-                    let participant = $0.remoteParticipants[infoIdentity]
-                    if let sid = participant?.sid?.stringValue,
-                       !sid.isEmpty, !info.sid.isEmpty, sid != info.sid
-                    {
-                        continue
-                    }
                     $0.remoteParticipants.removeValue(forKey: infoIdentity)
                     disconnectedParticipants.append((infoIdentity, participant))
                 } else {
@@ -315,6 +317,7 @@ extension Room: SignalClientDelegate {
                 }
             }
         }
+        return ignoredParticipants
     }
 
     func signalClient(_: SignalClient, didUnpublishLocalTrack localTrack: Livekit_TrackUnpublishedResponse) async {

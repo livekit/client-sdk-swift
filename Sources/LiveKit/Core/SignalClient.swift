@@ -43,7 +43,7 @@ actor SignalClient: Loggable {
         }
     }
 
-    /// A response handed over as received, for consumers that decode the wire format themselves.
+    /// Original wire bytes for consumers that decode them themselves, excluding stale participant updates.
     ///
     /// Delivered after the decoded form of the same message, so the room has already applied it.
     enum EncodedResponse {
@@ -458,8 +458,15 @@ private extension SignalClient {
             _delegate.notifyDetached { await $0.signalClient(self, didReceiveIceCandidate: iceCandidate, target: trickle.target) }
 
         case let .update(update):
-            _delegate.notifyDetached(inOrder: { await $0.signalClient(self, didUpdateParticipants: update.participants) },
-                                     { await $0.signalClient(self, didReceiveEncodedResponse: .participantUpdate(encoded)) })
+            _delegate.notifyDetached { delegate in
+                let ignored = await delegate.signalClient(self, didUpdateParticipants: update.participants)
+                do {
+                    let filtered = try Self.filterParticipantUpdate(encoded, removing: ignored)
+                    await delegate.signalClient(self, didReceiveEncodedResponse: .participantUpdate(filtered))
+                } catch {
+                    self.log("Failed to filter participant update: \(error)", .error)
+                }
+            }
 
         case let .roomUpdate(update):
             _delegate.notifyDetached { await $0.signalClient(self, didUpdateRoom: update.room) }
