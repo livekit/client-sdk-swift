@@ -20,6 +20,8 @@ import LiveKitTestSupport
 import Testing
 
 struct DataTrackRejoinTests {
+    private let identity = Participant.Identity(from: "remote")
+
     @Test(arguments: [false, true])
     func sameBatchRejoin(disconnectFirst: Bool) async throws {
         let events = RejoinDataTrackEvents()
@@ -146,26 +148,162 @@ struct DataTrackRejoinTests {
     @Test func queuedPublishSurvivesSameSessionSidReassignment() async throws {
         let events = RejoinDataTrackEvents()
         let room = try makeRoom(events)
+        let coordinator = try #require(room.dataTracks)
         let participant = info(sid: "PA_old", tracks: [trackInfo("old")])
-        await room.signalClient(room.signalClient, didUpdateParticipants: [participant])
-        // Queue successive republications without waiting for the first Rust callback.
-        for index in 0 ..< 20 {
-            let response = Livekit_SignalResponse.with {
-                $0.update = .with { $0.participants = [participant.modifying {
-                    $0.dataTracks = [trackInfo("old").modifying { $0.sid = "DTR_\(index)" }]
-                }] }
-            }
-            try room.dataTracks?.handleParticipantUpdate(response.serializedData(), localIdentity: "local")
+        try await update(room, [participant])
+        try await poll(for: "initial publication") { events.published.copy().count == 1 }
+        let publisher = try #require(room.remoteParticipants[identity])
+        let original = try #require(publisher.dataTracks["old"])
+        // Obtain the opaque Rust track, then replay its Swift callback after the next
+        // announcement. Rust has not reassigned its SID yet: no scheduling race is needed.
+        coordinator.retireRemoteTracks([original])
+        publisher.detachDataTracks()
+        events.published.mutate { $0 = [] }
+        let republished = participant.modifying {
+            $0.dataTracks = [trackInfo("old").modifying { $0.sid = "DTR_new" }]
         }
+        coordinator.reconcileRemoteSessions([republished])
+        coordinator.remoteTrackPublished(original)
+        #expect(publisher.dataTracks["old"] === original)
+        try await update(room, [republished])
         try await barrier(room, events: events)
-        let current = try #require(room.remoteParticipants[identity])
-        #expect(current.dataTracks["old"]?.info.sid == DataTrack.Sid(from: "DTR_19"))
+        #expect(original.info.sid == DataTrack.Sid(from: "DTR_new"))
         #expect(events.published.copy().filter { $0.track == "old" }.count == 1)
         #expect(events.unpublished.copy().isEmpty)
         await room.cleanUp()
     }
+}
 
-    private let identity = Participant.Identity(from: "remote")
+extension DataTrackRejoinTests {
+    @Test func joinSnapshotPreservesOriginalSubscription() async throws {
+        let events = RejoinDataTrackEvents()
+        let room = try makeRoom(events)
+        let coordinator = try #require(room.dataTracks)
+        try await update(room, [info(sid: "PA_old", tracks: [trackInfo("old")])])
+        try await poll(for: "old track publication") { events.published.copy().count == 1 }
+        let original = try #require(room.remoteParticipants[identity]?.dataTracks["old"])
+        let reader = try await subscribe(original, coordinator: coordinator).reader()
+        coordinator.handlePacket(framePacket(handle: 1, frame: 1))
+        #expect(await reader.next(within: 2)?.payload == Data([1]))
+
+        await room.cleanUp(isFullReconnect: true)
+        let republished = info(sid: "PA_new", tracks: [trackInfo("old").modifying { $0.sid = "DTR_new" }])
+        await room.signalClient(room.signalClient, didUpdateParticipants: [republished])
+        let snapshot = Livekit_SignalResponse.with {
+            $0.join = .with { $0.otherParticipants = [republished] }
+        }
+        try coordinator.handleJoinResponse(snapshot.serializedData())
+        try await barrier(room, events: events)
+        try assignHandle(coordinator, sid: "DTR_new", handle: 2)
+        coordinator.handlePacket(framePacket(handle: 2, frame: 2))
+
+        #expect(await reader.next(within: 2)?.payload == Data([2]), "The original subscription must resume without subscribe()")
+        #expect(room.remoteParticipants[identity]?.dataTracks["old"] === original)
+        #expect(original.info.sid == DataTrack.Sid(from: "DTR_new"))
+        #expect(original.isPublished)
+        #expect(events.unpublished.copy().isEmpty)
+        await room.cleanUp()
+    }
+
+    @Test func roomMovePublishesNewRoomDataTracks() async throws {
+        let events = RejoinDataTrackEvents()
+        let room = try makeRoom(events)
+        try await update(room, [info(sid: "PA_old", tracks: [trackInfo("old")])])
+        try await poll(for: "old track publication") { events.published.copy().count == 1 }
+        await room.signalClient(room.signalClient, didReceiveRoomMoved: .with {
+            $0.otherParticipants = [info(sid: "PA_new", tracks: [trackInfo("moved")])]
+        })
+        try await barrier(room, events: events)
+        let participant = try #require(room.remoteParticipants[identity])
+        #expect(participant.dataTracks["moved"]?.info.sid == DataTrack.Sid(from: "DTR_moved"))
+        #expect(participant.dataTracks["old"] == nil)
+        #expect(events.published.copy().map(\.track) == ["old", "moved", "barrier"])
+        #expect(events.unpublished.copy().map(\.track) == ["DTR_old"])
+        await room.cleanUp()
+    }
+
+    @Test func detachedPublisherStillReceivesUnpublish() async throws {
+        let events = RejoinDataTrackEvents()
+        let room = try makeRoom(events)
+        try await update(room, [info(sid: "PA_old", tracks: [trackInfo("old")])])
+        try await poll(for: "old track publication") { events.published.copy().count == 1 }
+        let isReleased: @Sendable () -> Bool = { [weak participant = room.remoteParticipants[identity]] in participant == nil }
+        await room.cleanUp(isFullReconnect: true)
+        events.published.mutate { $0 = [] } // Release the recorder's only reference to the old participant.
+        // Drain transient notification references. A retained cache owner need not be released.
+        try? await poll(timeout: 0.5, for: "transient participant references to be released", until: isReleased)
+        try await update(room, [info(sid: "PA_new")])
+        try await barrier(room, events: events)
+        #expect(events.unpublished.copy().map(\.track) == ["DTR_old"])
+        await room.cleanUp()
+    }
+
+    @Test(arguments: [false, true])
+    func joinSnapshotRejectsChangedPublication(changeHandle: Bool) async throws {
+        let events = RejoinDataTrackEvents()
+        let room = try makeRoom(events)
+        try await update(room, [info(sid: "PA_old", tracks: [trackInfo("old")])])
+        try await poll(for: "old track publication") { events.published.copy().count == 1 }
+        let original = try #require(room.remoteParticipants[identity]?.dataTracks["old"])
+        await room.cleanUp(isFullReconnect: true)
+        let changed = trackInfo("old").modifying {
+            $0.sid = "DTR_new"
+            if changeHandle { $0.pubHandle = 2 } else { $0.name = "changed" }
+        }
+        let publisher = info(sid: "PA_new", tracks: [changed])
+        await room.signalClient(room.signalClient, didUpdateParticipants: [publisher])
+        try room.dataTracks?.handleJoinResponse(Livekit_SignalResponse.with {
+            $0.join = .with { $0.otherParticipants = [publisher] }
+        }.serializedData())
+        try await barrier(room, events: events)
+        let current = try #require(room.remoteParticipants[identity]?.dataTracks[changed.name])
+        #expect(current !== original)
+        #expect(!original.isPublished)
+        #expect(events.unpublished.copy().map(\.track) == ["DTR_old"])
+        #expect(events.published.copy().map(\.track) == ["old", changed.name, "barrier"])
+        await room.cleanUp()
+    }
+}
+
+private extension DataTrackRejoinTests {
+    private func subscribe(_ track: RemoteDataTrack, coordinator: DataTracks) async throws -> DataTrackStream {
+        let subscribed = AsyncCompleter<DataTrackStream>(label: "Offline subscription", defaultTimeout: 2)
+        let subscription = Task {
+            do {
+                let stream = try await track.subscribe()
+                subscribed.resume(returning: stream)
+            } catch {
+                subscribed.resume(throwing: error)
+            }
+        }.cancellable()
+        // Retry the SFU acknowledgement until Rust has processed the subscribe request.
+        let handles = try handleResponse(sid: track.info.sid.stringValue, handle: 1)
+        let acknowledgements = Task {
+            while !Task.isCancelled {
+                coordinator.handleSignalResponse(handles)
+                try? await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }.cancellable()
+        defer { subscription.cancel(); acknowledgements.cancel() }
+        return try await subscribed.wait()
+    }
+
+    private func handleResponse(sid: String, handle: UInt32) throws -> Data {
+        try Livekit_SignalResponse.with {
+            $0.dataTrackSubscriberHandles = .with {
+                $0.subHandles = [handle: .with { $0.trackSid = sid }]
+            }
+        }.serializedData()
+    }
+
+    private func assignHandle(_ coordinator: DataTracks, sid: String, handle: UInt32) throws {
+        try coordinator.handleSignalResponse(handleResponse(sid: sid, handle: handle))
+    }
+
+    private func framePacket(handle: UInt8, frame: UInt8) -> Data {
+        // Pinned Rust packet v0: single-frame marker, handle, sequence, frame number, timestamp.
+        Data([0x18, 0, 0, handle, 0, frame, 0, frame, 0, 0, 0, frame, frame])
+    }
 
     private func makeRoom(_ events: RejoinDataTrackEvents) throws -> Room {
         let room = Room(delegate: events)

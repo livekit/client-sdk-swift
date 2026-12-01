@@ -27,27 +27,27 @@ extension DataTracks {
         }
     }
 
-    func reconcileRemoteSessions(_ participants: [Livekit_ParticipantInfo]) {
+    func reconcileRemoteSessions(_ participants: [Livekit_ParticipantInfo], isJoinSnapshot: Bool = false) {
         // Like the manager, use the last accepted announcement for each identity in a batch.
         let updates = participants.reduce(into: [Participant.Identity: RemoteSession]()) {
             $0[Participant.Identity(from: $1.identity)] = RemoteSession(
                 sid: $1.sid,
-                tracks: $1.dataTracks.reduce(into: [:]) { $0[$1.sid] = $1.name },
+                tracks: $1.dataTracks.reduce(into: [:]) { $0[$1.sid] = $1 },
             )
         }
         let (replaced, retired) = _remoteState.mutate { state in
             let replaced = updates.keys.filter { identity in
                 guard let previous = state.sessions[identity], let next = updates[identity] else { return false }
-                return !previous.sid.isEmpty && !next.sid.isEmpty && previous.sid != next.sid
+                return !isJoinSnapshot && !previous.sid.isEmpty && !next.sid.isEmpty && previous.sid != next.sid
             }
             for (identity, var next) in updates {
                 // A first publish callback can still be queued when the same session
                 // republishes under another SID. Keep its old SID until that callback arrives.
-                if let previous = state.sessions[identity], previous.sid == next.sid {
+                if let previous = state.sessions[identity], previous.sid == next.sid || isJoinSnapshot {
                     next.pendingTracks = previous.pendingTracks.merging(previous.tracks) { _, latest in latest }
-                        .filter { _, name in
-                            next.tracks.values.contains(name) && !state.tracks.contains {
-                                $0.track.publisherIdentity == identity && $0.track.name == name
+                        .filter { _, publication in
+                            next.tracks.values.contains { $0.isRepublication(of: publication) } && !state.tracks.contains {
+                                $0.track.publisherIdentity == identity && $0.track.name == publication.name
                             }
                         }
                 }
@@ -55,8 +55,17 @@ extension DataTracks {
             }
             // Empty announcements retire publishers, including their parked tracks' metadata.
             state.sessions = state.sessions.filter { !$0.value.tracks.isEmpty }
-            let retired = state.tracks.filter { replaced.contains($0.track.publisherIdentity) }
-            state.tracks.removeAll { replaced.contains($0.track.publisherIdentity) }
+            let retired = state.tracks.filter { cached in
+                if replaced.contains(cached.track.publisherIdentity) { return true }
+                guard isJoinSnapshot, let next = updates[cached.track.publisherIdentity] else { return false }
+                return !next.tracks.values.contains { $0.isRepublication(of: cached.publication) }
+            }
+            state.tracks.removeAll { cached in retired.contains { $0.track === cached.track } }
+            // A snapshot can confirm republication, preserving Rust's descriptor and stream.
+            for index in state.tracks.indices where isJoinSnapshot {
+                state.tracks[index].sessionSid = updates[state.tracks[index].track.publisherIdentity]?.sid
+                    ?? state.tracks[index].sessionSid
+            }
             return (replaced, retired)
         }
         for cached in retired where cached.wasAttached {
@@ -84,9 +93,9 @@ extension DataTracks {
             // A callback may be queued before a newer session's announcement. Never park it
             // under that replacement, even if its participant has already been registered.
             guard let session = state.sessions[track.publisherIdentity],
-                  session.tracks[sid] != nil || session.pendingTracks[sid] != nil else { return false }
-            state.sessions[track.publisherIdentity]?.pendingTracks = session.pendingTracks.filter { $0.value != track.name }
-            state.tracks.append(CachedRemoteTrack(track: track, sessionSid: session.sid))
+                  let publication = session.tracks[sid] ?? session.pendingTracks[sid] else { return false }
+            state.sessions[track.publisherIdentity]?.pendingTracks = session.pendingTracks.filter { $0.value.name != track.name }
+            state.tracks.append(CachedRemoteTrack(track: track, sessionSid: session.sid, publication: publication))
             return true
         }
         guard accepted, let participant = room.remoteParticipants[track.publisherIdentity] else { return }
@@ -139,7 +148,7 @@ extension DataTracks {
                   session.sid == state.tracks[index].sessionSid,
                   session.sid == participant.sid?.stringValue,
                   // Same-session republishes can reassign an SID asynchronously in Rust.
-                  session.tracks[sid] != nil || session.tracks.values.contains(track.name),
+                  session.tracks[sid] != nil || session.tracks.values.contains(where: { $0.isRepublication(of: state.tracks[index].publication) }),
                   participant.addDataTrack(track) else { return false }
             state.tracks[index].wasAttached = true
             state.tracks[index].participant = participant
@@ -152,5 +161,15 @@ extension DataTracks {
         room.delegates.notify(label: { "room.didPublishDataTrack" }) {
             $0.room?(room, participant: participant, didPublishDataTrack: track)
         }
+    }
+}
+
+private extension Livekit_DataTrackInfo {
+    // Matches the pinned Rust manager's republication identity; SID itself is reassigned.
+    func isRepublication(of previous: Self) -> Bool {
+        pubHandle == previous.pubHandle && name == previous.name && encryption == previous.encryption
+            && hasSchema == previous.hasSchema && schema.name == previous.schema.name
+            && schema.encoding.value == previous.schema.encoding.value
+            && hasFrameEncoding == previous.hasFrameEncoding && frameEncoding.value == previous.frameEncoding.value
     }
 }

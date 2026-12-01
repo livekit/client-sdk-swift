@@ -51,15 +51,17 @@ final class DataTracks: NSObject, @unchecked Sendable {
     // `reattachRemoteTracks`.
     struct CachedRemoteTrack {
         let track: RemoteDataTrack
-        let sessionSid: String
+        var sessionSid: String
+        let publication: Livekit_DataTrackInfo
         var wasAttached = false
-        weak var participant: RemoteParticipant?
+        // Keep the notification owner until the track is reattached or retired. Its room is weak.
+        var participant: RemoteParticipant?
     }
 
     struct RemoteSession {
         let sid: String
-        let tracks: [String: String]
-        var pendingTracks: [String: String] = [:]
+        let tracks: [String: Livekit_DataTrackInfo]
+        var pendingTracks: [String: Livekit_DataTrackInfo] = [:]
     }
 
     struct RemoteState {
@@ -165,7 +167,7 @@ final class DataTracks: NSObject, @unchecked Sendable {
     /// copy would drop any field newer than the pinned protocol.
     func handleJoinResponse(_ encoded: Data) {
         if let response = try? Livekit_SignalResponse(serializedBytes: encoded) {
-            reconcileRemoteSessions(response.join.otherParticipants)
+            reconcileRemoteSessions(response.join.otherParticipants, isJoinSnapshot: true)
         }
         try? remote.handleSfuJoinResponse(res: encoded)
         reattachRemoteTracks()
