@@ -50,6 +50,6 @@ extension WebSocketLifecycleTests {
 extension FakeWebSocketServer {
     /// Resets every connection.
     func reset() {
-        connections.read { $0.forEach { $0.forceCancel() } }
+        connections.forEach { cancel($0, force: true) }
     }
 }
