@@ -219,7 +219,7 @@ extension Loggable {
                  file: file,
                  function: function,
                  line: line,
-                 scope: level >= .warning ? (self as? TelemetryScoped)?.telemetryScope : nil)
+                 scope: level >= .telemetry ? (self as? TelemetryScoped)?.telemetryScope : nil)
     }
 
     static func log(_ message: CustomStringConvertible? = nil,
@@ -229,19 +229,17 @@ extension Loggable {
                     line: UInt = #line,
                     scope: TelemetryScope? = nil)
     {
-        sharedLogger.log(message ?? "",
-                         level,
-                         file: file,
-                         type: Self.self,
-                         function: function,
-                         line: line)
-        // The core's default floor, checked here so nothing below it crosses the FFI.
-        if level >= .warning {
-            Telemetry.log(LogRecord(severity: level.severity, source: .sdk, body: message?.description ?? "",
-                                    logger: String(describing: Self.self), function: "\(function)", file: "\(file)",
-                                    line: UInt32(clamping: line)),
-                          scope: scope)
+        guard level >= .telemetry else {
+            sharedLogger.log(message ?? "", level, file: file, type: Self.self, function: function, line: line)
+            return
         }
+        // Described once for the app's logger and the core: a description can be costly or have effects.
+        let body = message?.description ?? ""
+        sharedLogger.log(body, level, file: file, type: Self.self, function: function, line: line)
+        Telemetry.log(LogRecord(severity: level.severity, source: .sdk, body: body,
+                                logger: String(describing: Self.self), function: "\(function)", file: "\(file)",
+                                line: UInt32(clamping: line)),
+                      scope: scope)
     }
 }
 

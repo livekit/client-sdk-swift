@@ -99,6 +99,18 @@ struct TelemetryTests {
         }
     }
 
+    /// A warning's message reaches the app's logger and the core from one description: the default
+    /// logger and telemetry each described it before, so a costly or stateful description ran twice.
+    @Test func aWarningIsDescribedOnce() {
+        final class Counted: CustomStringConvertible, @unchecked Sendable {
+            let count = StateSync(0)
+            var description: String { count.mutate { $0 += 1; return "counted \($0)" } }
+        }
+        let message = Counted()
+        Room().log(message, .warning)
+        #expect(message.count.copy() == 1)
+    }
+
     /// An oversized answer is cut while it is read, not after: the collector below never finishes
     /// its body, so only a bounded read returns. One byte past the limit is kept for the core,
     /// which retries the batch after `Retry-After`; an answer at the limit comes back whole.

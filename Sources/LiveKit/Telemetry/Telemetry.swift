@@ -215,6 +215,10 @@ final class WebRTCLogCapture: TelemetryInstrument, @unchecked Sendable {
 // MARK: - Shared vocabulary
 
 extension LogLevel {
+    /// The lowest SDK log level that also goes to telemetry: the core's default floor, checked
+    /// on the SDK side so nothing below it crosses the FFI.
+    static let telemetry = LogLevel.warning
+
     var severity: Severity {
         switch self {
         case .debug: .debug
