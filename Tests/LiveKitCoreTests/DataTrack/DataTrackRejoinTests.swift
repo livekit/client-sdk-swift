@@ -20,7 +20,7 @@ import LiveKitTestSupport
 import Testing
 
 struct DataTrackRejoinTests {
-    private let identity = Participant.Identity(from: "remote")
+    let identity = Participant.Identity(from: "remote")
 
     @Test(arguments: [false, true])
     func sameBatchRejoin(disconnectFirst: Bool) async throws {
@@ -54,8 +54,8 @@ struct DataTrackRejoinTests {
         await room.cleanUp()
     }
 
-    @Test(arguments: [false, true])
-    func replacementCanReusePublisherHandle(parked: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func replacementCanReusePublisherHandle(parked: Bool, disconnectFirst: Bool) async throws {
         let events = RejoinDataTrackEvents()
         let room = try makeRoom(events)
         let oldInfo = info(sid: "PA_old", tracks: [trackInfo("old")])
@@ -67,14 +67,16 @@ struct DataTrackRejoinTests {
             await room.cleanUp(isFullReconnect: true)
         }
         let replacementTrack = trackInfo("old").modifying { $0.sid = "DTR_new" }
-        try await update(room, [oldInfo.modifying { $0.state = .disconnected; $0.dataTracks = [] },
-                                info(sid: "PA_new", tracks: [replacementTrack])])
+        let disconnected = oldInfo.modifying { $0.state = .disconnected; $0.dataTracks = [] }
+        let replacement = info(sid: "PA_new", tracks: [replacementTrack])
+        try await update(room, disconnectFirst ? [disconnected, replacement] : [replacement, disconnected])
         try await barrier(room, events: events)
         let current = try #require(room.remoteParticipants[identity])
         #expect(current.dataTracks["old"]?.info.sid == DataTrack.Sid(from: "DTR_new"))
-        #expect(current.dataTracks["old"] !== track)
-        #expect(events.unpublished.copy().count == 1)
-        #expect(events.published.copy().map(\.track) == ["old", "old", "barrier"])
+        #expect((current.dataTracks["old"] !== track) == disconnectFirst)
+        #expect(events.unpublished.copy().count == (disconnectFirst ? 1 : 0))
+        let publications = disconnectFirst || parked ? ["old", "old", "barrier"] : ["old", "barrier"]
+        #expect(events.published.copy().map(\.track) == publications)
         await room.cleanUp()
     }
 
@@ -145,7 +147,8 @@ struct DataTrackRejoinTests {
         await room.cleanUp()
     }
 
-    @Test func queuedPublishSurvivesSameSessionSidReassignment() async throws {
+    @Test(arguments: [false, true])
+    func queuedPublishSurvivesRepublication(reassignParticipantSid: Bool) async throws {
         let events = RejoinDataTrackEvents()
         let room = try makeRoom(events)
         let coordinator = try #require(room.dataTracks)
@@ -160,8 +163,10 @@ struct DataTrackRejoinTests {
         publisher.detachDataTracks()
         events.published.mutate { $0 = [] }
         let republished = participant.modifying {
+            if reassignParticipantSid { $0.sid = "PA_new"; $0.joinedAt = 200 }
             $0.dataTracks = [trackInfo("old").modifying { $0.sid = "DTR_new" }]
         }
+        await room.signalClient(room.signalClient, didUpdateParticipants: [republished])
         coordinator.reconcileRemoteSessions([republished])
         coordinator.remoteTrackPublished(original)
         #expect(publisher.dataTracks["old"] === original)
@@ -175,98 +180,7 @@ struct DataTrackRejoinTests {
 }
 
 extension DataTrackRejoinTests {
-    @Test func joinSnapshotPreservesOriginalSubscription() async throws {
-        let events = RejoinDataTrackEvents()
-        let room = try makeRoom(events)
-        let coordinator = try #require(room.dataTracks)
-        try await update(room, [info(sid: "PA_old", tracks: [trackInfo("old")])])
-        try await poll(for: "old track publication") { events.published.copy().count == 1 }
-        let original = try #require(room.remoteParticipants[identity]?.dataTracks["old"])
-        let reader = try await subscribe(original, coordinator: coordinator).reader()
-        coordinator.handlePacket(framePacket(handle: 1, frame: 1))
-        #expect(await reader.next(within: 2)?.payload == Data([1]))
-
-        await room.cleanUp(isFullReconnect: true)
-        let republished = info(sid: "PA_new", tracks: [trackInfo("old").modifying { $0.sid = "DTR_new" }])
-        await room.signalClient(room.signalClient, didUpdateParticipants: [republished])
-        let snapshot = Livekit_SignalResponse.with {
-            $0.join = .with { $0.otherParticipants = [republished] }
-        }
-        try coordinator.handleJoinResponse(snapshot.serializedData())
-        try await barrier(room, events: events)
-        try assignHandle(coordinator, sid: "DTR_new", handle: 2)
-        coordinator.handlePacket(framePacket(handle: 2, frame: 2))
-
-        #expect(await reader.next(within: 2)?.payload == Data([2]), "The original subscription must resume without subscribe()")
-        #expect(room.remoteParticipants[identity]?.dataTracks["old"] === original)
-        #expect(original.info.sid == DataTrack.Sid(from: "DTR_new"))
-        #expect(original.isPublished)
-        #expect(events.unpublished.copy().isEmpty)
-        await room.cleanUp()
-    }
-
-    @Test func roomMovePublishesNewRoomDataTracks() async throws {
-        let events = RejoinDataTrackEvents()
-        let room = try makeRoom(events)
-        try await update(room, [info(sid: "PA_old", tracks: [trackInfo("old")])])
-        try await poll(for: "old track publication") { events.published.copy().count == 1 }
-        await room.signalClient(room.signalClient, didReceiveRoomMoved: .with {
-            $0.otherParticipants = [info(sid: "PA_new", tracks: [trackInfo("moved")])]
-        })
-        try await barrier(room, events: events)
-        let participant = try #require(room.remoteParticipants[identity])
-        #expect(participant.dataTracks["moved"]?.info.sid == DataTrack.Sid(from: "DTR_moved"))
-        #expect(participant.dataTracks["old"] == nil)
-        #expect(events.published.copy().map(\.track) == ["old", "moved", "barrier"])
-        #expect(events.unpublished.copy().map(\.track) == ["DTR_old"])
-        await room.cleanUp()
-    }
-
-    @Test func detachedPublisherStillReceivesUnpublish() async throws {
-        let events = RejoinDataTrackEvents()
-        let room = try makeRoom(events)
-        try await update(room, [info(sid: "PA_old", tracks: [trackInfo("old")])])
-        try await poll(for: "old track publication") { events.published.copy().count == 1 }
-        let isReleased: @Sendable () -> Bool = { [weak participant = room.remoteParticipants[identity]] in participant == nil }
-        await room.cleanUp(isFullReconnect: true)
-        events.published.mutate { $0 = [] } // Release the recorder's only reference to the old participant.
-        // Drain transient notification references. A retained cache owner need not be released.
-        try? await poll(timeout: 0.5, for: "transient participant references to be released", until: isReleased)
-        try await update(room, [info(sid: "PA_new")])
-        try await barrier(room, events: events)
-        #expect(events.unpublished.copy().map(\.track) == ["DTR_old"])
-        await room.cleanUp()
-    }
-
-    @Test(arguments: [false, true])
-    func joinSnapshotRejectsChangedPublication(changeHandle: Bool) async throws {
-        let events = RejoinDataTrackEvents()
-        let room = try makeRoom(events)
-        try await update(room, [info(sid: "PA_old", tracks: [trackInfo("old")])])
-        try await poll(for: "old track publication") { events.published.copy().count == 1 }
-        let original = try #require(room.remoteParticipants[identity]?.dataTracks["old"])
-        await room.cleanUp(isFullReconnect: true)
-        let changed = trackInfo("old").modifying {
-            $0.sid = "DTR_new"
-            if changeHandle { $0.pubHandle = 2 } else { $0.name = "changed" }
-        }
-        let publisher = info(sid: "PA_new", tracks: [changed])
-        await room.signalClient(room.signalClient, didUpdateParticipants: [publisher])
-        try room.dataTracks?.handleJoinResponse(Livekit_SignalResponse.with {
-            $0.join = .with { $0.otherParticipants = [publisher] }
-        }.serializedData())
-        try await barrier(room, events: events)
-        let current = try #require(room.remoteParticipants[identity]?.dataTracks[changed.name])
-        #expect(current !== original)
-        #expect(!original.isPublished)
-        #expect(events.unpublished.copy().map(\.track) == ["DTR_old"])
-        #expect(events.published.copy().map(\.track) == ["old", changed.name, "barrier"])
-        await room.cleanUp()
-    }
-}
-
-private extension DataTrackRejoinTests {
-    private func subscribe(_ track: RemoteDataTrack, coordinator: DataTracks) async throws -> DataTrackStream {
+    func subscribe(_ track: RemoteDataTrack, coordinator: DataTracks) async throws -> DataTrackStream {
         let subscribed = AsyncCompleter<DataTrackStream>(label: "Offline subscription", defaultTimeout: 2)
         let subscription = Task {
             do {
@@ -288,7 +202,7 @@ private extension DataTrackRejoinTests {
         return try await subscribed.wait()
     }
 
-    private func handleResponse(sid: String, handle: UInt32) throws -> Data {
+    func handleResponse(sid: String, handle: UInt32) throws -> Data {
         try Livekit_SignalResponse.with {
             $0.dataTrackSubscriberHandles = .with {
                 $0.subHandles = [handle: .with { $0.trackSid = sid }]
@@ -296,16 +210,16 @@ private extension DataTrackRejoinTests {
         }.serializedData()
     }
 
-    private func assignHandle(_ coordinator: DataTracks, sid: String, handle: UInt32) throws {
+    func assignHandle(_ coordinator: DataTracks, sid: String, handle: UInt32) throws {
         try coordinator.handleSignalResponse(handleResponse(sid: sid, handle: handle))
     }
 
-    private func framePacket(handle: UInt8, frame: UInt8) -> Data {
+    func framePacket(handle: UInt8, frame: UInt8) -> Data {
         // Pinned Rust packet v0: single-frame marker, handle, sequence, frame number, timestamp.
         Data([0x18, 0, 0, handle, 0, frame, 0, frame, 0, 0, 0, frame, frame])
     }
 
-    private func makeRoom(_ events: RejoinDataTrackEvents) throws -> Room {
+    func makeRoom(_ events: RejoinDataTrackEvents) throws -> Room {
         let room = Room(delegate: events)
         room._state.onDidMutate = nil
         room.localParticipant.set(info: .with { $0.identity = "local"; $0.sid = "PA_local" }, connectionState: .connected)
@@ -317,7 +231,7 @@ private extension DataTrackRejoinTests {
         return room
     }
 
-    private func info(sid: String, tracks: [Livekit_DataTrackInfo] = []) -> Livekit_ParticipantInfo {
+    func info(sid: String, tracks: [Livekit_DataTrackInfo] = []) -> Livekit_ParticipantInfo {
         .with {
             $0.identity = identity.stringValue
             $0.sid = sid
@@ -327,11 +241,11 @@ private extension DataTrackRejoinTests {
         }
     }
 
-    private func trackInfo(_ name: String) -> Livekit_DataTrackInfo {
+    func trackInfo(_ name: String) -> Livekit_DataTrackInfo {
         .with { $0.sid = "DTR_\(name)"; $0.name = name; $0.pubHandle = 1 }
     }
 
-    private func update(_ room: Room, _ participants: [Livekit_ParticipantInfo]) async throws {
+    func update(_ room: Room, _ participants: [Livekit_ParticipantInfo]) async throws {
         let forwarder = RejoinUpdateForwarder(room: room)
         let client = try await SignalClient(testingResponse: .with {
             $0.update = .with { $0.participants = participants }
@@ -343,7 +257,7 @@ private extension DataTrackRejoinTests {
         await client.cleanUp()
     }
 
-    private func barrier(_ room: Room, events: RejoinDataTrackEvents, name: String = "barrier") async throws {
+    func barrier(_ room: Room, events: RejoinDataTrackEvents, name: String = "barrier") async throws {
         // A separate input ensures the manager and its FIFO callback stream have processed
         // the preceding update before we assert the absence of duplicate events.
         try await update(room, [info(sid: "PA_\(name)", tracks: [trackInfo(name)]).modifying {
@@ -370,7 +284,7 @@ private final class RejoinUpdateForwarder: SignalClientTestDelegate {
     }
 }
 
-private final class RejoinDataTrackEvents: RoomDelegate, Sendable {
+final class RejoinDataTrackEvents: RoomDelegate, Sendable {
     struct Event: Sendable {
         let participant: RemoteParticipant
         let track: String

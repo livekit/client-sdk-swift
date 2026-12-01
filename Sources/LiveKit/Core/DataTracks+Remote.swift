@@ -32,18 +32,19 @@ extension DataTracks {
         let updates = participants.reduce(into: [Participant.Identity: RemoteSession]()) {
             $0[Participant.Identity(from: $1.identity)] = RemoteSession(
                 sid: $1.sid,
-                tracks: $1.dataTracks.reduce(into: [:]) { $0[$1.sid] = $1 },
+                tracks: $1.dataTracks.reduce(into: [:]) { $0[$1.sid] = $1.owned() },
             )
         }
         let (replaced, retired) = _remoteState.mutate { state in
-            let replaced = updates.keys.filter { identity in
-                guard let previous = state.sessions[identity], let next = updates[identity] else { return false }
-                return !isJoinSnapshot && !previous.sid.isEmpty && !next.sid.isEmpty && previous.sid != next.sid
-            }
+            let absent = isJoinSnapshot ? Set(state.sessions.keys).subtracting(updates.keys) : []
+            // Only an accepted disconnect proves departure. SID changes also happen on
+            // full publisher reconnects, which must keep Rust's original subscriptions.
+            let replaced = absent.union(participants.filter { $0.state == .disconnected }
+                .map { Participant.Identity(from: $0.identity) })
             for (identity, var next) in updates {
-                // A first publish callback can still be queued when the same session
+                // A first publish callback can still be queued when the publisher
                 // republishes under another SID. Keep its old SID until that callback arrives.
-                if let previous = state.sessions[identity], previous.sid == next.sid || isJoinSnapshot {
+                if let previous = state.sessions[identity], !replaced.contains(identity) {
                     next.pendingTracks = previous.pendingTracks.merging(previous.tracks) { _, latest in latest }
                         .filter { _, publication in
                             next.tracks.values.contains { $0.isRepublication(of: publication) } && !state.tracks.contains {
@@ -54,15 +55,15 @@ extension DataTracks {
                 state.sessions[identity] = next
             }
             // Empty announcements retire publishers, including their parked tracks' metadata.
-            state.sessions = state.sessions.filter { !$0.value.tracks.isEmpty }
+            state.sessions = state.sessions.filter { !$0.value.tracks.isEmpty && !absent.contains($0.key) }
             let retired = state.tracks.filter { cached in
                 if replaced.contains(cached.track.publisherIdentity) { return true }
-                guard isJoinSnapshot, let next = updates[cached.track.publisherIdentity] else { return false }
+                guard let next = updates[cached.track.publisherIdentity] else { return false }
                 return !next.tracks.values.contains { $0.isRepublication(of: cached.publication) }
             }
             state.tracks.removeAll { cached in retired.contains { $0.track === cached.track } }
-            // A snapshot can confirm republication, preserving Rust's descriptor and stream.
-            for index in state.tracks.indices where isJoinSnapshot {
+            // Matching republications preserve Rust's descriptor and original stream.
+            for index in state.tracks.indices {
                 state.tracks[index].sessionSid = updates[state.tracks[index].track.publisherIdentity]?.sid
                     ?? state.tracks[index].sessionSid
             }
@@ -72,8 +73,8 @@ extension DataTracks {
             notifyUnpublished(cached)
         }
         guard !replaced.isEmpty else { return }
-        // Handles are reused by new publisher sessions. Clear Rust's old descriptors first;
-        // otherwise it silently reassigns their SIDs without a new publish callback.
+        // Explicit departures (including omissions from a snapshot) must clear Rust's
+        // descriptors, even when a later announcement in this batch reuses the handle.
         let reset = Livekit_SignalResponse.with {
             $0.update = .with { update in
                 update.participants = replaced.map { identity in
@@ -165,11 +166,32 @@ extension DataTracks {
 }
 
 private extension Livekit_DataTrackInfo {
-    // Matches the pinned Rust manager's republication identity; SID itself is reassigned.
+    // livekit-ffi 0.13.4 (88705b15): remote/manager.rs::handle_sid_reassigned and
+    // schema.rs::From normalize unspecified/unknown inner encodings to Other; SID is reassigned.
     func isRepublication(of previous: Self) -> Bool {
         pubHandle == previous.pubHandle && name == previous.name && encryption == previous.encryption
             && hasSchema == previous.hasSchema && schema.name == previous.schema.name
-            && schema.encoding.value == previous.schema.encoding.value
-            && hasFrameEncoding == previous.hasFrameEncoding && frameEncoding.value == previous.frameEncoding.value
+            && schema.encoding.republicationValue == previous.schema.encoding.republicationValue
+            && hasFrameEncoding == previous.hasFrameEncoding && frameEncoding.republicationValue == previous.frameEncoding.republicationValue
+    }
+}
+
+private extension Livekit_DataTrackSchemaEncoding {
+    var republicationValue: Livekit_DataTrackSchemaEncoding_OneOf_Value? {
+        switch value {
+        case let .wellKnown(encoding) where (1 ... 7).contains(encoding.rawValue): value
+        case .custom: value
+        default: nil
+        }
+    }
+}
+
+private extension Livekit_DataTrackFrameEncoding {
+    var republicationValue: Livekit_DataTrackFrameEncoding_OneOf_Value? {
+        switch value {
+        case let .wellKnown(encoding) where (1 ... 7).contains(encoding.rawValue): value
+        case .custom: value
+        default: nil
+        }
     }
 }
