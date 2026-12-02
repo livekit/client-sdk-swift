@@ -16,81 +16,62 @@
 
 internal import LiveKitFFI
 
-/// Pull-driven immutable values. Each iterator owns its revision and cancellation,
-/// with no buffering task. Values may coalesce; ordered delegates use the event cursor.
-struct NativeStateObservation<Value: Sendable>: AsyncSequence, Sendable {
+/// The latest immutable values of one native object, pulled by revision.
+///
+/// - Each iterator owns the revision that it saw last, so iterators are independent.
+/// - Nothing is buffered and no task runs between waits. A wait returns the newest state, so it
+///   can skip intermediate states. Ordered delegates use the event cursor.
+/// - Each wait owns its `NativeStateWait`, so task cancellation ends that wait only, through
+///   ``cancellingNative(_:_:)``.
+/// - The sequence ends after the terminal state of the object.
+struct NativeStateObservation<Value: Sendable>: AsyncSequence, AsyncIteratorProtocol, Sendable {
     typealias Element = Value
-    struct Cursor: Sendable {
-        let stateDidChange: @Sendable (UInt64?) async -> Value?
-        let cancel: @Sendable () -> Void
-    }
 
-    private let make: @Sendable () -> Cursor
+    private let changed: @Sendable (NativeStateWait, UInt64?) async -> Value?
     private let revision: @Sendable (Value) -> UInt64
+    private var since: UInt64?
 
-    init(revision: @escaping @Sendable (Value) -> UInt64, make: @escaping @Sendable () -> Cursor) {
+    /// - Parameters:
+    ///   - changed: Waits for a state with a revision that is not the given one.
+    ///   - revision: The revision of a state.
+    init(changed: @escaping @Sendable (NativeStateWait, UInt64?) async -> Value?,
+         revision: @escaping @Sendable (Value) -> UInt64)
+    {
+        self.changed = changed
         self.revision = revision
-        self.make = make
     }
 
-    func makeAsyncIterator() -> Iterator { Iterator(cursor: make(), revision: revision) }
+    func makeAsyncIterator() -> Self { self }
 
-    struct Iterator: AsyncIteratorProtocol {
-        let cursor: Cursor
-        let revision: @Sendable (Value) -> UInt64
-        private var since: UInt64?
-        private var finished = false
-
-        fileprivate init(cursor: Cursor, revision: @escaping @Sendable (Value) -> UInt64) {
-            self.cursor = cursor
-            self.revision = revision
-        }
-
-        mutating func next() async throws -> Value? {
-            guard !finished else { return nil }
-            let since = since
-            let cursor = cursor
-            // The existing helper defers and joins cancellation outside Swift's
-            // cancellation-handler lock, avoiding the pinned UniFFI 0.31 deadlock.
-            let value = try await cancellingNative(cursor.cancel) { await cursor.stateDidChange(since) }
-            if let value { self.since = revision(value) } else { finished = true }
-            return value
-        }
+    mutating func next() async throws -> Value? {
+        let wait = NativeStateWait()
+        let value = try await cancellingNative({ wait.cancel() }) { [changed, since] in await changed(wait, since) }
+        // After the terminal state, the native wait returns `nil` for this revision again.
+        if let value { since = revision(value) }
+        return value
     }
 }
 
 extension FfiRoom {
     var states: NativeStateObservation<NativeRoomObservation> {
-        NativeStateObservation(revision: { $0.revision }) { [self] in
-            let observer = observeState()
-            return .init(stateDidChange: { await observer.stateDidChange(since: $0) }, cancel: { observer.cancel() })
-        }
+        .init(changed: { [self] in await $0.roomDidChange(room: self, since: $1) }, revision: { $0.revision })
     }
 }
 
 extension FfiParticipant {
     var states: NativeStateObservation<LiveKitFFI.NativeParticipantState> {
-        NativeStateObservation(revision: { $0.revision }) { [self] in
-            let observer = observeState()
-            return .init(stateDidChange: { await observer.stateDidChange(since: $0) }, cancel: { observer.cancel() })
-        }
+        .init(changed: { [self] in await $0.participantDidChange(participant: self, since: $1) }, revision: { $0.revision })
     }
 }
 
 extension FfiTrackPublication {
     var states: NativeStateObservation<LiveKitFFI.NativePublicationState> {
-        NativeStateObservation(revision: { $0.revision }) { [self] in
-            let observer = observeState()
-            return .init(stateDidChange: { await observer.stateDidChange(since: $0) }, cancel: { observer.cancel() })
-        }
+        .init(changed: { [self] in await $0.publicationDidChange(publication: self, since: $1) }, revision: { $0.revision })
     }
 }
 
 extension FfiTrack {
     var states: NativeStateObservation<LiveKitFFI.NativeTrackState> {
-        NativeStateObservation(revision: { $0.revision }) { [self] in
-            let observer = observeState()
-            return .init(stateDidChange: { await observer.stateDidChange(since: $0) }, cancel: { observer.cancel() })
-        }
+        .init(changed: { [self] in await $0.trackDidChange(track: self, since: $1) }, revision: { $0.revision })
     }
 }

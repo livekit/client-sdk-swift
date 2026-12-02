@@ -66,12 +66,18 @@ existing UniFFI 0.31.1 static-vtable concurrency diagnostic.
 ## Core-owned state observation
 
 `FfiRoom`, `FfiParticipant`, `FfiTrackPublication`, and `FfiTrack` expose
-`observeState()`. Its typed observer supplies `state()` and
-`stateDidChange(since:)`; pass `nil` for an immediate initial value and the last
-revision for a race-free wait. The internal generic `NativeStateObservation`
-provides the corresponding `.states` async sequence with independent iterator
-cancellation. Native cancellation remains deferred through the existing helper
-to avoid the pinned UniFFI cancellation-handler deadlock.
+`observation()`, which copies the current state. A `NativeStateWait` waits for a
+newer state of one of them, for example `roomDidChange(room:since:)`; pass `nil`
+for an immediate initial value and the last revision for a race-free wait. Its
+`cancel()` ends only the waits that use that object. The internal generic
+`NativeStateObservation` provides the corresponding `.states` async sequence:
+each iterator keeps its own revision and each wait has its own cancellation.
+Native cancellation remains deferred through the existing helper to avoid the
+pinned UniFFI cancellation-handler deadlock.
+
+State and events are different pulls. State returns the latest values and can
+skip intermediate ones. The event cursor returns each retained occurrence in
+order, within its item and byte limits.
 
 Each snapshot owns its core values. Compare `.values` separately from revision;
 live child handles are explicitly separate and have their own observations.
@@ -138,7 +144,7 @@ all descendant tasks within one second.
 
 Swift remains the v2 compatibility façade over the authoritative Rust contracts; future direct
 UniFFI v3 consumers can reuse `LiveKitTransport` independently. The small internal
-`Pull`/`cancellingNative` helper stays with existing `StateSync` in LiveKit. Public-model/error
+`cancellingNative` helper stays with existing `StateSync` in LiveKit. Public-model/error
 conversions and ordered room state projection remain here; extracting them requires coordinated
 state/identity reconciliation, not deleting the projection or introducing another DTO layer.
 

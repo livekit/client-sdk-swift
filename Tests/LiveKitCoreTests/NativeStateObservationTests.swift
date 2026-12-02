@@ -59,24 +59,45 @@ struct NativeStateObservationTests {
         #expect(try await other.next()?.terminal == true)
     }
 
-    @Test func releasingIteratorReleasesItsNativeObserver() async throws {
-        let room = FfiRoom()
-        defer { room.cancel() }
-        weak var released: NativeRoomObserver?
-        var iterator: NativeStateObservation<NativeRoomObservation>.Iterator?
+    @Test func cancelledWaitReleasesItsRoom() async throws {
+        var room: FfiRoom? = FfiRoom()
+        weak var released = room
         do {
-            let observer = room.observeState()
-            released = observer
-            let sequence = NativeStateObservation<NativeRoomObservation>(revision: { $0.revision }) {
-                .init(stateDidChange: { await observer.stateDidChange(since: $0) }, cancel: { observer.cancel() })
+            let states = try #require(room).states
+            let entered = AsyncCompleter<Void>(label: "state wait entered", defaultTimeout: 5)
+            let task = Task {
+                var iterator = states.makeAsyncIterator()
+                _ = try await iterator.next()
+                entered.resume(returning: ())
+                return try await iterator.next()
             }
-            iterator = sequence.makeAsyncIterator()
+            try await entered.wait()
+            task.cancel()
+            await #expect(throws: CancellationError.self) { try await task.value }
         }
-        #expect(released != nil)
-        #expect(try await iterator?.next()?.values.connection == .idle)
-        iterator = nil
+        // The joined cancel leaves no pending native wait, so nothing else holds the room.
+        #expect(room?.state().connection == .idle)
+        room = nil
         #expect(released == nil)
-        #expect(room.state().connection == .idle)
+    }
+
+    @Test func waitSkipsToLatestStateAndIteratorsKeepTheirOwnRevision() async throws {
+        let room = FfiRoom()
+        var early = room.states.makeAsyncIterator()
+        let idle = try #require(try await early.next())
+        // Two changes happen before the next pull: a cancel disconnects, then finishes.
+        room.cancel()
+        let latest = try #require(try await early.next())
+        #expect(latest.terminal)
+        #expect(latest.revision > idle.revision + 1, "Intermediate revisions were skipped, not queued")
+        #expect(try await early.next() == nil)
+        #expect(try await early.next() == nil, "The end stays the end")
+        // A copy of an iterator continues from the revision that the original saw.
+        var late = room.states.makeAsyncIterator()
+        #expect(try await late.next()?.revision == latest.revision)
+        var copy = late
+        #expect(try await copy.next() == nil)
+        #expect(room.observation().revision == latest.revision)
     }
 
     @Test func equalObservedContentDoesNotMutateRoomForNewRevisions() {
@@ -89,7 +110,7 @@ struct NativeStateObservationTests {
             mutations.mutate { $0 += 1 }
             original?(new, old)
         }
-        var observation = native.observeState().state()
+        var observation = native.observation()
         observation.values.room = roomInfo(name: "first", count: 1)
         room.applyNativeRoomValues(observation.values.room)
         #expect(mutations.copy() == 1)

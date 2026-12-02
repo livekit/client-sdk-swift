@@ -84,7 +84,7 @@ actor NativeRoomDriver {
             let connected = try await cancellingNative({ native.cancel() }) {
                 try await native.connect(url: url, token: token, options: nativeOptions)
             }
-            let snapshot = try await Self.initialState(native, connected: connected)
+            let snapshot = Self.initialState(native, connected: connected)
             try Task.checkCancellation()
             guard session === native, !closing else { throw CancellationError() }
             projection = snapshot
@@ -154,7 +154,8 @@ actor NativeRoomDriver {
         eventLoop = Task { [weak self, weak room] in
             var failure: Error?
             do {
-                for try await update in Pull({ try await events.next() }, cancel: { events.cancel() }) {
+                // Pulls on demand, so the bound and the coalescing of the native cursor stay intact.
+                while let update = try await cancellingNative({ events.cancel() }, { try await events.next() }) {
                     guard let self, let room else { break }
                     await receive(update, session: native, room: room)
                 }

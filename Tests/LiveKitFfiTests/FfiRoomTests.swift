@@ -79,31 +79,30 @@ struct FfiRoomTests {
         let initial = try await room.connect(url: url, token: roomToken(name: "observe-\(UUID())"), options: startupOptions(track: track))
         let participant = try #require(initial.localParticipant)
         let publication = try #require(initial.publications.first?.publication)
-        let observer = participant.observeState()
-        let sibling = participant.observeState()
-        let historical = try #require(await observer.stateDidChange(since: nil))
-        let trackObserver = track.observeState()
-        let historicalTrack = trackObserver.state()
-        let publicationState = publication.observeState().state()
+        let observer = NativeStateWait()
+        let sibling = NativeStateWait()
+        let historical = try #require(await observer.participantDidChange(participant: participant, since: nil))
+        let historicalTrack = track.observation()
+        let publicationState = publication.observation()
         #expect(publicationState.values.publishOptions?.source == .microphone)
         #expect(publicationState.track?.name() == "observed")
         try await room.setMetadata(metadata: "direct metadata")
         try await expectMetadata(events: events, after: initial.revision)
-        let changed = try #require(await observer.stateDidChange(since: historical.revision))
+        let changed = try #require(await observer.participantDidChange(participant: participant, since: historical.revision))
         #expect(changed.values.metadata == "direct metadata")
         #expect(historical.values.metadata != changed.values.metadata)
-        #expect(await sibling.stateDidChange(since: historical.revision)?.values.metadata == "direct metadata")
+        #expect(await sibling.participantDidChange(participant: participant, since: historical.revision)?.values.metadata == "direct metadata")
         try await source.setMuted(muted: true)
-        #expect(await trackObserver.stateDidChange(since: historicalTrack.revision)?.values.muted == true)
+        #expect(await sibling.trackDidChange(track: track, since: historicalTrack.revision)?.values.muted == true)
         #expect(!historicalTrack.values.muted)
         await Task.detached { observer.cancel() }.value
-        #expect(await observer.stateDidChange(since: changed.revision) == nil)
+        #expect(await observer.participantDidChange(participant: participant, since: changed.revision) == nil)
         #expect(room.state().connection == .connected)
         try await room.disconnect()
-        let terminal = sibling.state()
+        let terminal = participant.observation()
         #expect(terminal.terminal)
-        #expect(await sibling.stateDidChange(since: terminal.revision) == nil)
-        #expect(!trackObserver.state().terminal, "Local tracks retain their reusable lifetime")
+        #expect(await sibling.participantDidChange(participant: participant, since: terminal.revision) == nil)
+        #expect(!track.observation().terminal, "Local tracks retain their reusable lifetime")
     }
 
     @Test(arguments: [false, true]) func remoteRemovalFinishesOnlyRemovedObjects(closeReceiver: Bool) async throws {
@@ -118,13 +117,13 @@ struct FfiRoomTests {
         let audio = try await sender.createAudioTrack(name: "remote observation", channels: 1)
         _ = try await sender.connect(url: url, token: roomToken(name: name, identity: "sender"), options: startupOptions(track: audio.info()))
         let entry = try await subscribedPublication(events)
-        let participant = entry.participant.observeState()
-        let publication = entry.publication.observeState()
-        let original = publication.state()
-        let track = try #require(original.track).observeState()
-        #expect(!participant.state().terminal)
+        let participant = entry.participant
+        let publication = entry.publication
+        let original = publication.observation()
+        let track = try #require(original.track)
+        #expect(!participant.observation().terminal)
         #expect(!original.terminal)
-        #expect(!track.state().terminal)
+        #expect(!track.observation().terminal)
         if closeReceiver {
             try await receiver.disconnect()
         } else {
@@ -133,12 +132,13 @@ struct FfiRoomTests {
                 if case .participantDisconnected = update.event { break }
             }
         }
-        #expect(participant.state().terminal)
-        #expect(publication.state().terminal)
-        #expect(track.state().terminal)
+        #expect(participant.observation().terminal)
+        #expect(publication.observation().terminal)
+        #expect(track.observation().terminal)
         #expect(!original.terminal, "Historical values do not change on removal")
         #expect(receiver.state().connection == (closeReceiver ? .disconnected : .connected))
-        #expect(await publication.stateDidChange(since: publication.state().revision) == nil)
+        let ended = await NativeStateWait().publicationDidChange(publication: publication, since: publication.observation().revision)
+        #expect(ended == nil)
         try await receiver.disconnect()
     }
 
