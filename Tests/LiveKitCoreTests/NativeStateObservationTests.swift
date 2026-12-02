@@ -59,6 +59,52 @@ struct NativeStateObservationTests {
         #expect(try await other.next()?.terminal == true)
     }
 
+    @Test(arguments: [false, true])
+    func cancelledIteratorStaysDoneWhenANewerStateExists(preCancelled: Bool) async throws {
+        let room = FfiRoom()
+        defer { room.cancel() }
+        let entered = AsyncCompleter<Void>(label: "state wait entered", defaultTimeout: 5)
+        let task = Task {
+            var iterator = room.states.makeAsyncIterator()
+            _ = try await iterator.next()
+            if preCancelled { withUnsafeCurrentTask { $0?.cancel() } }
+            entered.resume(returning: ())
+            do {
+                let state = try await iterator.next()
+                Issue.record("The cancelled pull returned \(String(describing: state))")
+            } catch is CancellationError {}
+            return iterator
+        }
+        try await entered.wait()
+        task.cancel()
+        var cancelled = try await task.value
+        // A newer state now exists: an independent iterator sees it.
+        room.cancel()
+        var other = room.states.makeAsyncIterator()
+        #expect(try await other.next()?.terminal == true)
+        // The cancelled iterator kept its one cancelled wait, so it does not wait or read again.
+        #expect(try await cancelled.next() == nil)
+        #expect(try await cancelled.next() == nil, "The end stays the end")
+    }
+
+    @Test func terminalStateComesBeforeTheEndAndTheEndNeedsNoNativeCall() async throws {
+        let room = FfiRoom()
+        var iterator = room.states.makeAsyncIterator()
+        #expect(try await iterator.next()?.terminal == false)
+        room.cancel()
+        // The terminal state was not seen yet, so it comes first.
+        #expect(try await iterator.next()?.terminal == true)
+        #expect(try await iterator.next() == nil)
+        // After the end, a pull from a cancelled task returns the end and does not throw.
+        let done = iterator
+        let late = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            var iterator = done
+            return try await iterator.next()
+        }
+        #expect(try await late.value == nil)
+    }
+
     @Test func cancelledWaitReleasesItsRoom() async throws {
         var room: FfiRoom? = FfiRoom()
         weak var released = room

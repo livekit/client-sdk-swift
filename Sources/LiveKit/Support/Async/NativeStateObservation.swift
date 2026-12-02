@@ -18,18 +18,16 @@ internal import LiveKitFFI
 
 /// The latest immutable values of one native object, pulled by revision.
 ///
-/// - Each iterator owns the revision that it saw last, so iterators are independent.
+/// - Each iterator owns the revision that it saw last and one `NativeStateWait`, so iterators
+///   are independent.
 /// - Nothing is buffered and no task runs between waits. A wait returns the newest state, so it
 ///   can skip intermediate states. Ordered delegates use the event cursor.
-/// - Each wait owns its `NativeStateWait`, so task cancellation ends that wait only, through
-///   ``cancellingNative(_:_:)``.
 /// - The sequence ends after the terminal state of the object.
-struct NativeStateObservation<Value: Sendable>: AsyncSequence, AsyncIteratorProtocol, Sendable {
+struct NativeStateObservation<Value: Sendable>: AsyncSequence, Sendable {
     typealias Element = Value
 
     private let changed: @Sendable (NativeStateWait, UInt64?) async -> Value?
     private let revision: @Sendable (Value) -> UInt64
-    private var since: UInt64?
 
     /// - Parameters:
     ///   - changed: Waits for a state with a revision that is not the given one.
@@ -41,14 +39,33 @@ struct NativeStateObservation<Value: Sendable>: AsyncSequence, AsyncIteratorProt
         self.revision = revision
     }
 
-    func makeAsyncIterator() -> Self { self }
+    func makeAsyncIterator() -> Iterator { Iterator(changed: changed, revision: revision) }
 
-    mutating func next() async throws -> Value? {
-        let wait = NativeStateWait()
-        let value = try await cancellingNative({ wait.cancel() }) { [changed, since] in await changed(wait, since) }
-        // After the terminal state, the native wait returns `nil` for this revision again.
-        if let value { since = revision(value) }
-        return value
+    struct Iterator: AsyncIteratorProtocol, Sendable {
+        private let changed: @Sendable (NativeStateWait, UInt64?) async -> Value?
+        private let revision: @Sendable (Value) -> UInt64
+        /// The one native wait of this iterator. Task cancellation cancels it through
+        /// ``cancellingNative(_:_:)``, and it stays cancelled: later pulls return `nil`.
+        private let wait = NativeStateWait()
+        private var since: UInt64?
+        private var finished = false
+
+        fileprivate init(changed: @escaping @Sendable (NativeStateWait, UInt64?) async -> Value?,
+                         revision: @escaping @Sendable (Value) -> UInt64)
+        {
+            self.changed = changed
+            self.revision = revision
+        }
+
+        mutating func next() async throws -> Value? {
+            guard !finished else { return nil }
+            let value = try await cancellingNative({ [wait] in wait.cancel() }) { [changed, wait, since] in
+                await changed(wait, since)
+            }
+            // `nil` is the end: the terminal state was seen, or the wait was cancelled.
+            if let value { since = revision(value) } else { finished = true }
+            return value
+        }
     }
 }
 
