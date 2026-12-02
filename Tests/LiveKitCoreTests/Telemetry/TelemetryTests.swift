@@ -179,6 +179,33 @@ struct TelemetryTests {
         }
     }
 
+    /// `connect()` opens `lk.connect`, which holds cached uploads, before its URL and token reach
+    /// `setServer`, which makes them routable. Observed inside that mutation, right after the
+    /// Room's own observer: the order of the hold, not an upload. The connect then fails on a
+    /// closed loopback port; the failure must end the span (releasing the hold) and disconnect.
+    private func aConnectHoldsUploadsBeforeItSetsTheServer() async throws {
+        try Self.requireCollecting()
+        let room = Room()
+        _ = try #require(room.telemetryScope)
+        let atSetServer = StateSync<[(span: TelemetrySpan?, open: Bool)]>([])
+        let observer = room._state.onDidMutate
+        room._state.onDidMutate = { newState, oldState in
+            observer?(newState, oldState)
+            guard newState.token != nil, newState.token != oldState.token else { return }
+            let span = newState.connectSpan?.telemetry
+            atSetServer.mutate { $0.append((span, span.map { !$0.isEnded() } ?? false)) }
+        }
+
+        await #expect(throws: (any Error).self) {
+            try await room.connect(url: "ws://127.0.0.1:1", token: "connect-order")
+        }
+        let seen = atSetServer.copy()
+        try #require(seen.count == 1, "one connect sets the server once")
+        #expect(seen[0].open, "lk.connect was not open when setServer ran")
+        #expect(seen[0].span?.isEnded() == true, "the failed connect left lk.connect open")
+        #expect(room.connectionState == .disconnected)
+    }
+
     /// Every lifecycle helper must observe a live pipeline before the story opts out.
     static func requireCollecting() throws {
         try #require(!telemetryIsDisabled(), "the opt-out at the end of this suite already ran")
@@ -250,27 +277,6 @@ struct TelemetryTests {
         #expect(!Self.validReconnects([span("debug", "quick", 1, 2, attempts: false), full]))
     }
 
-    /// `connect()` opens `lk.connect`, which holds cached uploads, before its URL and token reach
-    /// `setServer`, which makes them routable. Checked inside that mutation, right after the Room's
-    /// own observer; the connect then fails on a closed loopback port, so no server is needed.
-    @Test func aConnectHoldsUploadsBeforeItSetsTheServer() async throws {
-        try Self.requireCollecting()
-        let room = Room()
-        _ = try #require(room.telemetryScope)
-        let spanOpenAtSetServer = StateSync<[Bool]>([])
-        let observer = room._state.onDidMutate
-        room._state.onDidMutate = { newState, oldState in
-            observer?(newState, oldState)
-            guard newState.token != nil, newState.token != oldState.token else { return }
-            spanOpenAtSetServer.mutate { $0.append(newState.connectSpan?.telemetry.map { !$0.isEnded() } ?? false) }
-        }
-
-        await #expect(throws: (any Error).self) {
-            try await room.connect(url: "ws://127.0.0.1:1", token: "connect-order")
-        }
-        #expect(spanOpenAtSetServer.copy() == [true])
-    }
-
     /// One call and its aftermath: connect → publish (one publish fails on a denied microphone) →
     /// subscribe to first media → quick and full reconnect → app data → disconnect → opt-out.
     @Test(.enabled(if: collectorAvailable, "no LK_TELEMETRY_ENDPOINT and no collector on 127.0.0.1:4319"))
@@ -280,6 +286,7 @@ struct TelemetryTests {
         try await aPublishDeliveredAfterTheUnsubscribeDoesNotReopenIt()
         try await anAttachedSubscriptionEndsThroughTheDelegate()
         try await theDefaultStatsWindowIsOneMinute()
+        try await aConnectHoldsUploadsBeforeItSetsTheServer()
 
         // The core reads the override when the pipeline starts: restart it pointed at the collector,
         // or at a backend of your own when `LK_TELEMETRY_ENDPOINT` is already set (see the PR).

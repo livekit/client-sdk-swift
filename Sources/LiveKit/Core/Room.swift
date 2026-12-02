@@ -490,7 +490,8 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
         // The attempt starts once staging succeeds (a refused one has none), in the same mutation
         // and so before the observer hands the URL and token to `setServer`: an open `lk.connect`
-        // holds cached uploads. The catch below is what ends it.
+        // holds cached uploads. The catch below is what ends it. `start` is a core call made under
+        // this Room's state lock, as the observer's `setServer` and `setRoom` already are.
         let attempt = try _state.mutate {
             try $0.stage.begin(dependencies)
             let attempt = telemetryScope?.start(name: .connect, parent: nil)
