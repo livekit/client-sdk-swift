@@ -250,6 +250,27 @@ struct TelemetryTests {
         #expect(!Self.validReconnects([span("debug", "quick", 1, 2, attempts: false), full]))
     }
 
+    /// `connect()` opens `lk.connect`, which holds cached uploads, before its URL and token reach
+    /// `setServer`, which makes them routable. Checked inside that mutation, right after the Room's
+    /// own observer; the connect then fails on a closed loopback port, so no server is needed.
+    @Test func aConnectHoldsUploadsBeforeItSetsTheServer() async throws {
+        try Self.requireCollecting()
+        let room = Room()
+        _ = try #require(room.telemetryScope)
+        let spanOpenAtSetServer = StateSync<[Bool]>([])
+        let observer = room._state.onDidMutate
+        room._state.onDidMutate = { newState, oldState in
+            observer?(newState, oldState)
+            guard newState.token != nil, newState.token != oldState.token else { return }
+            spanOpenAtSetServer.mutate { $0.append(newState.connectSpan?.telemetry.map { !$0.isEnded() } ?? false) }
+        }
+
+        await #expect(throws: (any Error).self) {
+            try await room.connect(url: "ws://127.0.0.1:1", token: "connect-order")
+        }
+        #expect(spanOpenAtSetServer.copy() == [true])
+    }
+
     /// One call and its aftermath: connect → publish (one publish fails on a denied microphone) →
     /// subscribe to first media → quick and full reconnect → app data → disconnect → opt-out.
     @Test(.enabled(if: collectorAvailable, "no LK_TELEMETRY_ENDPOINT and no collector on 127.0.0.1:4319"))

@@ -65,6 +65,10 @@ public class LiveKitSDK: NSObject, Loggable {
     /// not wait for it or report its result, and it can fail, leaving files behind. An upload
     /// already in progress can still reach the server, and data already sent cannot be recalled.
     ///
+    /// This call can wait for telemetry work that another thread already started: the first
+    /// Room's telemetry setup, or a statistics request or sample that is starting. That wait has
+    /// no time limit of its own.
+    ///
     /// The choice is not remembered across launches.
     ///
     /// - Note: Call this at every launch, before creating any Room,
