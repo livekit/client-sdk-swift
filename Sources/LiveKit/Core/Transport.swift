@@ -804,7 +804,9 @@ extension Transport: LKRTCPeerConnectionDelegate {
 
     nonisolated func peerConnection(_: LKRTCPeerConnection, didOpen dataChannel: LKRTCDataChannel) {
         log("Received data channel \(dataChannel.label) for \(target)")
-        _delegate.notify { $0.transport(self, didOpenDataChannel: dataChannel) }
+        // Synchronous: WebRTC delivers the channel's messages to its delegate from this thread as
+        // soon as this returns, and one that lands before the delegate is set is dropped.
+        _delegate.notifySync { $0.transport(self, didOpenDataChannel: dataChannel) }
     }
 
     nonisolated func peerConnection(_: LKRTCPeerConnection, didChange _: LKRTCIceConnectionState) {}

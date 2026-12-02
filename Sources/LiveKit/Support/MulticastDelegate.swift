@@ -85,6 +85,15 @@ public class MulticastDelegate<T: Sendable>: NSObject, @unchecked Sendable, Logg
         _state.mutate { $0.delegates.removeAllObjects() }
     }
 
+    /// Notify delegates on the caller's thread, for a callback whose effect must land before the
+    /// caller returns.
+    func notifySync(_ fnc: (T) -> Void) {
+        let delegates = _state.read { $0.delegates.allObjects.compactMap { $0 as? T } }
+        for delegate in delegates {
+            fnc(delegate)
+        }
+    }
+
     /// Notify delegates inside the queue.
     func notify(label _: (() -> String)? = nil, _ fnc: @Sendable @escaping (T) -> Void) {
         let delegates = _state.read { $0.delegates.allObjects.compactMap { $0 as? T } }
