@@ -33,11 +33,13 @@ enum Telemetry {
     /// ends or that the disk is cleared. A cache left by an earlier launch belongs to no pipeline
     /// yet: the clean-up's refused configure deletes it, off the caller's thread. Never throws.
     ///
-    /// Blocks the caller only for work already in flight, never for the purge or the clean-up:
-    /// an install (see ``installOrder``), and a gated stats step (see ``ifCollecting(_:)``), that
-    /// is a native stats request that is starting or a sample that is being submitted. Each one
-    /// is synchronous, but none has a timeout of its own. That wait is what keeps a new request
-    /// or submission from starting after this returns.
+    /// Never waits for the purge or the clean-up, but can block the caller for work already in
+    /// flight, which includes an install (see ``installOrder``) and a gated stats step (see
+    /// ``ifCollecting(_:)``): a native stats request that is starting or a sample that is being
+    /// submitted. Each is synchronous, but none has a timeout of its own. That wait is what keeps
+    /// a new request or submission from starting after this returns. The list is not complete:
+    /// the core's revoke, its instruments' stop and each RTC instrument's stop also run on the
+    /// caller's thread, and each can wait for a lock.
     static func disable() {
         // Both locks are released before calling the core: never held across it.
         installOrder.mutate { _ in disabled.mutate { $0 = true } }

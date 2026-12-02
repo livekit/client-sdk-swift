@@ -182,8 +182,9 @@ struct TelemetryTests {
     /// `connect()` opens `lk.connect`, which holds cached uploads, before its URL and token reach
     /// `setServer`, which makes them routable. Observed inside that mutation, right after the
     /// Room's own observer: the order of the hold, not an upload. The connect then fails on a
-    /// closed loopback port; the failure must end the span (releasing the hold) and disconnect.
-    private func aConnectHoldsUploadsBeforeItSetsTheServer() async throws {
+    /// closed loopback port, or is cancelled at that moment (`cancelled`); either way the span
+    /// must end (releasing the hold) and the Room must disconnect.
+    private func aConnectHoldsUploadsBeforeItSetsTheServer(cancelled: Bool) async throws {
         try Self.requireCollecting()
         let room = Room()
         _ = try #require(room.telemetryScope)
@@ -194,15 +195,20 @@ struct TelemetryTests {
             guard newState.token != nil, newState.token != oldState.token else { return }
             let span = newState.connectSpan?.telemetry
             atSetServer.mutate { $0.append((span, span.map { !$0.isEnded() } ?? false)) }
+            // The observer runs synchronously on the connecting task, inside its mutation.
+            if cancelled { withUnsafeCurrentTask { $0?.cancel() } }
         }
 
-        await #expect(throws: (any Error).self) {
-            try await room.connect(url: "ws://127.0.0.1:1", token: "connect-order")
-        }
+        // A child task: cancelling it never reaches the story's own task.
+        async let connect: Void = room.connect(url: "ws://127.0.0.1:1", token: "connect-order")
+        do {
+            try await connect
+            Issue.record("the connect to a closed port succeeded")
+        } catch {}
         let seen = atSetServer.copy()
         try #require(seen.count == 1, "one connect sets the server once")
         #expect(seen[0].open, "lk.connect was not open when setServer ran")
-        #expect(seen[0].span?.isEnded() == true, "the failed connect left lk.connect open")
+        #expect(seen[0].span?.isEnded() == true, "the connect ended but left lk.connect open")
         #expect(room.connectionState == .disconnected)
     }
 
@@ -286,7 +292,8 @@ struct TelemetryTests {
         try await aPublishDeliveredAfterTheUnsubscribeDoesNotReopenIt()
         try await anAttachedSubscriptionEndsThroughTheDelegate()
         try await theDefaultStatsWindowIsOneMinute()
-        try await aConnectHoldsUploadsBeforeItSetsTheServer()
+        try await aConnectHoldsUploadsBeforeItSetsTheServer(cancelled: false)
+        try await aConnectHoldsUploadsBeforeItSetsTheServer(cancelled: true)
 
         // The core reads the override when the pipeline starts: restart it pointed at the collector,
         // or at a backend of your own when `LK_TELEMETRY_ENDPOINT` is already set (see the PR).
