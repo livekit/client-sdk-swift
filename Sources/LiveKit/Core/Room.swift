@@ -487,17 +487,23 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
         // One connect() = one attempt; reconnect cycles get their own spans.
         let span = sharedTracing.beginSpan("connect")
-
-        try _state.mutate {
-            try $0.stage.begin(dependencies)
-            $0.connectSpan = span
-            $0.providedUrl = providedUrl
-            $0.token = token
-            $0.connectionState = .connecting
-        }
-        // Started once the attempt exists: the catch below is what ends it.
+        // Opened before the URL and token below reach `setServer`: an open `lk.connect` holds
+        // cached uploads, so none starts in between. Ended here if staging throws, else by the catch below.
         let attempt = telemetryScope?.start(name: .connect, parent: nil)
         span.telemetry = attempt
+
+        do {
+            try _state.mutate {
+                try $0.stage.begin(dependencies)
+                $0.connectSpan = span
+                $0.providedUrl = providedUrl
+                $0.token = token
+                $0.connectionState = .connecting
+            }
+        } catch {
+            attempt?.end(with: error)
+            throw error
+        }
 
         // E2EE wiring: delegate registration and cryptors, then the pairs' manager — installed
         // for every options branch: sending consults the manager's data-channel toggle, but
