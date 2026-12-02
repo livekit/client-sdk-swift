@@ -29,9 +29,15 @@ enum Telemetry {
     }
 
     /// Opt-out, in effect when this returns: no scope, no capture, configures refused; the core
-    /// purges what it holds in the background. A cache left by an earlier launch belongs to no
-    /// pipeline yet: the clean-up's refused configure deletes it, off the caller's thread. Waits
-    /// only for an install in flight (see ``installOrder``), never for the purge or the clean-up.
+    /// purges what it holds in the background, best effort, with no promise of when the purge
+    /// ends or that the disk is cleared. A cache left by an earlier launch belongs to no pipeline
+    /// yet: the clean-up's refused configure deletes it, off the caller's thread. Never throws.
+    ///
+    /// Blocks the caller only for work already in flight, never for the purge or the clean-up:
+    /// an install (see ``installOrder``), and a gated stats step (see ``ifCollecting(_:)``), that
+    /// is a native stats request that is starting or a sample that is being submitted. Each one
+    /// is synchronous, but none has a timeout of its own. That wait is what keeps a new request
+    /// or submission from starting after this returns.
     static func disable() {
         // Both locks are released before calling the core: never held across it.
         installOrder.mutate { _ in disabled.mutate { $0 = true } }
@@ -82,7 +88,9 @@ enum Telemetry {
 
     /// Runs `start` only while collecting, holding the opt-out lock across the check and `start`,
     /// so nothing starts once ``disable()`` has returned. `start` must be synchronous and short
-    /// (it only initiates) and must not call back into this lock.
+    /// (it only initiates), and ``disable()`` waits for it. `start` must not call back into this
+    /// lock or into a lifecycle call (``disable()``, ``scope()``, ``configure()``): the lock is
+    /// not reentrant, so that call deadlocks or traps.
     static func ifCollecting(_ start: () -> Void) -> Bool {
         disabled.read { optedOut in
             guard !optedOut else { return false }
