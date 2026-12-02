@@ -59,6 +59,18 @@ actor SignalClient: Loggable {
 
     var useV0SignalPath: Bool { _state.useV0SignalPath }
 
+    /// Forgets a `/rtc` fallback negotiated earlier, so the next connect probes v1 again.
+    ///
+    /// The flag is per session, not per endpoint: `cleanUp()` keeps it so a reconnect honours it,
+    /// and only a new ``Room/connect(url:token:connectOptions:roomOptions:)`` clears it. Scoping
+    /// it per host looks more precise but is worse — ``connect(_:_:connectOptions:reconnectMode:participantSid:adaptiveStream:singlePeerConnection:publisherOffer:connectSpan:)``
+    /// records the path before the socket opens, so a *failed* probe of another region would erase
+    /// the record of the one that works. client-sdk-android and client-sdk-flutter keep the same
+    /// single per-session flag.
+    func resetSignalPathPreference() {
+        _state.mutate { $0.useV0SignalPath = false }
+    }
+
     // MARK: - Private
 
     let _delegate = AsyncSerialDelegate<SignalClientDelegate>()
