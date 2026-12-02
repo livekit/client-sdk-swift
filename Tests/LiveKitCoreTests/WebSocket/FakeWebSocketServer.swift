@@ -94,7 +94,9 @@ final class FakeWebSocketServer: Sendable {
     /// Network.framework delivers on a queue it is given; a shared one, as the transport under test uses.
     private static var queue: DispatchQueue { .global(qos: .default) }
     private let ready = AsyncCompleter<UInt16>(label: "FakeWebSocketServer.ready", defaultTimeout: 5)
-    let connections = StateSync<[NWConnection]>([])
+    // nil means cleanup has claimed the listener; late accepts must not outlive it.
+    private let activeConnections = StateSync<[NWConnection]?>([])
+    var connections: [NWConnection] { activeConnections.copy() ?? [] }
 
     /// `port` is any free one unless a test needs a fixed one, such as a scheme's default. A fixed port is reused at once
     /// after an earlier run's connections, but not while another listener holds it.
@@ -112,8 +114,13 @@ final class FakeWebSocketServer: Sendable {
         }
         listener.newConnectionHandler = { [self] connection in
             acceptCount.mutate { $0 += 1 }
-            connections.mutate { $0.append(connection) }
-            connection.start(queue: Self.queue)
+            let started = activeConnections.mutate { connections in
+                guard connections != nil else { return false }
+                connections?.append(connection)
+                connection.start(queue: Self.queue)
+                return true
+            }
+            guard started else { return connection.cancel() }
             accepted.resume(returning: ())
             if case .blackhole = behavior { return }
             if case .tlsClientHello = behavior { return readClientHello(connection, buffered: Data()) }
@@ -129,15 +136,7 @@ final class FakeWebSocketServer: Sendable {
     }
 
     /// Starts reading the client's frames, answers its close frame, and reads on until the client drops TCP.
-    func readOn() { connections.copy().forEach { answerClose($0, buffered: Data()) } }
-
-    /// Drops every connection and the listener; safe to call more than once.
-    func cancel() {
-        connections.mutate { $0.forEach { $0.cancel() }; $0.removeAll() }
-        if listener.stateUpdateHandler != nil { listener.stateUpdateHandler = nil }
-        if listener.newConnectionHandler != nil { listener.newConnectionHandler = nil }
-        listener.cancel()
-    }
+    func readOn() { connections.forEach { answerClose($0, buffered: Data()) } }
 
     private func readClientHello(_ connection: NWConnection, buffered: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] content, _, _, error in
@@ -159,7 +158,7 @@ final class FakeWebSocketServer: Sendable {
 
     private func readUpgrade(_ connection: NWConnection, buffered: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [self] content, _, _, error in
-            guard error == nil, let content else { return connection.cancel() }
+            guard error == nil, let content else { return cancel(connection) }
             let request = buffered + content
             guard let headerEnd = request.range(of: Data("\r\n\r\n".utf8)) else {
                 return readUpgrade(connection, buffered: request)
@@ -183,8 +182,8 @@ final class FakeWebSocketServer: Sendable {
     private func answer(_ connection: NWConnection, key: String, index: Int) {
         if case let .reject(status) = behavior {
             let response = "HTTP/1.1 \(status) Rejected\r\nContent-Length: 0\r\n\r\n"
-            connection.send(content: Data(response.utf8), completion: .contentProcessed { [served] _ in
-                connection.cancel()
+            connection.send(content: Data(response.utf8), completion: .contentProcessed { [self] _ in
+                cancel(connection)
                 served.resume(returning: ())
             })
             return
@@ -224,7 +223,7 @@ final class FakeWebSocketServer: Sendable {
                            completion: @escaping @Sendable (_ opcode: UInt8, _ rest: Data) -> Void)
     {
         let bytes = [UInt8](buffered)
-        if bytes.count >= 2, bytes[1] & 0x7F == 127 { return connection.cancel() }
+        if bytes.count >= 2, bytes[1] & 0x7F == 127 { return cancel(connection) }
         let lengthEnd = bytes.count >= 2 && bytes[1] & 0x7F == 126 ? 4 : 2
         if bytes.count >= lengthEnd {
             let length = lengthEnd == 4 ? Int(bytes[2]) << 8 | Int(bytes[3]) : Int(bytes[1] & 0x7F)
@@ -238,7 +237,7 @@ final class FakeWebSocketServer: Sendable {
         }
         connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [self] content, _, _, error in
             guard error == nil, let content, !content.isEmpty else {
-                if let onEnd { onEnd() } else { connection.cancel() }
+                if let onEnd { onEnd() } else { cancel(connection) }
                 return
             }
             readFrame(connection, buffered: buffered + content, onEnd: onEnd, completion: completion)
@@ -248,9 +247,9 @@ final class FakeWebSocketServer: Sendable {
     /// Answers the client's close frame as `behavior` says and keeps the socket open: the client must drop it.
     private func answerClose(_ connection: NWConnection, buffered: Data) {
         // TCP ended before the client's close frame, such as one that its close deadline cut behind held-up writes.
-        let ended: @Sendable () -> Void = { [clientGone] in
+        let ended: @Sendable () -> Void = { [self] in
             clientGone.resume(throwing: LiveKitError(.network, message: "Client dropped TCP before its close frame"))
-            connection.cancel()
+            cancel(connection)
         }
         readFrame(connection, buffered: buffered, onEnd: ended) { [self] opcode, rest in
             guard opcode == 0x8 else { return answerClose(connection, buffered: rest) }
@@ -297,8 +296,8 @@ final class FakeWebSocketServer: Sendable {
         case .closeFrame:
             connection.send(content: Self.close(1000), completion: .contentProcessed { [self] _ in
                 // The client's whole close reply, then the socket goes: the client sees a state change after its stream ended.
-                readFrame(connection, buffered: Data()) { [served] _, _ in
-                    connection.cancel()
+                readFrame(connection, buffered: Data()) { [self] _, _ in
+                    cancel(connection)
                     served.resume(returning: ())
                 }
             })
@@ -313,14 +312,14 @@ final class FakeWebSocketServer: Sendable {
                 served.resume(returning: ())
             })
         case .reset:
-            connection.forceCancel()
+            cancel(connection, force: true)
             served.resume(returning: ())
         }
     }
 
     private func readUntilClose(_ connection: NWConnection, buffered: Data) {
-        let done: @Sendable () -> Void = { [served] in
-            connection.cancel()
+        let done: @Sendable () -> Void = { [self] in
+            cancel(connection)
             served.resume(returning: ())
         }
         readFrame(connection, buffered: buffered, onEnd: done) { [self] opcode, rest in
@@ -330,6 +329,29 @@ final class FakeWebSocketServer: Sendable {
 }
 
 extension FakeWebSocketServer {
+    /// Drops every connection and the listener; safe to call more than once.
+    func cancel() {
+        guard let pending = activeConnections.mutate({ connections in
+            defer { connections = nil }
+            return connections
+        }) else { return }
+        pending.forEach { $0.cancel() }
+        if listener.stateUpdateHandler != nil { listener.stateUpdateHandler = nil }
+        if listener.newConnectionHandler != nil { listener.newConnectionHandler = nil }
+        listener.cancel()
+    }
+
+    /// Claim cancellation before asking Network.framework: its state changes asynchronously.
+    func cancel(_ connection: NWConnection, force: Bool = false) {
+        let claimed = activeConnections.mutate { connections in
+            guard let index = connections?.firstIndex(where: { $0 === connection }) else { return false }
+            connections?.remove(at: index)
+            return true
+        }
+        guard claimed else { return }
+        if force { connection.forceCancel() } else { connection.cancel() }
+    }
+
     static func unusedTCPPort() throws -> UInt16 {
         let automaticStart = try #require(try ["first", "last", "hifirst", "hilast"].map { name in
             var value: Int32 = 0

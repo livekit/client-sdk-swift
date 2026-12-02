@@ -117,7 +117,7 @@ private extension WebSocketLifecycleTests {
     /// The server sends a ping and a message with its index; the message comes out once the client has read the ping,
     /// so each ping is a read of its own.
     static func ping(_ index: UInt8, from server: FakeWebSocketServer, to socket: LiveKit.WebSocket) async throws {
-        let connection = try #require(server.connections.copy().first)
+        let connection = try #require(server.connections.first)
         connection.send(content: FakeWebSocketServer.frame(0x9, Data([index])) + FakeWebSocketServer.binary([Data([index])]),
                         completion: .contentProcessed { _ in })
         guard case let .data(data)? = try await socket.makeAsyncIterator().next() else {
