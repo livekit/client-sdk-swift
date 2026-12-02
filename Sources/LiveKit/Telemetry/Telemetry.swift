@@ -124,6 +124,10 @@ enum Telemetry {
     /// Test seam: runs in ``configure()`` after its opt-out check, right before the install.
     static let beforeInstall = StateSync<(@Sendable () -> Void)?>(nil)
 
+    /// Test seam: observes the exact config after a successful core configure, on the caller.
+    /// Runs under the install lock; must not re-enter telemetry or spawn work.
+    @TaskLocal static var didConfigure: (@Sendable (TelemetryConfig) -> Void)?
+
     /// Install the process pipeline; nothing after the opt-out, whose clean-up ``disable()`` owns.
     static func configure() {
         installOrder.read { _ in
@@ -147,7 +151,12 @@ enum Telemetry {
                                     deviceModel: Utils.modelIdentifier())
         let config = TelemetryConfig(sdk: sdk, storageDir: storageDirectory?.path)
         // Fail-open: the app runs without telemetry rather than not at all.
-        try? telemetryConfigure(config: config, transport: URLSessionTelemetryTransport(), instruments: [DeviceTelemetry(), WebRTCLogCapture()])
+        do {
+            try telemetryConfigure(config: config, transport: URLSessionTelemetryTransport(), instruments: [DeviceTelemetry(), WebRTCLogCapture()])
+        } catch {
+            return
+        }
+        didConfigure?(config)
     }
 
     /// `Caches/livekit-telemetry/<app>`: purgeable and never backed up; per app, since the Caches

@@ -169,13 +169,12 @@ struct TelemetryTests {
         }
     }
 
-    /// The core's RTC window is one minute by default, and a Room polls at half of it while
-    /// nothing waits for first media: the interval the installed pipeline actually uses.
-    private func theDefaultStatsWindowIsOneMinute() async throws {
+    /// A connected Room has a telemetry scope while the SDK is collecting.
+    private func aConnectedRoomHasATelemetryScope() async throws {
         try Self.requireCollecting()
         try await TestEnvironment.withRoom(RoomTestingOptions()) { room in
-            let scope = try #require(room.telemetryScope)
-            #expect(scope.statsPollIntervalMs() == 30000)
+            #expect(room.connectionState == .connected)
+            _ = try #require(room.telemetryScope)
         }
     }
 
@@ -291,14 +290,19 @@ struct TelemetryTests {
         try await aSubscribeTakenBackBeforeItAttachesIsNotLeftPending()
         try await aPublishDeliveredAfterTheUnsubscribeDoesNotReopenIt()
         try await anAttachedSubscriptionEndsThroughTheDelegate()
-        try await theDefaultStatsWindowIsOneMinute()
+        try await aConnectedRoomHasATelemetryScope()
         try await aConnectHoldsUploadsBeforeItSetsTheServer(cancelled: false)
         try await aConnectHoldsUploadsBeforeItSetsTheServer(cancelled: true)
 
         // The core reads the override when the pipeline starts: restart it pointed at the collector,
         // or at a backend of your own when `LK_TELEMETRY_ENDPOINT` is already set (see the PR).
         setenv("LK_TELEMETRY_ENDPOINT", Self.fileCollector, 0)
-        Telemetry.configure()
+        let configuredWindow = StateSync<UInt64?>(nil)
+        Telemetry.$didConfigure.withValue({ config in configuredWindow.mutate { $0 = config.statsWindowMs } }) {
+            Telemetry.configure()
+        }
+        // Observe this SDK install's base window, independently of live adaptive polling.
+        #expect(try #require(configuredWindow.copy()) == 60000)
         let start = UInt64(Date().timeIntervalSince1970 * 1e9)
         let marker = UUID().uuidString
 
