@@ -25,7 +25,7 @@ import LiveKit
 // data channel phases via the shared `Tracing` spans.
 //
 // Variants:
-// - BM-CONN-001: Dual PeerConnection, subscriber-primary (default)
+// - BM-CONN-001: Dual PeerConnection, subscriber-primary
 // - BM-CONN-003: Single PeerConnection
 
 private let dWs: BenchmarkMetric = .custom("D_WS_MS", polarity: .prefersSmaller, useScalingFactor: false)
@@ -38,7 +38,7 @@ private let dIceDtls: BenchmarkMetric = .custom("D_ICE_DTLS_MS", polarity: .pref
 // private let dDc: BenchmarkMetric = .custom("D_DC_MS", polarity: .prefersSmaller, useScalingFactor: false)
 
 let connectionBenchmarks: @Sendable () -> Void = {
-    // BM-CONN-001: Dual PeerConnection, subscriber-primary (default)
+    // BM-CONN-001: Dual PeerConnection, subscriber-primary
     Benchmark(
         "BM-CONN-001-DualPC-SubscriberPrimary",
         configuration: .init(

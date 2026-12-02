@@ -24,7 +24,7 @@
 /// V0 (Dual PC): Traditional mode with separate publisher and subscriber peer connections.
 /// V1 (Single PC): Single peer connection for both publish and subscribe.
 ///
-/// V1 tests will fall back to V0 on localhost if the server doesn't support /rtc/v1.
+/// V1 tests reject fallback to V0 unless the fixture opts in with `toleratesTransportFallback`.
 
 import Combine
 import CoreVideo
@@ -313,23 +313,30 @@ struct PeerConnectionSignalingTests {
     /// exactly what a real fallback records, and setting it reproduces the state without needing a
     /// legacy server.
     @Test func fullReconnectHonoursALegacyFallback() async throws {
-        let reconnectWatcher = ReconnectWatcher()
-
         try await TestEnvironment.withRooms([
-            roomTestingOptions(mode: .singlePC, delegate: reconnectWatcher, canPublish: true),
+            roomTestingOptions(mode: .singlePC, canPublish: true),
         ]) { rooms in
             let room = rooms[0]
 
             await room.signalClient._state.mutate { $0.useV0SignalPath = true }
 
-            reconnectWatcher.prepareForReconnect(expectedTrackCount: room.localParticipant.trackPublications.count)
             try await room.debug_simulate(scenario: .fullReconnect)
-            try await reconnectWatcher.waitForReconnect(withTracks: false)
 
-            #expect(room.connectionState == .connected, "the reconnect must honour the recorded fallback")
-            if case .publisherOnly = room._state.transport {
+            try #require(room.connectionState == .connected, "the reconnect must honour the recorded fallback")
+            let reconnectedTransport = try #require(room._state.transport)
+            if case .publisherOnly = reconnectedTransport {
                 Issue.record("the reconnect asked for single PC again instead of honouring the fallback")
             }
+
+            let url = try #require(room.url)
+            let token = try #require(room.token)
+            await room.disconnect()
+            try await room.connect(url: url, token: token)
+
+            try #require(room.connectionState == .connected)
+            let freshTransport = try #require(room._state.transport)
+            #expect(freshTransport == .publisherOnly(publisher: freshTransport.publisher),
+                    "a fresh connect must probe /rtc/v1 again")
         }
     }
 
