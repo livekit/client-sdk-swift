@@ -6,7 +6,7 @@ With a controlled 1 s capture delay and 350 ms credential delay, the measured me
 
 The expected saving for microphone readiness/first audio is approximately the overlap: `capture + credentials/connection` becomes `max(capture, credentials/connection)`, followed by ordinary publication. It is bounded by the shorter branch, not generally the full permission duration. When credentials are cached and connection is nearby, that saving can be much smaller. With buffering enabled the old flow waited for capture before JOIN, so room membership can improve by the full capture delay even while first audio saves less. These timings do not promise a two-RTT gain.
 
-[Results and exploratory bootstrap intervals](results.md), [all 80 measured samples](samples.json), [run metadata](metadata.json).
+Measured results, the exploratory bootstrap intervals and the run metadata live in the pull request description. Raw samples are deliberately not committed: they describe one run on one machine and go stale, while this file documents how to produce them again.
 
 ## Method
 
@@ -28,13 +28,11 @@ LIVEKIT_SESSION_OUTPUT=/tmp/swift-session-samples.json \
 xcrun swift test -j 4 --filter SessionStartupLatencyTests
 ```
 
-Use the normal `LIVEKIT_TESTING_API_KEY` / `LIVEKIT_TESTING_API_SECRET` variables for another server. The benchmark is opt-in and skipped in ordinary test runs. `LIVEKIT_SESSION_REPETITIONS` changes the run count; the committed summary expects ten measured runs per arm.
+Use the normal `LIVEKIT_TESTING_API_KEY` / `LIVEKIT_TESTING_API_SECRET` variables for another server. The benchmark is opt-in and skipped in ordinary test runs. `LIVEKIT_SESSION_REPETITIONS` changes the run count; the published numbers used ten measured runs per arm.
 
-Source: `Tests/LiveKitCoreTests/Agent/SessionStartupLatencyTests.swift`; PCM fixture: `SessionTestAudioSource.swift`. Regenerate the committed summary without rerunning connections:
+`LIVEKIT_SESSION_OUTPUT` writes the per-run samples as JSON. Summarise that file with whatever tooling you prefer; the published medians and percentile intervals came from 20,000 within-arm resamples at seed 1227.
 
-```sh
-python3 Benchmarks/SessionStartup/analyze.py > /tmp/swift-session-results.md
-```
+Source: `Tests/LiveKitCoreTests/Agent/SessionStartupLatencyTests.swift`; PCM fixture: `SessionTestAudioSource.swift`.
 
 ## Behavioral scope
 
