@@ -85,8 +85,12 @@ public class MulticastDelegate<T: Sendable>: NSObject, @unchecked Sendable, Logg
         _state.mutate { $0.delegates.removeAllObjects() }
     }
 
-    /// Notify delegates on the caller's thread, for a callback whose effect must land before the
-    /// caller returns.
+    /// Calls each delegate on the caller's thread, before this method returns.
+    ///
+    /// - Warning: If the caller is a WebRTC thread, keep each delegate short. A delegate must not take
+    ///   a lock that other code holds while it waits for that thread, because that deadlocks.
+    /// - Note: This method does not use the queue. A delegate can get this call before, or at the same
+    ///   time as, earlier `notify` calls that are still on the queue.
     func notifySync(_ fnc: (T) -> Void) {
         let delegates = _state.read { $0.delegates.allObjects.compactMap { $0 as? T } }
         for delegate in delegates {

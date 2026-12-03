@@ -19,6 +19,10 @@ internal import LiveKitWebRTC
 protocol TransportDelegate: AnyObject, Sendable {
     func transport(_ transport: Transport, didUpdateState state: LKRTCPeerConnectionState)
     func transport(_ transport: Transport, didGenerateIceCandidate iceCandidate: IceCandidate)
+    /// Called on the WebRTC signaling thread, before `peerConnection(_:didOpen:)` returns.
+    ///
+    /// - Warning: Keep this short. Do not take a lock that other code holds during a blocking WebRTC
+    ///   call, because that deadlocks the signaling thread.
     func transport(_ transport: Transport, didOpenDataChannel dataChannel: LKRTCDataChannel)
     func transport(_ transport: Transport, didAddTrack track: RTCMediaTrack, rtpReceiver: RTCReceiver, streamIds: [String])
     func transport(_ transport: Transport, didRemoveTrackWithId trackId: String)
