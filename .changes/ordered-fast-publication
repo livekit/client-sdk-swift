@@ -1,1 +1,2 @@
-patch type="fixed" "Fixed a possible wrong order of track registration and negotiation during fast publication and stale publication IDs when republishing a track"
+patch type="fixed" "Publishing a track now registers it with the server before negotiating"
+patch type="fixed" "Republishing a track after unpublishing it no longer reports the removed publication's SID"
