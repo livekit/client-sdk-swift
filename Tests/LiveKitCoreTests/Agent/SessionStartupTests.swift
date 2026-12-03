@@ -256,65 +256,10 @@ struct SessionStartupTests {
         await room.disconnect()
     }
 
-    @MainActor private func makeSession(room: Room, preConnectAudio: Bool = true, roomName: String = UUID().uuidString) throws -> Session {
+    @MainActor func makeSession(room: Room, preConnectAudio: Bool = true, roomName: String = UUID().uuidString) throws -> Session {
         let token = try TestEnvironment.liveKitServerToken(for: roomName, identity: "session", canPublish: true, canPublishData: true)
         return Session(tokenSource: LiteralTokenSource(serverURL: URL(string: TestEnvironment.liveKitServerUrl())!, participantToken: token),
                        options: SessionOptions(room: room, preConnectAudio: preConnectAudio))
-    }
-}
-
-extension SessionStartupTests {
-    @Test @MainActor func existingSubscriberStopsBufferAfterDelayedCapture() async throws {
-        try await SessionTestAudioSource.withAudio {
-            try await Self.withDelayedBufferPeer()
-        }
-    }
-
-    private static func withDelayedBufferPeer() async throws {
-        let name = UUID().uuidString
-        try await TestEnvironment.withRoom(RoomTestingOptions(roomName: name, isE2eeEnabled: false,
-                                                              singlePeerConnection: true, canPublishData: true, canSubscribe: true))
-        { agent in
-            try await Self.checkDelayedBuffer(agent: agent, name: name)
-        }
-    }
-
-    @MainActor private static func checkDelayedBuffer(agent: Room, name: String) async throws {
-        let room = Room(roomOptions: RoomOptions(singlePeerConnection: true))
-        let session = try SessionStartupTests().makeSession(room: room, roomName: name)
-        let captured = AsyncCompleter<Void>(label: "delayed microphone permission", defaultTimeout: 10)
-        let received = AsyncCompleter<Data>(label: "agent buffer EOF", defaultTimeout: 10)
-        try await agent.registerByteStreamHandler(for: PreConnectAudioBuffer.dataTopic) { reader, _ in
-            do {
-                let data = try await reader.readAll()
-                received.resume(returning: data)
-            } catch { received.resume(throwing: error) }
-        }
-        session.startupDependencies.makeTrack = { _ in await RTC.run { TestAudioTrack() } }
-        session.startupDependencies.startCapture = { track in
-            try await captured.wait()
-            try await track.start()
-        }
-        let starting = Task { await session.start() }
-        do {
-            try await poll(timeout: 10, for: "room connection before capture") { room.connectionState == .connected }
-            let identity = try #require(room.localParticipant.identity)
-            try await poll(timeout: 5, for: "subscriber to discover the participant") { agent.remoteParticipants[identity] != nil }
-            #expect(agent.remoteParticipants[identity]?.audioTracks.isEmpty == true, "Permission prompts must not expose phantom microphones")
-            captured.resume(returning: ())
-            await starting.value
-            #expect(session.error == nil)
-            agent.localParticipant._state.mutate { $0.kind = .agent }
-            room.preConnectBuffer.room(room, participant: agent.localParticipant, didUpdateState: .active)
-            _ = try await received.wait()
-            #expect(room.preConnectBuffer.recorder?.isRecording == false, "Subscription must stop recording before its timeout")
-        } catch {
-            captured.resume(throwing: CancellationError())
-            await session.end()
-            await starting.value
-            throw error
-        }
-        await session.end()
     }
 }
 

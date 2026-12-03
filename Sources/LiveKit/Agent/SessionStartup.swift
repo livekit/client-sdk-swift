@@ -158,8 +158,13 @@ final class SessionStartup {
                 if let dispatchesAgent, let track, !publishing {
                     publishing = true
                     group.addTask {
+                        // The feature promises a byte stream of buffered audio, so it has to follow
+                        // the recording that would feed it: buffering can time out and flush before
+                        // JOIN completes, which leaves nothing to send. Room's own microphone path
+                        // derives the flag the same way.
+                        let hasBuffer = preConnectAudio && room.preConnectBuffer.recorder?.isRecording == true
                         _ = try await room.localParticipant.publish(audioTrack: track,
-                                                                    options: room._state.roomOptions.defaultAudioPublishOptions.withPreconnect(preConnectAudio))
+                                                                    options: room._state.roomOptions.defaultAudioPublishOptions.withPreconnect(hasBuffer))
                         try Task.checkCancellation()
                         return .published(dispatchesAgent)
                     }
