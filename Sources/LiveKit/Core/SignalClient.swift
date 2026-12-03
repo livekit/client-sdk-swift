@@ -249,9 +249,9 @@ actor SignalClient: Loggable {
             }
 
             // Skip validation if reconnect mode
-            if reconnectMode != nil {
+            if let reconnectMode {
                 await cleanUp(withError: connectionError)
-                throw LiveKitError(.network, internalError: connectionError)
+                throw Self.reconnectError(connectionError, mode: reconnectMode, singlePeerConnection: singlePeerConnection)
             }
 
             await cleanUp(withError: connectionError)
@@ -335,6 +335,16 @@ actor SignalClient: Loggable {
 // MARK: - Private
 
 private extension SignalClient {
+    /// A reconnect skips the validation request, so on a full reconnect the v1 upgrade's 404 itself reports a server
+    /// without `/rtc/v1`, which lets `Room` fall back to `/rtc`. Every other failure stays `.network`.
+    static func reconnectError(_ error: Error, mode: ReconnectMode, singlePeerConnection: Bool) -> LiveKitError {
+        let upgradeStatus = ((error as? LiveKitError)?.internalError as? WebSocketUpgradeFailure)?.statusCode
+        if mode == .full, singlePeerConnection, upgradeStatus == 404 {
+            return LiveKitError(.serviceNotFound, internalError: error)
+        }
+        return LiveKitError(.network, internalError: error)
+    }
+
     // Send request or enqueue while reconnecting
     func _sendRequest(_ request: Livekit_SignalRequest) async throws {
         guard connectionState != .disconnected else {
