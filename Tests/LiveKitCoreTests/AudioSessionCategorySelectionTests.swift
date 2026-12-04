@@ -135,9 +135,10 @@ struct AudioSessionCategorySelectionTests {
         let isFailing = StateSync(false)
         let lastOldState = StateSync<Observer.State?>(nil)
 
-        override func configureIfNeeded(oldState: Observer.State, newState _: Observer.State) throws {
+        override func configureIfNeeded(oldState: Observer.State, newState _: Observer.State) throws -> Bool {
             lastOldState.mutate { $0 = oldState }
             if isFailing.copy() { throw Failure() }
+            return true
         }
     }
 
