@@ -43,11 +43,11 @@ jobs:
           # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
           - os: xcode-27
             xcode: latest
-            platform: "iOS Simulator,name=iPhone 18 Pro,OS=27.0"
+            platform: "iOS Simulator,name=iPhone 18 Pro,OS=27.2"
             symbol-graph: true
           - os: xcode-27
             xcode: latest
-            platform: "iOS Simulator,name=iPhone 18 Pro,OS=27.0"
+            platform: "iOS Simulator,name=iPhone 18 Pro,OS=27.2"
             extension-api-only: true
           - os: xcode-27
             xcode: latest
@@ -77,7 +77,7 @@ jobs:
             platform: "macOS,variant=Mac Catalyst"
           - os: xcode-27
             xcode: latest
-            platform: "visionOS Simulator,name=Apple Vision Pro,OS=27.0"
+            platform: "visionOS Simulator,name=Apple Vision Pro,OS=27.2"
           # tvOS 27.0 can be unmounted mid-test by duplicate-runtime cleanup on this image.
           - os: xcode-27
             xcode: latest
