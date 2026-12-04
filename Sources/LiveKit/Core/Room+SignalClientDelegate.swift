@@ -19,6 +19,7 @@
 #if !COCOAPODS && !LK_XCFRAMEWORK
 import LiveKitNanopb
 #endif
+internal import LiveKitFFI
 internal import LiveKitWebRTC
 import Foundation
 
@@ -63,6 +64,7 @@ extension Room: SignalClientDelegate {
             // Abort current attempt
             await signalClient.cleanUp(withError: error)
         case .disconnect:
+            telemetryScope?.disconnected(reason: DisconnectReason(reason))
             await cleanUp(withError: error)
         default:
             log("Unknown leave action: \(action), ignoring", .warning)
@@ -126,6 +128,8 @@ extension Room: SignalClientDelegate {
                     }
                 }
             }
+            updateTelemetryRoom() // a full reconnect keeps the Room's sid but not the participant's
+            rtcTelemetry?.joined(self)
         }
     }
 
@@ -145,6 +149,7 @@ extension Room: SignalClientDelegate {
 
         if response.hasParticipant {
             localParticipant.set(info: response.participant, connectionState: _state.connectionState)
+            updateTelemetryRoom()
         }
 
         _republishLocalTracks()

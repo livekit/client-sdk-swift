@@ -218,21 +218,28 @@ extension Loggable {
                  level,
                  file: file,
                  function: function,
-                 line: line)
+                 line: line,
+                 scope: level >= .telemetry ? (self as? TelemetryScoped)?.telemetryScope : nil)
     }
 
     static func log(_ message: CustomStringConvertible? = nil,
                     _ level: LogLevel = .debug,
                     file: StaticString = #fileID,
                     function: StaticString = #function,
-                    line: UInt = #line)
+                    line: UInt = #line,
+                    scope: TelemetryScope? = nil)
     {
-        sharedLogger.log(message ?? "",
-                         level,
-                         file: file,
-                         type: Self.self,
-                         function: function,
-                         line: line)
+        guard level >= .telemetry else {
+            sharedLogger.log(message ?? "", level, file: file, type: Self.self, function: function, line: line)
+            return
+        }
+        // Described once for the app's logger and the core: a description can be costly or have effects.
+        let body = message?.description ?? ""
+        sharedLogger.log(body, level, file: file, type: Self.self, function: function, line: line)
+        Telemetry.log(LogRecord(severity: level.severity, source: .sdk, body: body,
+                                logger: String(describing: Self.self), function: "\(function)", file: "\(file)",
+                                line: UInt32(clamping: line)),
+                      scope: scope)
     }
 }
 
