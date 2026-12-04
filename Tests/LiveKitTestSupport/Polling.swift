@@ -43,3 +43,25 @@ public func poll(
         throw PollTimeoutError(description: "timed out waiting for: \(description)")
     }
 }
+
+/// ``poll(timeout:interval:for:until:)`` for conditions that read `@MainActor` state.
+///
+/// The nonisolated variant runs `condition` on the cooperative pool, so it cannot touch
+/// main-actor-isolated values such as a `Session`'s published state. Separately named rather
+/// than overloaded so existing call sites keep resolving to the nonisolated one.
+@MainActor
+public func pollOnMainActor(
+    timeout: TimeInterval = 2,
+    interval: TimeInterval = 0.005,
+    for description: String,
+    until condition: @MainActor () -> Bool,
+) async throws {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if condition() { return }
+        try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+    }
+    guard condition() else {
+        throw PollTimeoutError(description: "timed out waiting for: \(description)")
+    }
+}
