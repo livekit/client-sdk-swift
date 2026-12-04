@@ -222,6 +222,15 @@ open class Session: ObservableObject {
 
     private func updateAgent(in room: Room) {
         if room.connectionState == .disconnected {
+            // Capture can now finish before credentials, and it reports buffering from here while
+            // the room is still joining. That is the startup running, not the session ending: a
+            // failed attempt reports the terminal transition from `start()`, and `end()` reports
+            // its own. Treating it as terminal would drop the UI out of its connecting state and
+            // leave the active attempt blocking the next `start()`.
+            guard startup == nil else {
+                agent.connecting(buffering: options.preConnectAudio && isRecordingForStartup)
+                return
+            }
             markDisconnected()
             return
         }
