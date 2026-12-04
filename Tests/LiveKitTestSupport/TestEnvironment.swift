@@ -128,6 +128,40 @@ public enum TestEnvironment {
 
     // Set up variable number of Rooms, connect them, wait for participants to discover each other,
     // execute the block, then disconnect. Framework-agnostic (no XCTest/Testing dependency).
+    /// A room that asked for single PC but negotiated dual has silently fallen back — against a
+    /// server with no `/rtc/v1`, or because the mode was not carried across a reconnect. Every
+    /// assertion in the suite would still pass, measuring the wrong transport, so this fails the
+    /// case instead.
+    private static func assertNegotiatedTransportMode(_ rooms: [RoomFixture]) throws {
+        for fixture in rooms where fixture.room._state.roomOptions.singlePeerConnection
+            && !fixture.toleratesTransportFallback
+        {
+            guard case .publisherOnly = fixture.room._state.transport else {
+                throw TransportModeMismatch(identity: fixture.identity)
+            }
+        }
+    }
+
+    /// A room asked for single peer connection and got two.
+    public struct TransportModeMismatch: Error, CustomStringConvertible {
+        public let identity: String
+        public var description: String {
+            "\(identity) asked for a single peer connection but negotiated dual — it fell back"
+        }
+    }
+
+    /// A case that does not ask for a mode gets the SDK default, so flipping that default is
+    /// actually exercised by the shared suites. Cases that do ask — `PeerConnectionSignalingTests`,
+    /// `TransceiverReleaseTests`, `PublishTrackTests` — keep dual PC covered.
+    private static func makeRoomOptions(_ options: RoomTestingOptions,
+                                        encryptionOptions: EncryptionOptions?) -> RoomOptions
+    {
+        RoomOptions(defaultAudioPublishOptions: options.defaultAudioPublishOptions,
+                    dataStreamOptions: options.dataStreamOptions, encryptionOptions: encryptionOptions,
+                    reportRemoteTrackStatistics: true,
+                    singlePeerConnection: options.singlePeerConnection ?? RoomOptions().singlePeerConnection)
+    }
+
     public static func withRooms(_ options: [RoomTestingOptions] = [],
                                  _ block: @escaping ([Room]) async throws -> Void) async throws
     {
@@ -144,9 +178,7 @@ public enum TestEnvironment {
             let encryptionOptions = $0.element.isE2eeEnabled
                 ? $0.element.encryptionOptions ?? EncryptionOptions(keyProvider: BaseKeyProvider(isSharedKey: true, sharedKey: sharedKey))
                 : nil
-            let roomOptions = RoomOptions(defaultAudioPublishOptions: $0.element.defaultAudioPublishOptions,
-                                          dataStreamOptions: $0.element.dataStreamOptions, encryptionOptions: encryptionOptions,
-                                          reportRemoteTrackStatistics: true, singlePeerConnection: $0.element.singlePeerConnection)
+            let roomOptions = makeRoomOptions($0.element, encryptionOptions: encryptionOptions)
 
             let room = Room(delegate: $0.element.delegate, connectOptions: connectOptions, roomOptions: roomOptions)
             let roomName = $0.element.roomName ?? sharedRoomName
@@ -167,7 +199,8 @@ public enum TestEnvironment {
             return RoomFixture(room: room,
                                identity: identity,
                                url: url,
-                               token: token)
+                               token: token,
+                               toleratesTransportFallback: $0.element.toleratesTransportFallback)
         }
 
         let allRooms = rooms.map(\.room)
@@ -180,6 +213,7 @@ public enum TestEnvironment {
         }
         do {
             try await connectAndDiscover(rooms, sharedRoomName: sharedRoomName)
+            try assertNegotiatedTransportMode(rooms)
             try await block(allRooms)
         } catch {
             await teardown(allRooms)
@@ -196,6 +230,7 @@ public enum TestEnvironment {
         let identity: String
         let url: String
         let token: String
+        let toleratesTransportFallback: Bool
     }
 
     private static func connectAndDiscover(_ rooms: [RoomFixture], sharedRoomName: String) async throws {

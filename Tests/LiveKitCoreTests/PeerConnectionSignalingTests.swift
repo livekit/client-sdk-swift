@@ -24,7 +24,7 @@
 /// V0 (Dual PC): Traditional mode with separate publisher and subscriber peer connections.
 /// V1 (Single PC): Single peer connection for both publish and subscribe.
 ///
-/// V1 tests will fall back to V0 on localhost if the server doesn't support /rtc/v1.
+/// V1 tests reject fallback to V0 unless the fixture opts in with `toleratesTransportFallback`.
 
 import Combine
 import CoreVideo
@@ -301,6 +301,45 @@ struct PeerConnectionSignalingTests {
         }
     }
 
+    /// A full reconnect after a `/rtc` fallback stays connected.
+    ///
+    /// `fullConnectSequence` used to re-read `roomOptions.singlePeerConnection` rather than what
+    /// the session negotiated, so against a server with no `/rtc/v1` the reconnect asked for single
+    /// PC again and rebuilt the v1 join URL. The fallback does not fire a second time — the
+    /// reconnect skips the validation that raises `serviceNotFound` — so the room stayed
+    /// disconnected. Only reachable once single PC is the default, which is why it rides with it.
+    ///
+    /// `useV0SignalPath` is set directly because the dev server does serve `/rtc/v1`: the flag is
+    /// exactly what a real fallback records, and setting it reproduces the state without needing a
+    /// legacy server.
+    @Test func fullReconnectHonoursALegacyFallback() async throws {
+        try await TestEnvironment.withRooms([
+            roomTestingOptions(mode: .singlePC, canPublish: true),
+        ]) { rooms in
+            let room = rooms[0]
+
+            await room.signalClient._state.mutate { $0.useV0SignalPath = true }
+
+            try await room.debug_simulate(scenario: .fullReconnect)
+
+            try #require(room.connectionState == .connected, "the reconnect must honour the recorded fallback")
+            let reconnectedTransport = try #require(room._state.transport)
+            if case .publisherOnly = reconnectedTransport {
+                Issue.record("the reconnect asked for single PC again instead of honouring the fallback")
+            }
+
+            let url = try #require(room.url)
+            let token = try #require(room.token)
+            await room.disconnect()
+            try await room.connect(url: url, token: token)
+
+            try #require(room.connectionState == .connected)
+            let freshTransport = try #require(room._state.transport)
+            #expect(freshTransport == .publisherOnly(publisher: freshTransport.publisher),
+                    "a fresh connect must probe /rtc/v1 again")
+        }
+    }
+
     @Test(arguments: SignalingMode.allCases)
     func publishManyTracks(mode: SignalingMode) async throws {
         try await TestEnvironment.withRooms([
@@ -395,7 +434,13 @@ struct PeerConnectionSignalingTests {
 
     @Test(.enabled(if: isLocalhost, "Requires localhost server"))
     func v1LocalhostFallback() async throws {
-        try await TestEnvironment.withRooms([roomTestingOptions(mode: .singlePC, canPublish: true)]) { rooms in
+        // The fallback is this case's subject, so it opts out of the negotiated-mode check that
+        // every other case wants: against a server with no `/rtc/v1` the check would fail the run
+        // before the body could observe the fallback it exists to tolerate.
+        let options = RoomTestingOptions(singlePeerConnection: true,
+                                         toleratesTransportFallback: true,
+                                         canPublish: true)
+        try await TestEnvironment.withRooms([options]) { rooms in
             let room = rooms[0]
             #expect(room.connectionState == .connected)
 

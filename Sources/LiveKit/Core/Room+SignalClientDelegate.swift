@@ -262,14 +262,16 @@ extension Room: SignalClientDelegate {
         }
     }
 
-    func signalClient(_: SignalClient, didUpdateParticipants participants: [Livekit_ParticipantInfo]) async {
+    @discardableResult
+    func signalClient(_: SignalClient, didUpdateParticipants participants: [Livekit_ParticipantInfo]) async -> IndexSet {
         log("participants: \(participants)")
 
-        var disconnectedParticipantIdentities = [Participant.Identity]()
+        var disconnectedParticipants = [(identity: Participant.Identity, participant: RemoteParticipant?)]()
         var newParticipants = [RemoteParticipant]()
+        var ignoredParticipants = IndexSet()
 
         _state.mutate {
-            for info in participants {
+            for (index, info) in participants.enumerated() {
                 let infoIdentity = Participant.Identity(from: info.identity)
 
                 if infoIdentity == localParticipant.identity {
@@ -277,9 +279,15 @@ extension Room: SignalClientDelegate {
                     continue
                 }
 
+                let participant = $0.remoteParticipants[infoIdentity]
+                if participant?.isOlderSession(info) == true {
+                    ignoredParticipants.insert(index)
+                    continue
+                }
+
                 if info.state == .disconnected {
-                    // when it's disconnected, send updates
-                    disconnectedParticipantIdentities.append(infoIdentity)
+                    $0.remoteParticipants.removeValue(forKey: infoIdentity)
+                    disconnectedParticipants.append((infoIdentity, participant))
                 } else {
                     let isNewParticipant = $0.remoteParticipants[infoIdentity] == nil
                     let participant = $0.updateRemoteParticipant(info: info, room: self)
@@ -294,10 +302,10 @@ extension Room: SignalClientDelegate {
         }
 
         await withTaskGroup { group in
-            for identity in disconnectedParticipantIdentities {
+            for (identity, participant) in disconnectedParticipants {
                 group.addTask {
                     do {
-                        try await self._onParticipantDidDisconnect(identity: identity)
+                        try await self._onParticipantDidDisconnect(identity: identity, removed: participant)
                     } catch {
                         self.log("Failed to process participant disconnection, error: \(error)", .error)
                     }
@@ -314,6 +322,7 @@ extension Room: SignalClientDelegate {
                 }
             }
         }
+        return ignoredParticipants
     }
 
     func signalClient(_: SignalClient, didUnpublishLocalTrack localTrack: Livekit_TrackUnpublishedResponse) async {

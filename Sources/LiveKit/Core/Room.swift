@@ -475,6 +475,11 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
         await cleanUp()
 
+        // A new session, not a recovery of one: the endpoint may differ from the last connect on
+        // this `Room`, or may have gained `/rtc/v1` since. `cleanUp()` deliberately keeps the
+        // negotiated path so a reconnect can honour it, so clearing it is this call's job.
+        await signalClient.resetSignalPathPreference()
+
         try Task.checkCancellation()
 
         // Wire RPC internals before any engine activity so incoming v2 streams aren't
@@ -808,13 +813,18 @@ extension Room {
     }
 
     func _onParticipantDidDisconnect(identity: Participant.Identity) async throws {
+        let participant = _state.mutate { $0.remoteParticipants.removeValue(forKey: identity) }
+        try await _onParticipantDidDisconnect(identity: identity, removed: participant)
+    }
+
+    func _onParticipantDidDisconnect(identity: Participant.Identity, removed participant: RemoteParticipant?) async throws {
         // Reap any in-flight RPCs targeting this participant before tearing them down,
         // so the caller sees `recipientDisconnected` (1503) immediately instead of
         // hanging until the user-supplied `responseTimeout`.
         await rpcClient.handleParticipantDisconnected(identity)
         dataStreams.closeStreams(from: identity)
 
-        guard let participant = _state.mutate({ $0.remoteParticipants.removeValue(forKey: identity) }) else {
+        guard let participant else {
             throw LiveKitError(.invalidState, message: "Participant not found for \(identity)")
         }
 
