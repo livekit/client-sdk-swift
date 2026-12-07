@@ -33,7 +33,7 @@ public class LiveKitSDK: NSObject, Loggable {
     override private init() {}
 
     @objc(sdkVersion)
-    public static let version = "2.20.1"
+    public static let version = "2.21.0"
     static let ffiVersion = buildVersion()
 
     fileprivate struct State {
