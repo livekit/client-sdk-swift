@@ -71,7 +71,7 @@ struct RustTransportTests {
     /// becomes `SignalError::Handshake { status }` and fails fast, where a plain
     /// `Connection` would drive an endless reconnect loop.
     @Test("A rejected upgrade keeps its HTTP status")
-    func rejectedUpgradeKeepsItsStatus() async throws {
+    func rejectedUpgradeKeepsItsStatus() async {
         // No token on the signalling socket, so the server refuses the upgrade.
         await #expect(throws: TransportError.Http(status: 401)) {
             try await selfTestWsEcho(url: "\(wsUrl)/rtc", payload: Data([0x01]))
@@ -116,7 +116,7 @@ struct RustTransportTests {
     /// its payload. `.Http` and `.Connection` are pinned by the tests above; this pins
     /// the string-carrying case, which is the one that can silently arrive empty.
     @Test("A thrown TransportError keeps its payload across the FFI")
-    func thrownErrorKeepsItsPayload() async throws {
+    func thrownErrorKeepsItsPayload() async {
         let error = await #expect(throws: TransportError.self) {
             // Foundation percent-encodes most junk, so an empty string is the
             // reliable way to fail `URL(string:)`.
@@ -185,7 +185,7 @@ struct RustTransportTests {
     }
 
     @Test("An unreachable peer is a connection error")
-    func unreachablePeerIsAConnectionError() async throws {
+    func unreachablePeerIsAConnectionError() async {
         let error = await #expect(throws: TransportError.self) {
             // Port 1 is reserved and never listening.
             try await selfTestHttpGet(url: "http://127.0.0.1:1/")
