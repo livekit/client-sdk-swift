@@ -95,6 +95,34 @@ struct FrameCryptorKeyIndexTests {
         return feeder
     }
 
+    @Test func singlePCLateJoinerDecryptsPublishedVideo() async throws {
+        let roomName = UUID().uuidString
+        let key = UUID().uuidString
+        func encryptionOptions() -> EncryptionOptions {
+            EncryptionOptions(keyProvider: BaseKeyProvider(isSharedKey: true, sharedKey: key))
+        }
+        let watcher = E2EEStateWatcher()
+        let publisher = RoomTestingOptions(roomName: roomName, identity: "publisher", encryptionOptions: encryptionOptions(),
+                                           singlePeerConnection: true, canPublish: true)
+        let subscriber = RoomTestingOptions(delegate: watcher, roomName: roomName, identity: "subscriber", encryptionOptions: encryptionOptions(),
+                                            singlePeerConnection: true, canSubscribe: true)
+
+        try await TestEnvironment.withRoom(publisher) { room in
+            let feeder = try await Self.publishVideo(in: room)
+            defer { feeder.cancel() }
+
+            let identity = try #require(room.localParticipant.identity)
+            try await TestEnvironment.withRoom(subscriber) { joiner in
+                try await watcher.waitFor(.ok)
+                let track = try #require(joiner.remoteParticipants[identity]?.videoTracks.first?.track as? RemoteVideoTrack)
+                let renderer = VideoTrackWatcher(id: "late-joiner")
+                track.add(videoRenderer: renderer)
+                defer { track.remove(videoRenderer: renderer) }
+                try await poll(timeout: 20, for: "a decrypted video frame") { renderer.didRenderFirstFrame }
+            }
+        }
+    }
+
     /// A key installed only at a non-zero ring index must be the one the publisher's cryptor
     /// stamps: before provider-driven stamping every sender wrote kid 0, the publisher reported
     /// `.missing_key` for its own track, and no frame ever reached the subscriber.

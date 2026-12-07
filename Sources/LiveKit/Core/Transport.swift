@@ -896,12 +896,15 @@ extension Transport {
         return transceiver
     }
 
+    private static let initialMediaSectionsAudio: UInt32 = 3
+    private static let initialMediaSectionsVideo: UInt32 = 3
+
     func addInitialReceiveSections() {
         guard singlePCMode else { return }
         do {
-            try addReceiveSections(audio: 3, video: 3)
+            try addReceiveSections(audio: Self.initialMediaSectionsAudio, video: Self.initialMediaSectionsVideo)
         } catch {
-            log("Could not add all initial receive sections: \(error)", .warning)
+            log("Could not add all initial receive sections: \(error)", .debug)
         }
     }
 
