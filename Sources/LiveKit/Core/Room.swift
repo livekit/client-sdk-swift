@@ -390,11 +390,32 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         }
     }
 
-    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    /// Connects to a room.
+    ///
+    /// With ``ConnectOptions/enableMicrophone``, or inside ``withPreConnectAudio(timeout:_:onError:)``, the
+    /// microphone starts alongside the connection and is published once both are ready. This call returns
+    /// after that publication. A capture or publication failure fails the call and disconnects the room.
+    ///
+    /// - Parameters:
+    ///   - url: The LiveKit server URL.
+    ///   - token: The participant access token.
+    ///   - connectOptions: Options for this connection. The room's current options are kept when `nil`.
+    ///   - roomOptions: Options for the room. The room's current options are kept when `nil`.
+    /// - Throws: ``LiveKitError`` when the connection or the microphone fails.
     public func connect(url urlString: String,
                         token: String,
                         connectOptions: ConnectOptions? = nil,
                         roomOptions: RoomOptions? = nil) async throws
+    {
+        try await connect(url: urlString, token: token, connectOptions: connectOptions, roomOptions: roomOptions, enableMicrophone: false)
+    }
+
+    /// Connects, and publishes the microphone when `enableMicrophone` or ``ConnectOptions/enableMicrophone`` is set.
+    @nonobjc func connect(url urlString: String, // swiftlint:disable:this cyclomatic_complexity function_body_length
+                          token: String,
+                          connectOptions: ConnectOptions?,
+                          roomOptions: RoomOptions?,
+                          enableMicrophone: Bool) async throws
     {
         guard let providedUrl = URL(string: urlString), providedUrl.isValidForConnect else {
             log("URL parse failed", .error)
@@ -468,21 +489,21 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
             }
         }
 
-        // Concurrent mic publish mode
-        let enableMicrophone = _state.connectOptions.enableMicrophone
+        // Concurrent mic publish mode: capture starts alongside the connection and publishes once both are ready.
+        let enableMicrophone = enableMicrophone || _state.connectOptions.enableMicrophone
         log("Concurrent enable microphone mode: \(enableMicrophone)")
 
-        let createMicrophoneTrackTask: Task<LocalTrack, any Error>? = if let recorder = preConnectBuffer.recorder, recorder.isRecording {
-            Task {
-                recorder.track
-            }
+        let pendingRecording = preConnectBuffer.pendingTrack
+        let microphone: Task<LocalAudioTrack, any Error>? = if let pendingRecording {
+            pendingRecording
         } else if enableMicrophone {
             Task {
-                let localTrack = await LocalAudioTrack.createTrack(options: _state.roomOptions.defaultAudioCaptureOptions,
-                                                                   reportStatistics: _state.roomOptions.reportRemoteTrackStatistics)
-                // Initializes AudioDeviceModule's recording
-                try await localTrack.start()
-                return localTrack
+                let track = await LocalAudioTrack.createTrack(options: _state.roomOptions.defaultAudioCaptureOptions,
+                                                              reportStatistics: _state.roomOptions.reportRemoteTrackStatistics)
+                // Starting the audio engine blocks WebRTC's worker thread, which the connection needs too,
+                // so only permission runs alongside it; publishing starts the engine.
+                try await track.requestRecordingPermission()
+                return track
             }
         } else {
             nil
@@ -518,21 +539,30 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
             connectSpan?.end()
 
-            // Publish mic if mic task was created
-            if let createMicrophoneTrackTask, !createMicrophoneTrackTask.isCancelled {
-                let track = try await createMicrophoneTrackTask.value
-                try await localParticipant._publish(track: track, options: _state.roomOptions.defaultAudioPublishOptions.withPreconnect(preConnectBuffer.recorder?.isRecording ?? false))
+            if let microphone {
+                let track = try await microphone.value
+                guard _state.stage.connection === dependencies else {
+                    throw LiveKitError(.cancelled, message: "Room disconnected before the microphone was published")
+                }
+                let recorder = preConnectBuffer.recorder
+                let isBuffering = recorder?.track === track && recorder?.isRecording == true
+                try await localParticipant._publish(track: track, options: _state.roomOptions.defaultAudioPublishOptions.withPreconnect(isBuffering))
             }
         } catch {
             log("Failed to resolve a region or connect: \(error)")
             // Stop the track if it was created but not published
-            if let createMicrophoneTrackTask, !createMicrophoneTrackTask.isCancelled,
-               case let .success(track) = await createMicrophoneTrackTask.result
-            {
-                try? await track.stop()
+            if let microphone {
+                if pendingRecording == nil { microphone.cancel() }
+                if case let .success(track) = await microphone.result {
+                    try? await track.stop()
+                }
             }
 
-            await cleanUp(withError: error)
+            // A disconnect in progress, or a newer connect, owns the room's state now.
+            let ownsCleanUp = _state.read { $0.stage.connection === dependencies && $0.connectionState != .disconnecting }
+            if ownsCleanUp {
+                await cleanUp(withError: error)
+            }
             throw error // Re-throw the original error
         }
 
@@ -552,6 +582,7 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         guard shouldDisconnect else { return }
 
         cancelReconnect()
+        preConnectBuffer.cancelStartingRecording()
 
         do {
             try await signalClient.sendLeave()

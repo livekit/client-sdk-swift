@@ -47,6 +47,7 @@ public final class PreConnectAudioBuffer: NSObject, Sendable, Loggable {
         var audioStream: LocalAudioTrackRecorder.Stream?
         var timeoutTask: AnyTaskCancellable?
         var onError: OnError?
+        var starting: Task<LocalAudioTrack, Error>?
     }
 
     /// Resolves with the first agent participant that becomes active.
@@ -80,11 +81,11 @@ public final class PreConnectAudioBuffer: NSObject, Sendable, Loggable {
     ///   - recorder: Optional custom recorder instance. If not provided, a new one will be created.
     public func startRecording(timeout: TimeInterval = Constants.timeout, recorder: LocalAudioTrackRecorder? = nil) async throws {
         let timeout = timeout.isFinite ? min(max(timeout, 0), 86400) : Constants.timeout
-        let roomOptions = room?._state.roomOptions
         let newRecorder: LocalAudioTrackRecorder
         if let recorder {
             newRecorder = recorder
         } else {
+            let roomOptions = room?._state.roomOptions
             let track = await LocalAudioTrack.createTrack(options: roomOptions?.defaultAudioCaptureOptions,
                                                           reportStatistics: roomOptions?.reportRemoteTrackStatistics ?? false)
             newRecorder = LocalAudioTrackRecorder(track: track,
@@ -94,6 +95,12 @@ public final class PreConnectAudioBuffer: NSObject, Sendable, Loggable {
         }
 
         let stream = try await newRecorder.start()
+        do {
+            try Task.checkCancellation()
+        } catch {
+            newRecorder.stop()
+            throw error
+        }
         log("Started capturing audio", .info)
 
         agentCompleter.reset()
@@ -112,10 +119,48 @@ public final class PreConnectAudioBuffer: NSObject, Sendable, Loggable {
         room?.add(delegate: self)
     }
 
+    /// Starts recording without waiting for capture. ``Room/connect(url:token:connectOptions:roomOptions:)``
+    /// publishes the returned track once both the connection and the capture are ready.
+    func beginRecording(timeout: TimeInterval, recorder: LocalAudioTrackRecorder?,
+                        onRecording: @escaping @Sendable () async -> Void) -> Task<LocalAudioTrack, Error>
+    {
+        let task = Task {
+            try await startRecording(timeout: timeout, recorder: recorder)
+            await onRecording()
+            guard let track = self.recorder?.track else { throw LiveKitError(.cancelled, message: "Recording stopped") }
+            return track
+        }
+        state.mutate { $0.starting = task }
+        return task
+    }
+
+    /// The microphone track of a recording that started, or is starting, before the room connects.
+    var pendingTrack: Task<LocalAudioTrack, Error>? {
+        if let starting = state.starting { return starting }
+        guard let recorder, recorder.isRecording else { return nil }
+        return Task { recorder.track }
+    }
+
+    /// Ends a recording begun with ``beginRecording(timeout:recorder:onRecording:)`` and flushes its audio,
+    /// unless a newer recording replaced it. Waits for its capture so none outlives the call.
+    func abandonRecording(_ task: Task<LocalAudioTrack, Error>) async {
+        task.cancel()
+        let track = try? await task.value
+        state.mutate { if $0.starting == task { $0.starting = nil } }
+        guard let track, recorder?.track === track else { return }
+        stopRecording(flush: true)
+    }
+
+    /// Cancels a recording that is still starting, so the next connection does not publish it.
+    func cancelStartingRecording() {
+        state.mutate { $0.starting.take() }?.cancel()
+    }
+
     /// Stop capturing audio.
     /// - Parameters:
     ///   - flush: If `true`, the audio stream will be flushed immediately without sending.
     public func stopRecording(flush: Bool = false) {
+        state.mutate { $0.starting = nil }
         guard let recorder, recorder.isRecording else { return }
 
         // Take ownership of the stream *before* the recorder reports stopped. A send that races

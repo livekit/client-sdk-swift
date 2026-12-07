@@ -20,13 +20,22 @@ public extension Room {
     /// Starts a pre-connect audio sequence that will automatically be cleaned up
     /// when the operation fails.
     ///
+    /// The operation starts at once and runs while the microphone starts, so a connection made in it
+    /// does not wait for microphone permission or the audio engine. Recording begins as soon as capture
+    /// is ready, which can be after the room joins. ``connect(url:token:connectOptions:roomOptions:)``
+    /// called in the operation publishes the recorded track once both the connection and capture are
+    /// ready, and the buffered audio is sent to the first active agent.
+    ///
     /// - Parameters:
     ///   - timeout: The timeout for the remote participant to subscribe to the audio track.
     /// The room connection needs to be established and the remote participant needs to subscribe to the audio track
     /// before the timeout is reached. Otherwise, the audio stream will be flushed without sending.
     ///   - operation: The operation to perform while audio is being captured.
     ///   - onError: The error handler to call when an error occurs while sending the audio buffer.
-    /// - Returns: The result of the operation.
+    /// - Returns: The result of the operation, once recording has started.
+    /// - Throws: The operation's error, or the capture error when recording cannot start. If capture fails
+    ///   while the operation connects, the connection fails and the room disconnects. If the operation fails,
+    ///   recording stops and the buffered audio is discarded.
     ///
     /// - Example:
     /// ```swift
@@ -49,19 +58,32 @@ public extension Room {
                                 _ operation: @Sendable @escaping () async throws -> T,
                                 onError: PreConnectAudioBuffer.OnError? = nil) async throws -> T
     {
-        preConnectBuffer.setErrorHandler(onError)
-        try await preConnectBuffer.startRecording(timeout: timeout)
-
-        do {
-            return try await operation()
-        } catch {
-            preConnectBuffer.stopRecording(flush: true)
-            throw error
-        }
+        try await withPreConnectAudio(timeout: timeout, recorder: nil, onRecording: {}, operation, onError: onError)
     }
 
     @available(*, deprecated, message: "Use withPreConnectAudio instead")
     func startCapturingBeforeConnecting(timeout: TimeInterval = PreConnectAudioBuffer.Constants.timeout) async throws {
         try await preConnectBuffer.startRecording(timeout: timeout)
+    }
+}
+
+extension Room {
+    func withPreConnectAudio<T>(timeout: TimeInterval,
+                                recorder: LocalAudioTrackRecorder?,
+                                onRecording: @escaping @Sendable () async -> Void,
+                                _ operation: @Sendable @escaping () async throws -> T,
+                                onError: PreConnectAudioBuffer.OnError?) async throws -> T
+    {
+        preConnectBuffer.setErrorHandler(onError)
+        let recording = preConnectBuffer.beginRecording(timeout: timeout, recorder: recorder, onRecording: onRecording)
+
+        do {
+            let result = try await operation()
+            _ = try await recording.value
+            return result
+        } catch {
+            await preConnectBuffer.abandonRecording(recording)
+            throw error
+        }
     }
 }
