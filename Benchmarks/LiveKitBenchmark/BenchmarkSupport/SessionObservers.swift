@@ -209,7 +209,6 @@ final class PeerVisibleObserver: NSObject, RoomDelegate, @unchecked Sendable {
 final class SubscriberObserver: NSObject, RoomDelegate, VideoRenderer, @unchecked Sendable {
     let subscribed = EventLatch("subscribed")
     let firstFrame = EventLatch("first_frame")
-    let unsubscribed = EventLatch("unsubscribed")
 
     // Not adaptive: the benchmark must not have layers paused out from under it.
     var isAdaptiveStreamEnabled: Bool { false }
@@ -222,10 +221,6 @@ final class SubscriberObserver: NSObject, RoomDelegate, VideoRenderer, @unchecke
         if let track = publication.track as? RemoteVideoTrack {
             track.add(videoRenderer: self)
         }
-    }
-
-    func room(_: Room, participant _: RemoteParticipant, didUnsubscribeTrack _: RemoteTrackPublication) {
-        unsubscribed.fire()
     }
 
     nonisolated func render(frame _: VideoFrame) {

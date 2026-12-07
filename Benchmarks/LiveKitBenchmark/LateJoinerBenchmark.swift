@@ -161,7 +161,8 @@ func seedRoom(named roomName: String,
               config: BenchmarkConfig,
               tokenGen: TokenGenerator,
               dimensions: Dimensions = Dimensions(width: 640, height: 360),
-              publishOptions: VideoPublishOptions? = nil) async throws -> SeededRoom
+              publishOptions: VideoPublishOptions? = nil,
+              connectOptions: ConnectOptions? = nil) async throws -> SeededRoom
 {
     var seeded = SeededRoom()
     do {
@@ -169,7 +170,8 @@ func seedRoom(named roomName: String,
             let publisher = Room(roomOptions: roomOptions)
             seeded.publishers.append(publisher)
             try await publisher.connect(url: config.url,
-                                        token: tokenGen.generate(roomName: roomName, identity: "bench-pub-\(index)"))
+                                        token: tokenGen.generate(roomName: roomName, identity: "bench-pub-\(index)"),
+                                        connectOptions: connectOptions)
 
             // Camera source: see the note in BM-SESSION — the default is screen share.
             let track = await LocalVideoTrack.createBufferTrack(name: "camera",

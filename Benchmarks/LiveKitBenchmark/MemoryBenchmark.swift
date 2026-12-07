@@ -25,11 +25,13 @@ import LiveKit
 // `startMeasurement()` / `stopMeasurement()`, while the publishers are in steady state: after
 // they have settled and before they are torn down. Read the "Malloc / free Δ" rows: the bytes
 // still allocated when the window closes, and the number of allocations behind them. Both rows
-// stop at zero, so a window that released more than it allocated reads 0.
+// stop at zero, and a free inside the window counts whenever its allocation was made, so a
+// window that released more than it allocated reads 0.
 //
 //   BM-MEM-TRACK-<resolution>-<N>Pub   A connected subscriber subscribes to N tracks and receives
 //                                      full-resolution frames on each for a second. The rows are
-//                                      the cost of N subscribed tracks, with no renderer attached.
+//                                      the cost of N subscribed tracks. No view is attached, only
+//                                      the probe that reports the frames.
 //   BM-MEM-CYCLE-Subscribe             `memoryCycleCount` subscribe/unsubscribe cycles of one track.
 //   BM-MEM-CYCLE-Publish               `memoryCycleCount` publish/unpublish cycles of one track,
 //                                      counting the publisher and its subscriber.
@@ -37,10 +39,13 @@ import LiveKit
 //                                      `Room`. The window opens before the `Room` exists.
 //
 // The cycle and teardown rows are what the phase left behind, so the expected value is about zero.
-// A failed iteration still adds a row sample, taken over a window that includes its cleanup.
+// A failed iteration counts in `failed_iterations` and adds no sample to the malloc rows.
 
 /// Cycles per measured window. Divide the cycle rows by it for the cost of one cycle.
 private let memoryCycleCount = 10
+
+/// The resolution of every benchmark that does not sweep it.
+private let memoryDimensions = Dimensions.h720_169
 
 /// One full-resolution VP8 layer per publisher.
 ///
@@ -52,10 +57,13 @@ private let memoryPublishOptions = VideoPublishOptions(simulcast: false,
                                                        preferredCodec: .vp8,
                                                        degradationPreference: .maintainResolution)
 
-/// Time for a session to finish what `connect()` and `disconnect()` leave running when they
-/// return: a connected `Room` keeps allocating for about two seconds, and a teardown hands its
-/// releases to WebRTC's own threads.
+/// Time for a session to finish what `connect()` leaves running when it returns: a connected
+/// `Room` keeps allocating for about two seconds.
 private let settle: UInt64 = 2_000_000_000
+
+/// Time for a released `Room` to give back what its teardown handed to other threads. The
+/// retained bytes keep falling for about ten seconds.
+private let releaseSettle: UInt64 = 10_000_000_000
 
 let memoryBenchmarks: @Sendable () -> Void = {
     for (resolution, dimensions, publisherCount) in [("720p", Dimensions.h720_169, 1),
@@ -83,20 +91,27 @@ private struct MemoryContext {
                                connectOptions: ConnectOptions(autoSubscribe: autoSubscribe))
     }
 
-    func seed(publisherCount: Int = 1, dimensions: Dimensions = .h720_169) async throws -> SeededRoom {
+    func seed(publisherCount: Int = 1, dimensions: Dimensions = memoryDimensions) async throws -> SeededRoom {
         try await seedRoom(named: roomName,
                            publisherCount: publisherCount,
                            roomOptions: RoomOptions(),
                            config: config,
                            tokenGen: tokenGen,
                            dimensions: dimensions,
-                           publishOptions: memoryPublishOptions)
+                           publishOptions: memoryPublishOptions,
+                           // The publishers must not receive each other's tracks.
+                           connectOptions: ConnectOptions(autoSubscribe: false))
     }
 }
 
 private func memoryBenchmark(_ name: String,
                              _ iteration: @escaping (Benchmark, MemoryContext) async throws -> Void)
 {
+    // The library takes one malloc sample per call of the benchmark closure, at the first
+    // `stopMeasurement()` or else when the closure returns, and has no call that drops one. A
+    // failed iteration would add the sample of an unfinished window, so the hook that records
+    // the sample is taken away until the next call. Nothing after `stopMeasurement()` may throw.
+    var record: Benchmark.BenchmarkMeasurementSynchronization?
     Benchmark(
         name,
         configuration: .init(
@@ -109,11 +124,18 @@ private func memoryBenchmark(_ name: String,
             maxIterations: 6,
         ),
     ) { benchmark in
+        record = record ?? benchmark.measurementPostSynchronization
+        benchmark.measurementPostSynchronization = record
         let config = BenchmarkConfig.fromEnvironment()
         let tokenGen = TokenGenerator(apiKey: config.apiKey, apiSecret: config.apiSecret)
 
         try await runIterations(benchmark, variant: name) { _ in
-            try await iteration(benchmark, MemoryContext(config: config, tokenGen: tokenGen))
+            do {
+                try await iteration(benchmark, MemoryContext(config: config, tokenGen: tokenGen))
+            } catch {
+                benchmark.measurementPostSynchronization = nil
+                throw error
+            }
         }
     }
 }
@@ -127,6 +149,37 @@ private func withCleanup(_ cleanup: () async -> Void, _ body: () async throws ->
         throw error
     }
     await cleanup()
+}
+
+/// Polls `condition` until it holds, for state that has no event to await.
+private func waitUntil(_ milestone: String, timeout: TimeInterval = 10, _ condition: () -> Bool) async throws {
+    let deadline = nowMs() + timeout * 1000
+    while !condition() {
+        guard nowMs() < deadline else { throw BenchmarkTimeout(milestone: milestone) }
+        try await Task.sleep(nanoseconds: 50_000_000)
+    }
+}
+
+private struct UnexpectedCodec: Error, CustomStringConvertible {
+    let mimeType: String?
+    var description: String { "Expected video/VP8, received \(mimeType ?? "no codec")" }
+}
+
+/// Fails unless every track `room` is subscribed to arrives as VP8. The publish options only ask
+/// for the codec, so this reads the one that was negotiated from the inbound statistics, which
+/// takes the second until the track's first report.
+private func requireVP8(in room: Room) async throws {
+    let tracks = room.remoteParticipants.values.flatMap(\.trackPublications.values).compactMap(\.track)
+    for track in tracks {
+        await track.set(reportStatistics: true)
+    }
+    for track in tracks {
+        try await waitUntil("inbound_statistics") { track.statistics?.inboundRtpStream.first?.codecId != nil }
+        await track.set(reportStatistics: false)
+        let codecId = track.statistics?.inboundRtpStream.first?.codecId
+        let mimeType = track.statistics?.codec.first { $0.id == codecId }?.mimeType
+        guard mimeType?.lowercased() == "video/vp8" else { throw UnexpectedCodec(mimeType: mimeType) }
+    }
 }
 
 /// The remote track publications `room` knows about, which must be exactly `count`.
@@ -164,37 +217,36 @@ private func measureSubscribedTracks(_ benchmark: Benchmark,
             try await publication.set(subscribed: true)
         }
         _ = try await observer.allFrames.wait()
-        // The decoder's frame pool reaches its working size a frame or two after the first one.
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        // Inside the window, so that a wrong codec leaves no sample. Its second of frames is
+        // also what brings the decoder's frame pool to its working size.
+        try await requireVP8(in: subscriber)
         benchmark.stopMeasurement()
     }
 }
 
 /// Brings a track to the subscriber and takes it away again, `memoryCycleCount` times inside the
-/// window. Each step waits for the subscriber to reach the state rather than for a fixed time.
-private func measureCycles(_ benchmark: Benchmark,
-                           observer: SubscriberObserver,
-                           add: () async throws -> Void,
-                           remove: () async throws -> Void) async throws
+/// window. `remove` returns once the subscriber no longer has the track.
+private func measureCycles<Added>(_ benchmark: Benchmark,
+                                  subscriber: Room,
+                                  add: () async throws -> Added,
+                                  remove: (Added) async throws -> Void) async throws
 {
-    func cycle() async throws {
-        observer.subscribed.reset()
-        try await add()
-        _ = try await observer.subscribed.wait()
-        // Reset only now, so a late frame from the previous cycle's track cannot satisfy the wait.
-        observer.firstFrame.reset()
-        _ = try await observer.firstFrame.wait()
+    func cycle(verifyingCodec: Bool = false) async throws {
+        // New for every cycle, so its frame can only come from the track this cycle attached.
+        let observer = LateJoinObserver(expectedTracks: 1, expectedDimensions: memoryDimensions)
+        subscriber.delegates.add(delegate: observer)
+        defer { _ = observer }
 
-        observer.unsubscribed.reset()
-        try await remove()
-        _ = try await observer.unsubscribed.wait()
+        let added = try await add()
+        _ = try await observer.allFrames.wait()
+        if verifyingCodec { try await requireVP8(in: subscriber) }
+        try await remove(added)
     }
 
     // Outside the window: what the first use of a receive section allocates is kept for reuse,
     // and the SFU alternates between two sections.
-    for _ in 0 ..< 2 {
-        try await cycle()
-    }
+    try await cycle(verifyingCodec: true)
+    try await cycle()
 
     benchmark.startMeasurement()
     for _ in 0 ..< memoryCycleCount {
@@ -206,10 +258,7 @@ private func measureCycles(_ benchmark: Benchmark,
 
 private func measureSubscribeCycles(_ benchmark: Benchmark, _ context: MemoryContext) async throws {
     let seeded = try await context.seed()
-    let observer = SubscriberObserver()
     let subscriber = Room()
-    subscriber.delegates.add(delegate: observer)
-    defer { _ = observer }
 
     try await withCleanup {
         await subscriber.disconnect()
@@ -218,27 +267,22 @@ private func measureSubscribeCycles(_ benchmark: Benchmark, _ context: MemoryCon
         try await context.connect(subscriber, identity: "bench-sub", autoSubscribe: false)
         let publication = try remotePublications(in: subscriber, count: 1)[0]
 
-        try await measureCycles(benchmark, observer: observer) {
+        try await measureCycles(benchmark, subscriber: subscriber) {
             try await publication.set(subscribed: true)
         } remove: {
             try await publication.set(subscribed: false)
-            // The SDK drops the track when asked, before the SFU has acted, and no event reports
-            // that the SFU has. A subscribe that reaches the SFU together with the unsubscribe
-            // is folded into no change, and the track never comes back.
+            // Nothing reports that the SFU has unsubscribed, and it drops a subscribe that arrives with the unsubscribe.
             try await Task.sleep(nanoseconds: 500_000_000)
         }
     }
 }
 
 private func measurePublishCycles(_ benchmark: Benchmark, _ context: MemoryContext) async throws {
-    let observer = SubscriberObserver()
     let publisher = Room()
     let subscriber = Room()
-    subscriber.delegates.add(delegate: observer)
-    defer { _ = observer }
 
     let track = await LocalVideoTrack.createBufferTrack(name: "camera", source: .camera, options: BufferCaptureOptions())
-    let feeder = startFeedingFrames(into: track, dimensions: .h720_169)
+    let feeder = startFeedingFrames(into: track, dimensions: memoryDimensions)
 
     try await withCleanup {
         feeder.cancel()
@@ -246,15 +290,17 @@ private func measurePublishCycles(_ benchmark: Benchmark, _ context: MemoryConte
         await publisher.disconnect()
         await subscriber.disconnect()
     } _: {
-        try await context.connect(publisher, identity: "bench-pub")
+        try await context.connect(publisher, identity: "bench-pub", autoSubscribe: false)
         try await context.connect(subscriber, identity: "bench-sub")
 
-        var publication: LocalTrackPublication?
-        try await measureCycles(benchmark, observer: observer) {
-            publication = try await publisher.localParticipant.publish(videoTrack: track, options: memoryPublishOptions)
-        } remove: {
-            guard let publication else { return }
+        try await measureCycles(benchmark, subscriber: subscriber) {
+            try await publisher.localParticipant.publish(videoTrack: track, options: memoryPublishOptions)
+        } remove: { publication in
             try await publisher.localParticipant.unpublish(publication: publication)
+            // Not matched by sid: the publication of a republished track carries the sid of its first publish.
+            try await waitUntil("unpublished") {
+                subscriber.remoteParticipants.values.allSatisfy(\.trackPublications.isEmpty)
+            }
         }
     }
 }
@@ -264,16 +310,19 @@ private func measureTeardown(_ benchmark: Benchmark, _ context: MemoryContext) a
 
     try await withCleanup(seeded.teardown) {
         benchmark.startMeasurement()
-        try await runSubscriberSession(context)
-        try await Task.sleep(nanoseconds: settle)
+        let isReleased = try await runSubscriberSession(context)
+        try await waitUntil("room_released", isReleased)
+        try await Task.sleep(nanoseconds: releaseSettle)
         benchmark.stopMeasurement()
     }
 }
 
-/// A whole subscriber session. Its `Room` and observer are released when this returns, which is
-/// what puts the release inside the caller's window.
-private func runSubscriberSession(_ context: MemoryContext) async throws {
-    let observer = LateJoinObserver(expectedTracks: 1)
+/// A whole subscriber session. Nothing here outlives the call, so the `Room` can be released
+/// inside the caller's window.
+///
+/// - Returns: Whether the `Room` has been released.
+private func runSubscriberSession(_ context: MemoryContext) async throws -> () -> Bool {
+    let observer = LateJoinObserver(expectedTracks: 1, expectedDimensions: memoryDimensions)
     let subscriber = Room()
     subscriber.delegates.add(delegate: observer)
     defer { _ = observer }
@@ -281,5 +330,7 @@ private func runSubscriberSession(_ context: MemoryContext) async throws {
     try await withCleanup(subscriber.disconnect) {
         try await context.connect(subscriber, identity: "bench-sub")
         _ = try await observer.allFrames.wait()
+        try await requireVP8(in: subscriber)
     }
+    return { [weak subscriber] in subscriber == nil }
 }
