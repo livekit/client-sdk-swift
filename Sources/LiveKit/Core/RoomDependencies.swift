@@ -147,6 +147,7 @@ struct EarlyPublisher: Sendable {
         let dataChannels = await PublisherDataChannels.make(on: transport)
 
         do {
+            try await transport.addReceiveSections(audio: 3, video: 3)
             let initialOffer = try await transport.createInitialOffer()
             return EarlyPublisher(transport: transport,
                                   dataChannels: dataChannels,

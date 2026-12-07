@@ -889,6 +889,17 @@ extension Transport {
         return transceiver
     }
 
+    func addReceiveSections(audio: UInt32, video: UInt32) throws {
+        let config = LKRTCRtpTransceiverInit()
+        config.direction = .recvOnly
+        for _ in 0 ..< audio {
+            _ = try addTransceiver(ofType: .audio, transceiverInit: config)
+        }
+        for _ in 0 ..< video {
+            _ = try addTransceiver(ofType: .video, transceiverInit: config)
+        }
+    }
+
     func addTransceiver(ofType mediaType: LKRTCRtpMediaType,
                         transceiverInit: LKRTCRtpTransceiverInit) throws -> LKRTCRtpTransceiver
     {

@@ -441,18 +441,9 @@ extension Room: SignalClientDelegate {
     func signalClient(_: SignalClient, didReceiveMediaSectionsRequirement requirement: Livekit_MediaSectionsRequirement) async {
         guard case let .publisherOnly(publisher) = _state.transport else { return }
 
-        let transceiverInit = LKRTCRtpTransceiverInit()
-        transceiverInit.direction = .recvOnly
-
         do {
-            try await RTC.run {
-                for _ in 0 ..< requirement.numAudios {
-                    _ = try publisher.addTransceiver(ofType: .audio, transceiverInit: transceiverInit)
-                }
-                for _ in 0 ..< requirement.numVideos {
-                    _ = try publisher.addTransceiver(ofType: .video, transceiverInit: transceiverInit)
-                }
-            }
+            // The server requests additional sections. Even a zero delta can require a new track binding in the answer.
+            try await publisher.addReceiveSections(audio: requirement.numAudios, video: requirement.numVideos)
             try await publisherShouldNegotiate()
         } catch {
             log("Failed to add transceivers for media sections requirement: \(error)", .error)
