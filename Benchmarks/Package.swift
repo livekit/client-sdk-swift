@@ -11,6 +11,7 @@ let package = Package(
         .package(name: "client-sdk-swift", path: "../"),
         .package(url: "https://github.com/livekit/livekit-ffi-xcframework.git", from: "0.0.1"),
         .package(url: "https://github.com/ordo-one/benchmark.git", from: "1.40.0"),
+        .package(url: "https://github.com/ordo-one/malloc-interposer.git", from: "1.6.2"),
     ],
     targets: [
         .executableTarget(
