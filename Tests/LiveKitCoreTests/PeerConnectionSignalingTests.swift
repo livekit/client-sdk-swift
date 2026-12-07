@@ -456,6 +456,34 @@ struct PeerConnectionSignalingTests {
     }
 }
 
+extension PeerConnectionSignalingTests {
+    @Test func lateJoinerAttachesPublishedAudioAndVideo() async throws {
+        let roomName = UUID().uuidString
+        let publisher = RoomTestingOptions(roomName: roomName, identity: "publisher", isE2eeEnabled: false,
+                                           singlePeerConnection: true, canPublish: true)
+        let subscriber = RoomTestingOptions(roomName: roomName, identity: "subscriber", isE2eeEnabled: false,
+                                            singlePeerConnection: true, canSubscribe: true)
+
+        try await TestEnvironment.withRoom(publisher) { room in
+            let video = await LocalVideoTrack.createBufferTrack()
+            let capturer = try #require(video.capturer as? BufferCapturer)
+            let feeder = capturer.startFeedingFrames(dimensions: .h180_169)
+            defer { feeder.cancel() }
+
+            let audioPub = try await room.localParticipant.publish(audioTrack: TestAudioTrack())
+            let videoPub = try await room.localParticipant.publish(videoTrack: video)
+            let identity = try #require(room.localParticipant.identity)
+
+            try await TestEnvironment.withRoom(subscriber) { joiner in
+                try await poll(timeout: 20, for: "both existing publications to have attached remote tracks") {
+                    let tracks = joiner.remoteParticipants[identity]?.trackPublications
+                    return tracks?[audioPub.sid]?.track is RemoteAudioTrack && tracks?[videoPub.sid]?.track is RemoteVideoTrack
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Data channel
 
 /// Split into an extension purely to keep the suite's own body under SwiftLint's type-body limit.
