@@ -775,10 +775,9 @@ extension Transport: LKRTCPeerConnectionDelegate {
     }
 
     nonisolated func peerConnection(_: LKRTCPeerConnection, didAdd rtpReceiver: LKRTCRtpReceiver, streams: [LKRTCMediaStream]) {
-        let streamIds = streams.map(\.streamId)
         // With no msid, libwebrtc reports either no stream or a synthesized UUID stream.
-        let associatedIds = singlePCMode ? streamIds.filter { !$0.isEmpty && UUID(uuidString: $0) == nil } : streamIds
-        if singlePCMode, associatedIds.isEmpty {
+        let streamIds = streams.map(\.streamId).filter { !singlePCMode || (!$0.isEmpty && UUID(uuidString: $0) == nil) }
+        if singlePCMode, streamIds.isEmpty {
             log("Receive section has no associated remote stream", .debug)
             return
         }
@@ -793,7 +792,7 @@ extension Transport: LKRTCPeerConnectionDelegate {
         let mediaTrack = RTCMediaTrack(track)
         // Only the ids travel on: the streams' blocking proxy destructors run here, on the
         // signaling thread, instead of wherever the delegate pipeline drops them.
-        _delegate.notify { $0.transport(self, didAddTrack: mediaTrack, rtpReceiver: receiver, streamIds: associatedIds) }
+        _delegate.notify { $0.transport(self, didAddTrack: mediaTrack, rtpReceiver: receiver, streamIds: streamIds) }
     }
 
     nonisolated func peerConnection(_: LKRTCPeerConnection, didRemove rtpReceiver: LKRTCRtpReceiver) {
@@ -901,10 +900,8 @@ extension Transport {
 
     func addInitialReceiveSections() {
         guard singlePCMode else { return }
-        do {
-            try addReceiveSections(audio: Self.initialMediaSectionsAudio, video: Self.initialMediaSectionsVideo)
-        } catch {
-            log("Could not add all initial receive sections: \(error)", .debug)
+        if (try? addReceiveSections(audio: Self.initialMediaSectionsAudio, video: Self.initialMediaSectionsVideo)) == nil {
+            log("Could not add all initial receive sections", .debug)
         }
     }
 

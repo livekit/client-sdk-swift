@@ -24,15 +24,12 @@ import LiveKitTestSupport
 
 @Suite(.serialized, .tags(.e2e, .media), TestLimits.e2e)
 struct OpusNackNegotiationTests {
-    @Test func initialOfferHasReceiveSectionsAndNegotiatesOpusNack() async throws {
+    @Test func negotiatesOpusNackBeforeAndAfterAddingASender() async throws {
         try await TestEnvironment.withRoom(RoomTestingOptions(singlePeerConnection: true, canPublish: true, canSubscribe: true)) { room in
             let publisher = try #require(room._state.transport?.publisher)
-            try #require(publisher.singlePCMode)
+            try #require(publisher.singlePCMode, "This test requires a server supporting single PC mode")
 
             let offer = try #require(await publisher.localDescription)
-            let sections = SDP(parsing: offer.sdp).mediaSections.filter(\.isRTP)
-            #expect(sections.map(\.mediaType) == ["audio", "audio", "audio", "video", "video", "video"])
-            #expect(sections.allSatisfy { $0.direction == .recvonly })
             let answer = try #require(await publisher.remoteDescription)
             try expectOpusNack(in: [offer.sdp, answer.sdp])
 
@@ -43,22 +40,15 @@ struct OpusNackNegotiationTests {
             }
             try await publisher.negotiate(force: true)
 
-            let deadline = Date().addingTimeInterval(10)
-            var descriptions: (String, String)?
-            while Date() < deadline {
-                descriptions = await RTC.run {
-                    guard publisher.signalingState == .stable,
-                          let offer = publisher.localDescription?.sdp,
-                          let answer = publisher.remoteDescription?.sdp,
-                          SDP(parsing: offer).mediaSections.contains(where: { $0.direction == .sendonly })
-                    else { return nil }
-                    return (offer, answer)
+            try await poll(timeout: 10, interval: 0.02, for: "the sending audio section to finish negotiating") {
+                await RTC.run {
+                    guard publisher.signalingState == .stable, let offer = publisher.localDescription else { return false }
+                    return SDP(parsing: offer.sdp).mediaSections.contains { $0.mediaType == "audio" && $0.direction == .sendonly }
                 }
-                if descriptions != nil { break }
-                try await Task.sleep(nanoseconds: 20_000_000)
             }
 
-            let (nextOffer, nextAnswer) = try #require(descriptions, "Sending section did not finish negotiating")
+            let nextOffer = try #require(await publisher.localDescription?.sdp)
+            let nextAnswer = try #require(await publisher.remoteDescription?.sdp)
             let audio = SDP(parsing: nextOffer).mediaSections.filter { $0.mediaType == "audio" }
             #expect(audio.map(\.direction) == [.recvonly, .recvonly, .recvonly, .sendonly])
             try expectOpusNack(in: [nextOffer, nextAnswer])

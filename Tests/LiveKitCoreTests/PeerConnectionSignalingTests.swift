@@ -505,7 +505,9 @@ extension PeerConnectionSignalingTests {
                 func waitForAttachments(_ publications: [LocalTrackPublication]) async throws {
                     try await poll(timeout: 20, for: "audio publications \(publications.map(\.name)) to attach") {
                         let remote = joiner.remoteParticipants[identity]?.trackPublications
-                        return publications.allSatisfy { remote?[$0.sid]?.track is RemoteAudioTrack }
+                        return publications.allSatisfy {
+                            (remote?[$0.sid]?.track as? RemoteAudioTrack)?._state.rtpReceiver != nil
+                        }
                     }
                 }
 

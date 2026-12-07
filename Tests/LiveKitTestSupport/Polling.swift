@@ -32,14 +32,14 @@ public func poll(
     timeout: TimeInterval = 2,
     interval: TimeInterval = 0.005,
     for description: String,
-    until condition: @escaping @Sendable () -> Bool,
+    until condition: @escaping @Sendable () async -> Bool,
 ) async throws {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
-        if condition() { return }
+        if await condition() { return }
         try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
     }
-    guard condition() else {
+    guard await condition() else {
         throw PollTimeoutError(description: "timed out waiting for: \(description)")
     }
 }
