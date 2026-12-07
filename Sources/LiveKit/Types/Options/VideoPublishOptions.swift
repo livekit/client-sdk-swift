@@ -41,6 +41,9 @@ public final class VideoPublishOptions: NSObject, TrackPublishOptions, Sendable 
 
     public let streamName: String?
 
+    /// Frame metadata to send with each frame. `nil`, or no option turned on, sends none.
+    public let frameMetadata: FrameMetadataPublishOptions?
+
     public init(name: String? = nil,
                 encoding: VideoEncoding? = nil,
                 screenShareEncoding: VideoEncoding? = nil,
@@ -62,6 +65,35 @@ public final class VideoPublishOptions: NSObject, TrackPublishOptions, Sendable 
         self.preferredBackupCodec = preferredBackupCodec
         self.degradationPreference = degradationPreference
         self.streamName = streamName
+        frameMetadata = nil
+    }
+
+    // A separate designated initializer, not a new defaulted parameter or a convenience initializer
+    // delegating to this one: either would change the existing initializer's symbols, which the API
+    // check rejects as ABI-breaking.
+    public init(name: String? = nil,
+                encoding: VideoEncoding? = nil,
+                screenShareEncoding: VideoEncoding? = nil,
+                simulcast: Bool = true,
+                simulcastLayers: [VideoParameters] = [],
+                screenShareSimulcastLayers: [VideoParameters] = [],
+                preferredCodec: VideoCodec? = nil,
+                preferredBackupCodec: VideoCodec? = nil,
+                degradationPreference: DegradationPreference = .auto,
+                streamName: String? = nil,
+                frameMetadata: FrameMetadataPublishOptions?)
+    {
+        self.name = name
+        self.encoding = encoding
+        self.screenShareEncoding = screenShareEncoding
+        self.simulcast = simulcast
+        self.simulcastLayers = simulcastLayers
+        self.screenShareSimulcastLayers = screenShareSimulcastLayers
+        self.preferredCodec = preferredCodec
+        self.preferredBackupCodec = preferredBackupCodec
+        self.degradationPreference = degradationPreference
+        self.streamName = streamName
+        self.frameMetadata = frameMetadata
     }
 
     // MARK: - Equal
@@ -77,7 +109,8 @@ public final class VideoPublishOptions: NSObject, TrackPublishOptions, Sendable 
             preferredCodec == other.preferredCodec &&
             preferredBackupCodec == other.preferredBackupCodec &&
             degradationPreference == other.degradationPreference &&
-            streamName == other.streamName
+            streamName == other.streamName &&
+            frameMetadata == other.frameMetadata
     }
 
     override public var hash: Int {
@@ -92,6 +125,7 @@ public final class VideoPublishOptions: NSObject, TrackPublishOptions, Sendable 
         hasher.combine(preferredBackupCodec)
         hasher.combine(degradationPreference)
         hasher.combine(streamName)
+        hasher.combine(frameMetadata)
         return hasher.finalize()
     }
 }

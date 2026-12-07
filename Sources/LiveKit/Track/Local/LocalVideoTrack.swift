@@ -25,6 +25,10 @@ public class LocalVideoTrack: Track, LocalTrackProtocol, @unchecked Sendable {
     // release is parked and its raw pointer cannot be used off the executor.
     private let videoSourceBox: RTCBox<LKRTCVideoSource>
 
+    // The send transformer while published with frame metadata, linked to the video source and
+    // shared with backup-codec senders. Not a libwebrtc proxy: it synchronizes internally.
+    let frameMetadataTransformer = StateSync<LKRTCFrameMetadataTransformer?>(nil)
+
     init(name: String,
          source: Track.Source,
          capturer: VideoCapturer,
@@ -84,6 +88,42 @@ public extension LocalVideoTrack {
     var processor: VideoProcessor? {
         get { capturer._state.processor }
         set { capturer._state.mutate { $0.processor = newValue } }
+    }
+
+    /// Supplies the frame metadata sent with each frame, when the track is published with
+    /// ``VideoPublishOptions/frameMetadata``. It runs after all processors. Held weakly, like
+    /// ``processor``, and shared by tracks that share the ``capturer``.
+    weak var frameMetadataProvider: FrameMetadataProvider? {
+        get { capturer._state.frameMetadataProvider }
+        set { capturer._state.mutate { $0.frameMetadataProvider = newValue } }
+    }
+}
+
+// MARK: - Frame metadata
+
+extension LocalVideoTrack {
+    /// Creates the send transformer, links it to the video source and starts stamping frames.
+    /// Returns the transformer to install. Replaces one left from an earlier publish.
+    @nonobjc @RTC func startFrameMetadata(options: FrameMetadataPublishOptions) -> LKRTCFrameMetadataTransformer {
+        stopFrameMetadata()
+        let transformer = LKRTCFrameMetadataTransformer(direction: .send)
+        videoSourceBox.value.addFrameMetadataTransformer(transformer)
+        frameMetadataTransformer.mutate { $0 = transformer }
+        // shortcut: tracks sharing a capturer (clone()) share these options; the last publish or
+        // unpublish wins. Track them per track if clones ever need different options.
+        capturer.set(frameMetadataOptions: options)
+        return transformer
+    }
+
+    /// Unlinks the send transformer and stops stamping frames.
+    @nonobjc @RTC func stopFrameMetadata() {
+        let transformer = frameMetadataTransformer.mutate { state in
+            defer { state = nil }
+            return state
+        }
+        guard let transformer else { return }
+        videoSourceBox.value.removeFrameMetadataTransformer(transformer)
+        capturer.set(frameMetadataOptions: nil)
     }
 }
 
