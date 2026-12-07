@@ -209,6 +209,7 @@ final class PeerVisibleObserver: NSObject, RoomDelegate, @unchecked Sendable {
 final class SubscriberObserver: NSObject, RoomDelegate, VideoRenderer, @unchecked Sendable {
     let subscribed = EventLatch("subscribed")
     let firstFrame = EventLatch("first_frame")
+    let unsubscribed = EventLatch("unsubscribed")
 
     // Not adaptive: the benchmark must not have layers paused out from under it.
     var isAdaptiveStreamEnabled: Bool { false }
@@ -221,6 +222,10 @@ final class SubscriberObserver: NSObject, RoomDelegate, VideoRenderer, @unchecke
         if let track = publication.track as? RemoteVideoTrack {
             track.add(videoRenderer: self)
         }
+    }
+
+    func room(_: Room, participant _: RemoteParticipant, didUnsubscribeTrack _: RemoteTrackPublication) {
+        unsubscribed.fire()
     }
 
     nonisolated func render(frame _: VideoFrame) {
@@ -251,9 +256,13 @@ final class LateJoinObserver: NSObject, RoomDelegate, @unchecked Sendable {
 
     private let _state = StateSync(State())
     private let expectedTracks: Int
+    private let expectedDimensions: Dimensions?
 
-    init(expectedTracks: Int) {
+    /// - Parameter expectedDimensions: When set, only a frame of exactly this size counts, so the
+    ///   frame latches also prove the resolution the joiner received.
+    init(expectedTracks: Int, expectedDimensions: Dimensions? = nil) {
         self.expectedTracks = expectedTracks
+        self.expectedDimensions = expectedDimensions
         super.init()
     }
 
@@ -270,12 +279,13 @@ final class LateJoinObserver: NSObject, RoomDelegate, @unchecked Sendable {
         // One probe per track: a shared renderer could not tell which track a frame came from, so
         // `allFrames` would fire on the first track delivering `expectedTracks` frames.
         let sid = publication.sid.stringValue
-        let probe = FrameProbe { [weak self] in self?.recordFrame(trackSid: sid) }
+        let probe = FrameProbe { [weak self] dimensions in self?.recordFrame(trackSid: sid, dimensions: dimensions) }
         _state.mutate { $0.probes.append(probe) }
         track.add(videoRenderer: probe)
     }
 
-    private func recordFrame(trackSid: String) {
+    private func recordFrame(trackSid: String, dimensions: Dimensions) {
+        if let expectedDimensions, dimensions != expectedDimensions { return }
         firstFrame.fire()
         let rendered = _state.mutate { state -> Int in
             state.renderedTrackSids.insert(trackSid)
@@ -287,19 +297,19 @@ final class LateJoinObserver: NSObject, RoomDelegate, @unchecked Sendable {
 
 /// Reports frames from one remote video track, so per-track arrival can be distinguished.
 private final class FrameProbe: NSObject, VideoRenderer, Sendable {
-    private let onFrame: @Sendable () -> Void
+    private let onFrame: @Sendable (Dimensions) -> Void
 
     // Not adaptive: the benchmark must not have layers paused out from under it.
     var isAdaptiveStreamEnabled: Bool { false }
     var adaptiveStreamSize: CGSize { CGSize(width: 1280, height: 720) }
 
-    init(onFrame: @escaping @Sendable () -> Void) {
+    init(onFrame: @escaping @Sendable (Dimensions) -> Void) {
         self.onFrame = onFrame
         super.init()
     }
 
-    nonisolated func render(frame _: VideoFrame) {
-        onFrame()
+    nonisolated func render(frame: VideoFrame) {
+        onFrame(frame.dimensions)
     }
 }
 
@@ -326,12 +336,14 @@ final class DataEchoObserver: NSObject, RoomDelegate, @unchecked Sendable {
 /// drops unchanged content, so it emits one keyframe and then nothing. A subscriber cannot decode
 /// until the SFU asks the publisher for a fresh keyframe, which turns `subscribed → first frame`
 /// into a measurement of that round trip rather than of media latency.
-func startFeedingFrames(into track: LocalVideoTrack) -> Task<Void, Never> {
+func startFeedingFrames(into track: LocalVideoTrack,
+                        dimensions: Dimensions = Dimensions(width: 640, height: 360)) -> Task<Void, Never>
+{
     Task.detached {
         guard let capturer = track.capturer as? BufferCapturer else { return }
         var tick = 0
         while !Task.isCancelled {
-            if let pixelBuffer = SyntheticVideo.makePixelBuffer(tick: tick) {
+            if let pixelBuffer = SyntheticVideo.makePixelBuffer(width: Int(dimensions.width), height: Int(dimensions.height), tick: tick) {
                 capturer.capture(pixelBuffer)
             }
             tick += 1
