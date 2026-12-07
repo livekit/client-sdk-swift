@@ -61,9 +61,11 @@ final class FakeWebSocketServer: Sendable {
         case upgradeOnly
         /// Read the TLS ClientHello record without completing the handshake.
         case tlsClientHello
-        /// Read the first connection's upgrade request, then drop that connection unanswered after `after` seconds, with
-        /// a reset if `reset`. Later connections are answered as `idle` if `thenAnswers`, else as `blackhole`.
-        case dropFirstUpgrade(after: TimeInterval = 0, reset: Bool = false, thenAnswers: Bool = true)
+        /// Read the upgrade request, send `sending`, then drop the connection unanswered, with a reset if `reset`, or
+        /// keep it open if not `drops`.
+        case dropUpgrade(sending: Data = Data(), reset: Bool = false, drops: Bool = true)
+        /// Forward each connection, byte for byte, to `host` and `port`, over TLS if `tls`.
+        case forward(host: String, port: UInt16, tls: Bool)
     }
 
     let behavior: Behavior
@@ -94,10 +96,10 @@ final class FakeWebSocketServer: Sendable {
 
     private let listener: NWListener
     /// Network.framework delivers on a queue it is given; a shared one, as the transport under test uses.
-    private static var queue: DispatchQueue { .global(qos: .default) }
+    static var queue: DispatchQueue { .global(qos: .default) }
     private let ready = AsyncCompleter<UInt16>(label: "FakeWebSocketServer.ready", defaultTimeout: 5)
     // nil means cleanup has claimed the listener; late accepts must not outlive it.
-    private let activeConnections = StateSync<[NWConnection]?>([])
+    let activeConnections = StateSync<[NWConnection]?>([])
     var connections: [NWConnection] { activeConnections.copy() ?? [] }
 
     /// `port` is any free one unless a test needs a fixed one, such as a scheme's default. A fixed port is reused at once
@@ -106,6 +108,7 @@ final class FakeWebSocketServer: Sendable {
         self.behavior = behavior
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = port != .any
+        parameters.requiredInterfaceType = .loopback
         listener = try NWListener(using: parameters, on: port)
         listener.stateUpdateHandler = { [ready, listener] state in
             switch state {
@@ -125,6 +128,7 @@ final class FakeWebSocketServer: Sendable {
             guard started else { return connection.cancel() }
             accepted.resume(returning: ())
             if case .blackhole = behavior { return }
+            if case let .forward(host, port, tls) = behavior { return forward(connection, to: host, port: port, tls: tls) }
             if case .tlsClientHello = behavior { return readClientHello(connection, buffered: Data()) }
             readUpgrade(connection, buffered: Data())
         }
@@ -139,24 +143,6 @@ final class FakeWebSocketServer: Sendable {
 
     /// Starts reading the client's frames, answers its close frame, and reads on until the client drops TCP.
     func readOn() { connections.forEach { answerClose($0, buffered: Data()) } }
-
-    private func readClientHello(_ connection: NWConnection, buffered: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] content, _, _, error in
-            guard error == nil, let content, !content.isEmpty else {
-                clientHello.resume(throwing: error ?? LiveKitError(.network))
-                return
-            }
-            let record = buffered + content
-            if record.count >= 5 {
-                let length = Int(record[3]) << 8 | Int(record[4])
-                if record.count >= 5 + length {
-                    clientHello.resume(returning: Data(record.prefix(5 + length)))
-                    return
-                }
-            }
-            readClientHello(connection, buffered: record)
-        }
-    }
 
     private func readUpgrade(_ connection: NWConnection, buffered: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [self] content, _, _, error in
@@ -174,9 +160,10 @@ final class FakeWebSocketServer: Sendable {
                 $0.append((allLines.first ?? "", Array(lines)))
                 return index
             }
-            if case let .dropFirstUpgrade(after, reset, thenAnswers) = behavior, index == 0 || !thenAnswers {
-                if index == 0 { Self.queue.asyncAfter(deadline: .now() + after) { [self] in cancel(connection, force: reset) } }
-                return
+            if case let .dropUpgrade(bytes, reset, drops) = behavior {
+                return connection.send(content: bytes, completion: .contentProcessed { [self] _ in
+                    if drops { cancel(connection, force: reset) }
+                })
             }
             let key = lines
                 .first { $0.lowercased().hasPrefix("sec-websocket-key:") }
@@ -209,7 +196,7 @@ final class FakeWebSocketServer: Sendable {
             switch behavior {
             case .blackhole, .tlsClientHello, .reject, .upgradeResponse, .upgradeResponses, .upgradeOnly:
                 break
-            case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose, .dropFirstUpgrade:
+            case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose, .dropUpgrade, .forward:
                 answerClose(connection, buffered: Data())
             case .stalledReadThenClose:
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [served] _, _, _, _ in
@@ -293,7 +280,7 @@ final class FakeWebSocketServer: Sendable {
     private func goAway(_ connection: NWConnection) {
         switch behavior {
         case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose, .blackhole, .tlsClientHello, .reject,
-             .upgradeResponse, .upgradeResponses, .stalledReadThenClose, .upgradeOnly, .dropFirstUpgrade:
+             .upgradeResponse, .upgradeResponses, .stalledReadThenClose, .upgradeOnly, .dropUpgrade, .forward:
             break
         case let .frames(bytes, _):
             connection.send(content: bytes, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [self] _ in
@@ -335,13 +322,31 @@ final class FakeWebSocketServer: Sendable {
 }
 
 extension FakeWebSocketServer {
+    private func readClientHello(_ connection: NWConnection, buffered: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] content, _, _, error in
+            guard error == nil, let content, !content.isEmpty else {
+                clientHello.resume(throwing: error ?? LiveKitError(.network))
+                return
+            }
+            let record = buffered + content
+            if record.count >= 5 {
+                let length = Int(record[3]) << 8 | Int(record[4])
+                if record.count >= 5 + length {
+                    clientHello.resume(returning: Data(record.prefix(5 + length)))
+                    return
+                }
+            }
+            readClientHello(connection, buffered: record)
+        }
+    }
+
     /// Drops every connection and the listener; safe to call more than once.
     func cancel() {
         guard let pending = activeConnections.mutate({ connections in
             defer { connections = nil }
             return connections
         }) else { return }
-        pending.forEach { $0.cancel() }
+        pending.forEach(LiveKit.WebSocket.cancel)
         if listener.stateUpdateHandler != nil { listener.stateUpdateHandler = nil }
         if listener.newConnectionHandler != nil { listener.newConnectionHandler = nil }
         listener.cancel()

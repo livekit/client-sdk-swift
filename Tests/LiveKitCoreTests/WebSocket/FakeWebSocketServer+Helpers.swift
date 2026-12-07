@@ -58,6 +58,33 @@ extension FakeWebSocketServer {
         frame(0x8, Data([UInt8(code >> 8), UInt8(code & 0xFF)]) + Data(reason.utf8))
     }
 
+    /// Opens the outbound leg only while the listener is open, and pumps bytes both ways once it is ready.
+    func forward(_ inbound: NWConnection, to host: String, port: UInt16, tls: Bool) {
+        let outbound = NWConnection(host: .init(host), port: .init(rawValue: port) ?? .any, using: tls ? .tls : .tcp)
+        let started = activeConnections.mutate { connections in
+            guard connections != nil else { return false }
+            connections?.append(outbound)
+            outbound.stateUpdateHandler = { [weak outbound] state in
+                guard case .ready = state, let outbound else { return }
+                Self.pump(inbound, to: outbound)
+                Self.pump(outbound, to: inbound)
+            }
+            outbound.start(queue: Self.queue)
+            return true
+        }
+        if !started { inbound.cancel() }
+    }
+
+    private static func pump(_ source: NWConnection, to destination: NWConnection) {
+        source.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { data, _, isComplete, error in
+            if let data, !data.isEmpty { destination.send(content: data, completion: .contentProcessed { _ in }) }
+            guard !isComplete, error == nil else {
+                return destination.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+            }
+            pump(source, to: destination)
+        }
+    }
+
     static func unusedTCPPort() throws -> UInt16 {
         let automaticStart = try #require(try ["first", "last", "hifirst", "hilast"].map { name in
             var value: Int32 = 0

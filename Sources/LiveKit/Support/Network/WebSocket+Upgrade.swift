@@ -29,10 +29,10 @@ struct WebSocketUpgradeFailure: Error, Sendable {
 }
 
 extension WebSocket {
-    /// - Parameter onClientCertificateRequest: Called, in place of choosing a client identity, when the server asks
-    ///   for one; the handshake then goes on with none.
+    /// - Parameter clientIdentityURL: Called when the server asks for a client certificate, for the URL whose preferred
+    ///   identity answers it in place of `url`'s; nil answers with none.
     static func makeParameters(url: URL, timeoutInterval: TimeInterval,
-                               onClientCertificateRequest: (@Sendable () -> Void)? = nil) -> NWParameters
+                               clientIdentityURL: (@Sendable () -> URL?)? = nil) -> NWParameters
     {
         #if targetEnvironment(simulator)
         if #available(iOS 26.0, *) {
@@ -50,12 +50,9 @@ extension WebSocket {
             sec_protocol_options_append_tls_ciphersuite_group(tls.securityProtocolOptions, .ats)
             sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "http/1.1")
             #if os(macOS)
-            sec_protocol_options_set_challenge_block(tls.securityProtocolOptions, { @Sendable [name = url.absoluteString] _, complete in
-                if let onClientCertificateRequest {
-                    onClientCertificateRequest()
-                    return complete(nil)
-                }
-                complete(SecIdentityCopyPreferred(name as CFString, nil, nil).flatMap(sec_identity_create))
+            sec_protocol_options_set_challenge_block(tls.securityProtocolOptions, { @Sendable _, complete in
+                guard let identityURL = clientIdentityURL == nil ? url : clientIdentityURL?() else { return complete(nil) }
+                complete(SecIdentityCopyPreferred(identityURL.absoluteString as CFString, nil, nil).flatMap(sec_identity_create))
             }, queue)
             #endif
         }
@@ -147,14 +144,10 @@ extension WebSocket {
                     opening.resume(with: .failure(failure))
                 }
             case .incomplete:
-                let failure: (any Error)? = if let error {
-                    error
-                } else if isComplete || read.count >= upgradeResponseLimit {
-                    badUpgradeResponse("no whole head in \(read.count) bytes")
-                } else {
-                    nil
+                if let error { return opening.resume(throwing: error) }
+                guard !isComplete, read.count < upgradeResponseLimit else {
+                    return opening.resume(throwing: badUpgradeResponse("no whole head in \(read.count) bytes"))
                 }
-                if let failure { return opening.resume(throwing: read.isEmpty ? UpgradeUnanswered(cause: failure) : failure) }
                 readUpgradeResponse(connection, url: url, key: key, options: options, into: opening, read: read)
             }
         }

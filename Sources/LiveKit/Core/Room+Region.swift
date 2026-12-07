@@ -59,9 +59,10 @@ extension Room {
     /// With LiveKit Cloud and a `token`, it also finds the best region for this client, and prepares the connection to
     /// that region.
     ///
-    /// - Throws: ``LiveKitError`` when the room is not disconnected or `url` is not valid, and when the LiveKit Cloud
-    ///   region lookup fails.
+    /// - Throws: ``LiveKitError`` when the room is not disconnected, `url` is not valid, the LiveKit Cloud region lookup
+    ///   fails, or the calling task is cancelled.
     public func prepareConnection(url providedUrlString: String, token: String? = nil) async throws {
+        guard !Task.isCancelled else { throw LiveKitError(.cancelled) }
         // Must be in disconnected state.
         guard _state.connectionState == .disconnected else {
             throw LiveKitError(.stateMismatch, message: "Cannot prepare connection when in state \(_state.connectionState)")
@@ -80,14 +81,18 @@ extension Room {
                 $0.preparedRegion = nil
             }
 
-            guard let regionManager = await regionManager(for: providedUrl) else {
+            let regionManager = await regionManager(for: providedUrl)
+            guard !Task.isCancelled else { throw LiveKitError(.cancelled) }
+            guard let regionManager else {
                 WebSocket.prepare(url: providedUrl.toSocketUrl())
                 return
             }
 
             // Nothing to prewarm if every region has already been tried; the connect path will
             // surface why.
-            if let bestRegion = try await regionManager.resolveBest(token: token) {
+            let bestRegion = try await regionManager.resolveBest(token: token)
+            guard !Task.isCancelled else { throw LiveKitError(.cancelled) }
+            if let bestRegion {
                 _state.mutate { $0.preparedRegion = bestRegion }
                 log("Preparing connection to region \(bestRegion.url)")
                 WebSocket.prepare(url: bestRegion.url.toSocketUrl())

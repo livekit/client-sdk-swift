@@ -100,15 +100,13 @@ actor WebSocket: Loggable, AsyncSequence {
     }
 
     private static func open(url: URL, headers: [(name: String, value: String)], timeoutInterval: TimeInterval,
-                             triedRealms: Set<String>, closing: (wait: TimeInterval, onEvent: EventHandler?),
-                             takesPrepared: Bool = true) async throws -> Opened
+                             triedRealms: Set<String>, closing: (wait: TimeInterval, onEvent: EventHandler?)) async throws -> Opened
     {
         guard !Task.isCancelled else { throw LiveKitError(.cancelled) }
-        let deadline = DispatchTime.now() + timeoutInterval
         let key = Self.upgradeKey()
         // Rejects a header with a line break before any socket opens.
         _ = try Self.upgradeRequest(url: url, key: key, headers: headers)
-        let prepared = takesPrepared ? takePrepared(for: url) : nil
+        let prepared = takePrepared(for: url)
         let connection = prepared ?? NWConnection(to: .url(url), using: Self.makeParameters(url: url, timeoutInterval: timeoutInterval))
         let core = Core(connection: connection, closeWait: closing.wait, onEvent: closing.onEvent)
 
@@ -133,24 +131,17 @@ actor WebSocket: Loggable, AsyncSequence {
                 break
             }
         }
-        // A prepared connection is ready already: its failures reach the upgrade read.
-        connection.stateUpdateHandler = prepared == nil ? onState : nil
-        if prepared == nil { connection.start(queue: Self.queue) } else { onState(.ready) }
+        connection.stateUpdateHandler = onState
+        if prepared == nil { connection.start(queue: Self.queue) } else { Self.queue.async { onState(.ready) } }
         let response: UpgradeResponse
         do {
             response = try await opening.wait()
             try core.configure(response.compression)
+        } catch let error as NWError {
+            core.finish()
+            throw LiveKitError(.network, internalError: Self.bridged(error))
         } catch {
             core.finish()
-            let remaining = Double(Int64(deadline.uptimeNanoseconds) - Int64(DispatchTime.now().uptimeNanoseconds)) / 1_000_000_000
-            if prepared != nil, error is UpgradeUnanswered, !Task.isCancelled {
-                guard remaining > 0 else { throw LiveKitError(.timedOut) }
-                sharedLogger.log("Prepared connection dropped before the upgrade response, opening a new one", .debug, type: WebSocket.self)
-                return try await open(url: url, headers: headers, timeoutInterval: remaining,
-                                      triedRealms: triedRealms, closing: closing, takesPrepared: false)
-            }
-            let error = (error as? UpgradeUnanswered)?.cause ?? error
-            if let error = error as? NWError { throw LiveKitError(.network, internalError: Self.bridged(error)) }
             throw error is LiveKitError ? error : LiveKitError.from(error: error) ?? LiveKitError(.unknown)
         }
         return Opened(connection: connection, core: core, rest: response.rest)
