@@ -1,5 +1,0 @@
-patch type="fixed" "Start Session connection alongside microphone capture and credential fetching so device permission does not delay joining the room"
-patch type="changed" "Session startup failures, including publication failure after joining, now disconnect the room and stop Session-owned capture before retry"
-patch type="changed" "Session pre-connect audio buffering starts when capture becomes available and can begin after room connection; audio before capture is available cannot be buffered"
-patch type="fixed" "A Session whose pre-connect audio buffer times out before joining no longer tells the agent to expect buffered audio that will never be sent"
-patch type="fixed" "A Session whose microphone capture finishes before its credentials no longer reports itself as disconnected while it is still joining"

@@ -153,13 +153,24 @@ struct SessionStartupTests {
         do {
             #expect(session.error == nil)
             let original = try #require(room.localParticipant.localAudioTracks.first).sid
+            let publisher = try room.requirePublisher()
             try await room.debug_simulate(scenario: .quickReconnect)
             try await poll(timeout: 30, for: "quick reconnect without republishing") {
-                room.connectionState == .connected && room.localParticipant.localAudioTracks.count == 1
+                room._state.isReconnectingWithMode == nil && room.connectionState == .connected
+                    && room.localParticipant.localAudioTracks.count == 1
                     && room.localParticipant.localAudioTracks.first?.track === track
             }
             let afterQuick = try #require(room.localParticipant.localAudioTracks.first).sid
-            #expect(afterQuick == original)
+            // A resume keeps the publisher transport. When the resume fails the SDK escalates to a
+            // full reconnect, which republishes — seen on slower simulators. Discriminate on the
+            // transport so each branch asserts what actually happened, rather than letting either
+            // outcome pass; `quickReconnectBeforePermissionUsesNormalTrackID` is what pins that a
+            // resume does not fall back in the first place.
+            if (try? room.requirePublisher()) === publisher {
+                #expect(afterQuick == original, "a resume must keep the publication")
+            } else {
+                #expect(afterQuick != original, "a full reconnect must republish with a fresh SID")
+            }
             #expect(room.localParticipant.publishedTracksInfo().first?.cid == track.mediaTrack.trackId)
             try await room.debug_simulate(scenario: .fullReconnect)
             try await poll(timeout: 30, for: "republishing the attached microphone") {
