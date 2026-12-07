@@ -74,10 +74,7 @@ extension Room {
             }
 
             guard let regionManager = await regionManager(for: providedUrl) else {
-                Task {
-                    await HTTP.prewarmConnection(url: providedUrl)
-                    log("Prepared connection to \(providedUrl)")
-                }
+                WebSocket.prepare(url: providedUrl)
                 return
             }
 
@@ -85,17 +82,11 @@ extension Room {
             // surface why.
             if let bestRegion = try await regionManager.resolveBest(token: token) {
                 _state.mutate { $0.preparedRegion = bestRegion }
-                Task {
-                    await HTTP.prewarmConnection(url: bestRegion.url)
-                    log("Prepared connection to \(bestRegion.url)")
-                }
+                log("Preparing connection to region \(bestRegion.url)")
+                WebSocket.prepare(url: bestRegion.url)
             }
         } else {
-            // Not cloud or no token, just warm the provided URL
-            Task {
-                await HTTP.prewarmConnection(url: providedUrl)
-                log("Prepared connection to \(providedUrl)")
-            }
+            WebSocket.prepare(url: providedUrl)
         }
     }
 

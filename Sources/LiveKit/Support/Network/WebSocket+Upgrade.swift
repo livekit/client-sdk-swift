@@ -30,6 +30,12 @@ struct WebSocketUpgradeFailure: Error, Sendable {
 
 extension WebSocket {
     static func makeParameters(url: URL, timeoutInterval: TimeInterval) -> NWParameters {
+        #if targetEnvironment(simulator)
+        if #available(iOS 26.0, *) {
+            // iOS 26 Simulator TLS crash workaround (#738): https://developer.apple.com/forums/thread/787365?answerId=842938022
+            nw_tls_create_options()
+        }
+        #endif
         let tcp = NWProtocolTCP.Options()
         tcp.connectionTimeout = Swift.max(1, Int(timeoutInterval.rounded(.up)))
         // URLSession turned Nagle off; signal messages are small.
@@ -53,6 +59,12 @@ extension WebSocket {
         parameters.multipathServiceType = .handover
         #endif
         return parameters
+    }
+
+    /// Below iOS 16 and macOS 13 a cancelled connection keeps its state handler, and whatever that captures.
+    static func cancel(_ connection: NWConnection) {
+        connection.stateUpdateHandler = nil
+        connection.cancel()
     }
 
     /// The most the head of the upgrade response may take.
