@@ -10,7 +10,7 @@ let package = Package(
     dependencies: [
         .package(name: "client-sdk-swift", path: "../"),
         .package(url: "https://github.com/livekit/livekit-ffi-xcframework.git", from: "0.0.1"),
-        .package(url: "https://github.com/ordo-one/benchmark.git", from: "1.35.0"),
+        .package(url: "https://github.com/ordo-one/benchmark.git", from: "1.40.0"),
     ],
     targets: [
         .executableTarget(
