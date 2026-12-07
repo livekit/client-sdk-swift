@@ -26,7 +26,7 @@ public final class FrameMetadata: NSObject, Sendable {
     /// See ``FrameMetadataPublishOptions/timestamp``.
     public let userTimestampUs: UInt64
 
-    /// A frame ID. By default, a per-track counter. See ``FrameMetadataPublishOptions/frameId``.
+    /// A frame ID. By default, a counter. See ``FrameMetadataPublishOptions/frameId``.
     public let frameId: UInt32
 
     /// Bytes supplied by the publishing app. See ``FrameMetadataPublishOptions/userData``.
@@ -74,8 +74,10 @@ public final class FrameMetadataPublishOptions: NSObject, Sendable {
     /// timestamps need those timestamps to use the system uptime clock.
     public let timestamp: Bool
 
-    /// Send a frame ID with each frame. By default it's a per-track counter starting at 1. IDs skip
-    /// frames that are dropped, and can repeat when a subscriber switches simulcast layers.
+    /// Send a frame ID with each frame. By default it's a counter kept by the track's
+    /// ``LocalVideoTrack/capturer``: it starts at 1, keeps counting across an unpublish and
+    /// republish, and is shared by tracks made with `clone()`. IDs skip frames that are dropped, and
+    /// can repeat when a subscriber switches simulcast layers.
     public let frameId: Bool
 
     /// Send user data, which you supply. **It isn't encrypted, even with end-to-end encryption.**
