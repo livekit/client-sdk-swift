@@ -107,6 +107,10 @@ public class LocalParticipant: Participant, @unchecked Sendable {
 
         track._state.mutate { $0.rtpSenderForCodec.removeAll() }
 
+        if let track = track as? LocalVideoTrack {
+            await track.stopFrameMetadata()
+        }
+
         // Wait for track to stop (if required)
         if stopTrack, room._state.roomOptions.stopLocalTrackOnUnpublish {
             try await track.stop()
@@ -649,8 +653,7 @@ extension LocalParticipant {
         let sender = try await RTC.run {
             let startBitrateKbps = Transport.startBitrateKbps(for: encodings, isScreenShare: isScreenShare, connectionSetupTime: publisher.connectionSetupTime)
             let transceiver = try publisher.addTransceiver(with: track.mediaTrack.raw, transceiverInit: transInit, startBitrateKbps: startBitrateKbps)
-            try transceiver.set(preferredVideoCodec: videoCodec)
-            transceiver.sender.set(degradationPreference: degradationPreference)
+            try Self.configureBackupSender(of: transceiver, videoCodec: videoCodec, degradationPreference: degradationPreference, track: track)
             return RTCSender(transceiver.sender)
         }
         log("[Publish] Added transceiver...")
@@ -689,6 +692,20 @@ extension LocalParticipant {
             await rollback(sender: sender, publisher: publisher, room: room)
             throw error
         }
+    }
+
+    /// Sets the backup codec's sender up like the primary one. It shares the primary sender's frame
+    /// metadata transformer: both take frames from one source. Installed before negotiation, so
+    /// every frame gets a trailer. No cryptor: backup codecs under E2EE are an existing gap.
+    @nonobjc @RTC
+    private static func configureBackupSender(of transceiver: LKRTCRtpTransceiver,
+                                              videoCodec: VideoCodec,
+                                              degradationPreference: LKRTCDegradationPreference,
+                                              track: LocalVideoTrack) throws
+    {
+        try transceiver.set(preferredVideoCodec: videoCodec)
+        transceiver.sender.set(degradationPreference: degradationPreference)
+        FrameTransformerInstaller.install(on: transceiver.sender, cryptor: nil, metadata: track.frameMetadataTransformer.read { $0 })
     }
 
     private func setAdditionalVideoSender(_ sender: RTCSender?, qualities: [Livekit_SubscribedQuality]?, for videoCodec: VideoCodec, on track: LocalVideoTrack) {
@@ -831,6 +848,10 @@ extension LocalParticipant {
                         populator.stream = streamName
                     }
 
+                    if let frameMetadata = videoPublishOptions.frameMetadata {
+                        populator.packetTrailerFeatures = frameMetadata.packetTrailerFeatures
+                    }
+
                     self.log("[publish] requesting add track to server: \(populator.width)x\(populator.height), \(populator.layers.count) layer(s)...")
                 }
             } else if let track = track as? LocalAudioTrack {
@@ -863,6 +884,18 @@ extension LocalParticipant {
             }
 
             guard let sendEncodings, let populatorFunc else { throw LiveKitError(.invalidState) }
+
+            // Video only, like JS: audio publish options have no frame metadata.
+            let frameMetadataOptions = (resolvedOptions as? VideoPublishOptions)?.frameMetadata.flatMap { $0.hasFeatures ? $0 : nil }
+
+            let e2eeManager = room.e2eeManager
+            let cryptorIdentity: Participant.Identity?
+            if let e2eeManager, e2eeManager.frameEncryptionType != .none {
+                guard let identity else { throw LiveKitError(.invalidState, message: "Participant identity is nil, can't encrypt the track") }
+                cryptorIdentity = identity
+            } else {
+                cryptorIdentity = nil
+            }
 
             // Plain value object, no libwebrtc proxy: nothing to wait on.
             let transInit = LKRTCRtpTransceiverInit()
@@ -902,6 +935,13 @@ extension LocalParticipant {
                             try transceiver.set(preferredVideoCodec: preferredCodec)
                         }
                     }
+
+                    // Installed before negotiation: no send stream exists yet, so nothing gets
+                    // recreated, and no frame goes out without its transformers.
+                    let metadata = frameMetadataOptions.flatMap { (track as? LocalVideoTrack)?.startFrameMetadata(options: $0) }
+                    let cryptor = cryptorIdentity.flatMap { e2eeManager?.makeCryptor(rtpSender: transceiver.sender, participantIdentity: $0) }
+                    FrameTransformerInstaller.install(on: transceiver.sender, cryptor: cryptor, metadata: metadata)
+
                     return RTCSender(transceiver.sender)
                 }
 
@@ -955,6 +995,10 @@ extension LocalParticipant {
 
             add(publication: publication)
 
+            if let cryptorIdentity, let sender = track._state.rtpSender {
+                e2eeManager?.bindCryptor(senderId: sender.senderId, to: publication, participantIdentity: cryptorIdentity)
+            }
+
             // Notify didPublish
             delegates.notify(label: { "localParticipant.didPublish \(publication)" }) {
                 $0.participant?(self, didPublishTrack: publication)
@@ -969,8 +1013,12 @@ extension LocalParticipant {
         } catch {
             log("[publish] failed \(track), error: \(error)", .error)
             if let sender = track._state.read({ $0.transport === publisher ? $0.rtpSender : nil }) {
+                room.e2eeManager?.discardCryptor(senderId: sender.senderId)
                 await rollback(sender: sender, publisher: publisher, room: room)
                 await track.set(transport: nil, rtpSender: nil)
+            }
+            if let track = track as? LocalVideoTrack {
+                await track.stopFrameMetadata()
             }
             // Stop track when publish fails
             try await track.stop()

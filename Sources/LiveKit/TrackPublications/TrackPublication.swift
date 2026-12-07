@@ -50,6 +50,24 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
 
     public var encryptionType: EncryptionType { _state.encryptionType }
 
+    /// The frame metadata the publisher declared it sends with this video track. Values this SDK
+    /// does not recognize are omitted. Objective-C callers can use ``frameMetadataFeatureNumbers``.
+    public var frameMetadataFeatures: [FrameMetadataFeature] {
+        (_state.latestInfo?.packetTrailerFeatures ?? []).compactMap(FrameMetadataFeature.init)
+    }
+
+    /// Objective-C accessor for ``frameMetadataFeatures``: each feature as its
+    /// ``FrameMetadataFeature`` raw value.
+    @objc(frameMetadataFeatures) public var frameMetadataFeatureNumbers: [NSNumber] {
+        frameMetadataFeatures.map { NSNumber(value: $0.rawValue) }
+    }
+
+    /// Whether the publisher declared any frame metadata, including features this SDK does not
+    /// recognize: their trailers still have to be stripped.
+    var declaresFrameMetadata: Bool {
+        !(_state.latestInfo?.packetTrailerFeatures.isEmpty ?? true)
+    }
+
     // MARK: - Internal
 
     let queue = DispatchQueue(label: "LiveKitSDK.publication", qos: .default)
@@ -175,6 +193,9 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         newValue?.add(delegate: self)
 
         _state.mutate { $0.track = newValue }
+
+        // An unsubscribed track's lookups return nil, rather than stale frames from its cache.
+        (oldValue as? RemoteVideoTrack)?.frameMetadataTransformer.mutate { $0 = nil }
 
         return oldValue
     }

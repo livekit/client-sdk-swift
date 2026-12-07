@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import CoreVideo
 import Foundation
 @testable import LiveKit
 import LiveKitFFI
@@ -125,5 +126,18 @@ public class LKObjCRoomHelper: NSObject {
             return string
         }
         return defaultValue
+    }
+
+    /// Captures one blank frame into a buffer track, which a publish needs to resolve its
+    /// dimensions. `BufferCapturer` can't be fed from Objective-C.
+    @objc(captureBlankFrameWithTrack:)
+    public static func captureBlankFrame(track: LocalVideoTrack) {
+        guard let capturer = track.capturer as? BufferCapturer else { return }
+        let dimensions = capturer.options.dimensions
+        var pixelBuffer: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, Int(dimensions.width), Int(dimensions.height),
+                            kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pixelBuffer)
+        guard let pixelBuffer else { return }
+        capturer.capture(pixelBuffer)
     }
 }

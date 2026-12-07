@@ -75,6 +75,10 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
         var enabled: Bool = true
         var frameCryptors = [CryptorKey: LKRTCFrameCryptor]()
         var trackPublications = [LKRTCFrameCryptor: TrackPublication]()
+        // Send cryptors installed before their publication exists, by sender ID, until bound.
+        var unboundCryptors = [String: LKRTCFrameCryptor]()
+        // The latest state each unbound cryptor reported, which has no publication to go to yet.
+        var unboundCryptorStates = [LKRTCFrameCryptor: LKRTCFrameCryptorState]()
         var dataCryptor: LKRTCDataPacketCryptor?
         var keyIndexGeneration: UInt64 = 0
     }
@@ -149,15 +153,17 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
 
     func install(frameCryptor: LKRTCFrameCryptor, for publication: TrackPublication, participantIdentity: Participant.Identity) {
         frameCryptor.delegate = delegateAdapter
-        _state.mutate {
-            $0.frameCryptors[[participantIdentity: publication.sid]] = frameCryptor
-            $0.trackPublications[frameCryptor] = publication
-            frameCryptor.enabled = $0.enabled
-            if publication is LocalTrackPublication {
-                let current = keyProvider.currentKeyIndexWithGeneration()
-                frameCryptor.keyIndex = current.index
-                Self.apply(current.index, generation: current.generation, to: &$0)
-            }
+        _state.mutate { register(frameCryptor, for: publication, participantIdentity: participantIdentity, in: &$0) }
+    }
+
+    private func register(_ frameCryptor: LKRTCFrameCryptor, for publication: TrackPublication, participantIdentity: Participant.Identity, in state: inout State) {
+        state.frameCryptors[[participantIdentity: publication.sid]] = frameCryptor
+        state.trackPublications[frameCryptor] = publication
+        frameCryptor.enabled = state.enabled
+        if publication is LocalTrackPublication {
+            let current = keyProvider.currentKeyIndexWithGeneration()
+            frameCryptor.keyIndex = current.index
+            Self.apply(current.index, generation: current.generation, to: &state)
         }
     }
 
@@ -217,60 +223,64 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
         }
     }
 
-    func addRtpSender(publication: LocalTrackPublication, participantIdentity: Participant.Identity) async {
-        guard publication.encryptionType != .none else {
-            log("encryptionType is .none, skipping creating frame cryptor...", .warning)
-            return
-        }
+    // MARK: - Cryptors for the publish and subscribe flows
 
-        guard let sender = publication.track?._state.rtpSender else {
-            log("sender is nil, skipping creating frame cryptor...", .warning)
-            return
-        }
+    // The publish and subscribe flows make cryptors and install them, with any frame metadata
+    // transformer, through FrameTransformerInstaller before media flows. Making doesn't install.
 
-        // The raw sender is `@RTC`-confined and `LKRTCFrameCryptor` is not `Sendable`, so build
-        // and install it entirely on the RTC executor.
-        await RTC.run {
-            guard let frameCryptor = LKRTCFrameCryptor(factory: RTC.peerConnectionFactory,
-                                                       rtpSender: sender.raw,
-                                                       participantId: participantIdentity.stringValue,
-                                                       algorithm: .aesGcm,
-                                                       keyProvider: keyProvider.rtcKeyProvider)
-            else {
-                log("frameCryptor is nil, skipping creating frame cryptor...", .warning)
-                return
+    /// Makes a send cryptor for a sender whose publication doesn't exist yet. It's enabled and keyed
+    /// straight away, since a disabled cryptor passes frames through unencrypted. Bind it with
+    /// ``bindCryptor(senderId:to:participantIdentity:)`` once the publication exists.
+    @nonobjc @RTC func makeCryptor(rtpSender: LKRTCRtpSender, participantIdentity: Participant.Identity) -> LKRTCFrameCryptor {
+        let frameCryptor = LKRTCFrameCryptor(uninstalledWithFactory: RTC.peerConnectionFactory,
+                                             rtpSender: rtpSender,
+                                             participantId: participantIdentity.stringValue,
+                                             algorithm: .aesGcm,
+                                             keyProvider: keyProvider.rtcKeyProvider)
+        frameCryptor.delegate = delegateAdapter
+        _state.mutate {
+            frameCryptor.enabled = $0.enabled
+            frameCryptor.keyIndex = keyProvider.currentKeyIndexWithGeneration().index
+            $0.unboundCryptors[rtpSender.senderId] = frameCryptor
+        }
+        return frameCryptor
+    }
+
+    /// Binds a cryptor from ``makeCryptor(rtpSender:participantIdentity:)`` to its publication, so
+    /// key changes, detach and state events reach it, and sends on the latest state it reported
+    /// while unbound. The native cryptor reports each state once, so that one would be lost.
+    func bindCryptor(senderId: String, to publication: LocalTrackPublication, participantIdentity: Participant.Identity) {
+        // One lock for binding and sending, so a state reported after it can't be delivered first.
+        _state.mutate {
+            guard let frameCryptor = $0.unboundCryptors.removeValue(forKey: senderId) else { return }
+            register(frameCryptor, for: publication, participantIdentity: participantIdentity, in: &$0)
+            if let state = $0.unboundCryptorStates.removeValue(forKey: frameCryptor) {
+                notify(state, of: publication)
             }
-
-            install(frameCryptor: frameCryptor, for: publication, participantIdentity: participantIdentity)
         }
     }
 
-    func addRtpReceiver(publication: RemoteTrackPublication, participantIdentity: Participant.Identity) async {
-        guard publication.encryptionType != .none else {
-            log("encryptionType is .none, skipping creating frame cryptor...", .warning)
-            return
+    /// Drops a cryptor from ``makeCryptor(rtpSender:participantIdentity:)`` whose publish failed.
+    func discardCryptor(senderId: String) {
+        _state.mutate {
+            guard let frameCryptor = $0.unboundCryptors.removeValue(forKey: senderId) else { return }
+            frameCryptor.delegate = nil
+            $0.unboundCryptorStates.removeValue(forKey: frameCryptor)
         }
+    }
 
-        guard let receiver = publication.track?._state.rtpReceiver else {
-            log("receiver is nil, skipping creating frame cryptor...", .warning)
-            return
-        }
-
-        // The raw receiver is `@RTC`-confined and `LKRTCFrameCryptor` is not `Sendable`, so build
-        // and install it entirely on the RTC executor.
-        await RTC.run {
-            guard let frameCryptor = LKRTCFrameCryptor(factory: RTC.peerConnectionFactory,
-                                                       rtpReceiver: receiver.raw,
-                                                       participantId: participantIdentity.stringValue,
-                                                       algorithm: .aesGcm,
-                                                       keyProvider: keyProvider.rtcKeyProvider)
-            else {
-                log("frameCryptor is nil, skipping creating frame cryptor...", .warning)
-                return
-            }
-
-            install(frameCryptor: frameCryptor, for: publication, participantIdentity: participantIdentity)
-        }
+    /// Makes a receive cryptor and binds it to its publication.
+    @nonobjc @RTC func makeCryptor(rtpReceiver: LKRTCRtpReceiver,
+                                   publication: RemoteTrackPublication,
+                                   participantIdentity: Participant.Identity) -> LKRTCFrameCryptor
+    {
+        let frameCryptor = LKRTCFrameCryptor(uninstalledWithFactory: RTC.peerConnectionFactory,
+                                             rtpReceiver: rtpReceiver,
+                                             participantId: participantIdentity.stringValue,
+                                             algorithm: .aesGcm,
+                                             keyProvider: keyProvider.rtcKeyProvider)
+        install(frameCryptor: frameCryptor, for: publication, participantIdentity: participantIdentity)
+        return frameCryptor
     }
 
     func addDataChannelCryptor() {
@@ -290,6 +300,11 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
             }
             $0.frameCryptors.removeAll()
             $0.trackPublications.removeAll()
+            for (_, frameCryptor) in $0.unboundCryptors {
+                frameCryptor.delegate = nil
+            }
+            $0.unboundCryptors.removeAll()
+            $0.unboundCryptorStates.removeAll()
             // The data cryptor is key-provider-scoped (not bound to a transport), and its users —
             // encrypted data payloads and the data-track subsystem — survive a full reconnect, so
             // keep it: nothing re-runs setup() until the next explicit connect.
@@ -304,18 +319,27 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
 
 extension E2EEManager {
     func frameCryptor(_ frameCryptor: LKRTCFrameCryptor, didStateChangeWithParticipantId participantId: String, with state: LKRTCFrameCryptorState) {
+        log("frameCryptor didStateChangeWithParticipantId \(participantId) with state \(state.rawValue)")
+
+        _state.mutate {
+            if let publication = $0.trackPublications[frameCryptor] {
+                notify(state, of: publication)
+            } else if $0.unboundCryptors.values.contains(frameCryptor) {
+                // A send cryptor whose publication doesn't exist yet: bindCryptor sends it on.
+                $0.unboundCryptorStates[frameCryptor] = state
+            } else {
+                log("publication is nil", .warning)
+            }
+        }
+    }
+
+    /// Called under `_state`'s lock: `notify` queues in call order, so states arrive in the order
+    /// the lock saw them, without running delegates under the lock.
+    private func notify(_ state: LKRTCFrameCryptorState, of publication: TrackPublication) {
         guard let room = _room else {
             log("room is nil", .warning)
             return
         }
-
-        guard let publication = _state.read({ $0.trackPublications[frameCryptor] }) else {
-            log("publication is nil", .warning)
-            return
-        }
-
-        log("frameCryptor didStateChangeWithParticipantId \(participantId) with state \(state.rawValue)")
-
         room.delegates.notify { delegate in
             delegate.room?(room, trackPublication: publication, didUpdateE2EEState: state.toLKType())
         }
@@ -323,19 +347,15 @@ extension E2EEManager {
 }
 
 extension E2EEManager: RoomDelegate {
-    public func room(_: Room, participant: LocalParticipant, didPublishTrack publication: LocalTrackPublication) {
-        guard let participantIdentity = participant.identity else { return }
-        requestContinuation.yield(.attach(publication, participantIdentity))
-    }
+    // Kept for API compatibility. Cryptors are now made and bound inside the publish and subscribe
+    // flows, before these callbacks run: one installed from here would replace a frame metadata
+    // transformer installed with it.
+    public func room(_: Room, participant _: LocalParticipant, didPublishTrack _: LocalTrackPublication) {}
+    public func room(_: Room, participant _: RemoteParticipant, didSubscribeTrack _: RemoteTrackPublication) {}
 
     public func room(_: Room, participant: LocalParticipant, didUnpublishTrack publication: LocalTrackPublication) {
         guard let participantIdentity = participant.identity else { return }
         requestContinuation.yield(.detach([participantIdentity: publication.sid]))
-    }
-
-    public func room(_: Room, participant: RemoteParticipant, didSubscribeTrack publication: RemoteTrackPublication) {
-        guard let participantIdentity = participant.identity else { return }
-        requestContinuation.yield(.attachRemote(publication, participantIdentity))
     }
 
     public func room(_: Room, participant: RemoteParticipant, didUnsubscribeTrack publication: RemoteTrackPublication) {

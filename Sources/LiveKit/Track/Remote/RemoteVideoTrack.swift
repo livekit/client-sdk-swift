@@ -18,6 +18,10 @@ internal import LiveKitWebRTC
 
 @objcMembers
 public class RemoteVideoTrack: Track, RemoteTrackProtocol, @unchecked Sendable {
+    // The receive transformer while subscribed, when the publisher declared frame metadata. Not a
+    // libwebrtc proxy: it synchronizes internally, so lookups don't hop to the RTC executor.
+    let frameMetadataTransformer = StateSync<LKRTCFrameMetadataTransformer?>(nil)
+
     init(name: String,
          source: Track.Source,
          track: RTCMediaTrack,
@@ -28,6 +32,25 @@ public class RemoteVideoTrack: Track, RemoteTrackProtocol, @unchecked Sendable {
                    source: source,
                    track: track,
                    reportStatistics: reportStatistics)
+    }
+
+    /// The frame metadata sent with the frame that has this RTP timestamp, if the publisher sends
+    /// frame metadata (see ``TrackPublication/frameMetadataFeatures``) and the frame is still among
+    /// the last 300 received.
+    ///
+    /// Call it from a ``VideoRenderer`` with the rendered frame's ``VideoFrame/rtpTimestamp``. The
+    /// entry stays cached, so any number of renderers can look up the same frame. By default the
+    /// timestamp is the publisher's capture time, but a publisher can supply its own values. Frame
+    /// IDs can repeat once when the subscriber switches simulcast layers.
+    ///
+    /// ```swift
+    /// func render(frame: VideoFrame) {
+    ///     guard let metadata = track.lookupFrameMetadata(rtpTimestamp: frame.rtpTimestamp) else { return }
+    ///     let latencyUs = UInt64(Date().timeIntervalSince1970 * 1_000_000) - metadata.userTimestampUs
+    /// }
+    /// ```
+    public func lookupFrameMetadata(rtpTimestamp: UInt32) -> FrameMetadata? {
+        frameMetadataTransformer.read { $0 }?.lookup(withRtpTimestamp: rtpTimestamp)?.toLKType()
     }
 }
 

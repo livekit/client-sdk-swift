@@ -139,8 +139,10 @@ class Utils: Loggable {
     /// path that omits a capability never enable the corresponding feature (e.g. compression).
     ///
     /// Advertised unconditionally: deflate-raw payloads are decompressed by the Rust data stream
-    /// layer, so support doesn't vary by platform or options.
-    static let advertisedClientCapabilities: [Livekit_ClientInfo_Capability] = [.capCompressionDeflateRaw]
+    /// layer, so support doesn't vary by platform or options. Packet trailers (frame metadata) are
+    /// stripped by the receive transformer installed for every video track that declares them;
+    /// without this capability the server strips them first, and lookups always return nil.
+    static let advertisedClientCapabilities: [Livekit_ClientInfo_Capability] = [.capCompressionDeflateRaw, .capPacketTrailer]
 
     /// Wire (protobuf enum) name for a capability. The query-param connection path advertises
     /// capabilities as a comma-separated list of these names, which the server maps back to the enum.

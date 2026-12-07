@@ -164,6 +164,10 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
             log("Transport is nil", .error)
         }
 
+        // Installed before the track starts: otherwise the first frames reach the decoder with
+        // their trailers still on, and the first lookups come back empty.
+        await installFrameTransformers(track: track, rtpReceiver: rtpReceiver, publication: publication, room: room)
+
         add(publication: publication)
 
         try await track.start()
@@ -173,6 +177,26 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         }
         room.delegates.notify(label: { "room.didSubscribe \(publication)" }) {
             $0.room?(room, participant: self, didSubscribeTrack: publication)
+        }
+    }
+
+    /// Installs the receive cryptor (with E2EE) and frame metadata transformer as one. Goes by the
+    /// raw declared features, so a trailer this build doesn't recognize is still stripped.
+    private func installFrameTransformers(track: Track, rtpReceiver: RTCReceiver, publication: RemoteTrackPublication, room: Room) async {
+        let e2eeManager = publication.encryptionType != .none ? room.e2eeManager : nil
+        let cryptorIdentity = e2eeManager != nil ? identity : nil
+        let videoTrack = publication.declaresFrameMetadata ? track as? RemoteVideoTrack : nil
+        guard cryptorIdentity != nil || videoTrack != nil else { return }
+        await RTC.run {
+            let metadata = videoTrack.map { videoTrack in
+                let transformer = LKRTCFrameMetadataTransformer(direction: .receive)
+                videoTrack.frameMetadataTransformer.mutate { $0 = transformer }
+                return transformer
+            }
+            let cryptor = cryptorIdentity.flatMap {
+                e2eeManager?.makeCryptor(rtpReceiver: rtpReceiver.raw, publication: publication, participantIdentity: $0)
+            }
+            FrameTransformerInstaller.install(on: rtpReceiver.raw, cryptor: cryptor, metadata: metadata)
         }
     }
 

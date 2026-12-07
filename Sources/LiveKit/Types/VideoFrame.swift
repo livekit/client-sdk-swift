@@ -177,6 +177,13 @@ public class VideoFrame: NSObject, @unchecked Sendable {
     /// The pixel data of the frame.
     public let buffer: VideoBuffer
 
+    /// Frame metadata to send with a captured frame, set by a ``VideoProcessor``. The SDK fills in
+    /// the defaults turned on in ``FrameMetadataPublishOptions`` after all processors.
+    ///
+    /// `nil` on received frames: subscribers read metadata with
+    /// ``RemoteVideoTrack/lookupFrameMetadata(rtpTimestamp:)``.
+    public let metadata: FrameMetadata?
+
     /// Creates a frame without an RTP timestamp, which is set to 0.
     public init(dimensions: Dimensions,
                 rotation: VideoRotation,
@@ -188,6 +195,23 @@ public class VideoFrame: NSObject, @unchecked Sendable {
         self.timeStampNs = timeStampNs
         rtpTimestamp = 0
         self.buffer = buffer
+        metadata = nil
+    }
+
+    /// Creates a frame carrying frame metadata, for a ``VideoProcessor`` to supply values.
+    public init(dimensions: Dimensions,
+                rotation: VideoRotation,
+                timeStampNs: Int64,
+                rtpTimestamp: UInt32 = 0,
+                buffer: VideoBuffer,
+                metadata: FrameMetadata?)
+    {
+        self.dimensions = dimensions
+        self.rotation = rotation
+        self.timeStampNs = timeStampNs
+        self.rtpTimestamp = rtpTimestamp
+        self.buffer = buffer
+        self.metadata = metadata
     }
 
     /// Creates a frame, carrying the RTP timestamp of the stream it belongs to.
@@ -202,6 +226,7 @@ public class VideoFrame: NSObject, @unchecked Sendable {
         self.timeStampNs = timeStampNs
         self.rtpTimestamp = rtpTimestamp
         self.buffer = buffer
+        metadata = nil
     }
 }
 
@@ -222,7 +247,8 @@ extension LKRTCVideoFrame: Loggable {
                           rotation: rotation.toLKType(),
                           timeStampNs: timeStampNs,
                           rtpTimestamp: UInt32(bitPattern: timeStamp),
-                          buffer: lkBuffer)
+                          buffer: lkBuffer,
+                          metadata: metadata?.toLKType())
     }
 }
 
@@ -233,7 +259,8 @@ extension VideoFrame {
 
         return LKRTCVideoFrame(buffer: buffer.toRTCType(),
                                rotation: rotation.toRTCType(),
-                               timeStampNs: timeStampNs)
+                               timeStampNs: timeStampNs,
+                               metadata: metadata?.toRTCType())
     }
 }
 

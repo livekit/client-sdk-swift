@@ -98,9 +98,44 @@ final class VideoEncoderAdapter: NSObject, LKRTCVideoEncoder, @unchecked Sendabl
         }
     }
 
+    /// Capture times of frames handed to the encoder, by RTP timestamp, so that encoded frames
+    /// report theirs: the frame metadata send transformer finds its values by capture time, and app
+    /// encoders don't set it. Entries stay after a lookup, for encoders that return more than one
+    /// output for an input, and the oldest leave past ``capacity``, for frames the encoder drops.
+    final class CaptureTimes: @unchecked Sendable {
+        static let capacity = 64
+
+        private struct State {
+            var captureTimesMs: [UInt32: Int64] = [:]
+            var order: [UInt32] = []
+        }
+
+        private let state = StateSync(State())
+
+        func record(captureTimeMs: Int64, rtpTimestamp: UInt32) {
+            state.mutate {
+                if $0.captureTimesMs.updateValue(captureTimeMs, forKey: rtpTimestamp) == nil {
+                    $0.order.append(rtpTimestamp)
+                }
+                if $0.order.count > Self.capacity {
+                    $0.captureTimesMs.removeValue(forKey: $0.order.removeFirst())
+                }
+            }
+        }
+
+        func captureTimeMs(rtpTimestamp: UInt32) -> Int64? {
+            state.read { $0.captureTimesMs[rtpTimestamp] }
+        }
+
+        func clear() {
+            state.mutate { $0 = State() }
+        }
+    }
+
     private let encoder: any VideoEncoder
     private let codec: VideoCodecInfo
     private let callbackBox = CallbackBox()
+    let captureTimes = CaptureTimes()
 
     init(encoder: any VideoEncoder, codec: VideoCodecInfo) {
         self.encoder = encoder
@@ -117,19 +152,24 @@ final class VideoEncoderAdapter: NSObject, LKRTCVideoEncoder, @unchecked Sendabl
         guard callbackBox.set(callback) else { return }
         let box = callbackBox
         let codec = codec
+        let captureTimes = captureTimes
         encoder.setCallback { frame in
             let (image, info) = frame.toRTCType(codec: codec)
+            // 0 when unknown, as before: the frame then goes out without frame metadata.
+            image.captureTimeMs = captureTimes.captureTimeMs(rtpTimestamp: frame.rtpTimestamp) ?? 0
             return box.invoke(image, info)
         }
     }
 
     func startEncode(with settings: LKRTCVideoEncoderSettings, numberOfCores: Int32) -> Int {
-        encoder.startEncode(with: VideoEncoderSettings(fromRTCType: settings),
-                            numberOfCores: Int(numberOfCores)).rawValue
+        captureTimes.clear()
+        return encoder.startEncode(with: VideoEncoderSettings(fromRTCType: settings),
+                                   numberOfCores: Int(numberOfCores)).rawValue
     }
 
     func release() -> Int {
         callbackBox.clear()
+        captureTimes.clear()
         return encoder.releaseEncoder().rawValue
     }
 
@@ -148,6 +188,9 @@ final class VideoEncoderAdapter: NSObject, LKRTCVideoEncoder, @unchecked Sendabl
             LKRTCFrameType(rawValue: $0.uintValue)
                 .flatMap { EncodedVideoFrame.FrameType(fromRTCType: $0) } ?? .delta
         }
+        // The same aligned capture time in ms that the VideoToolbox encoders report, so it matches
+        // the key the video source stored the frame's metadata under.
+        captureTimes.record(captureTimeMs: frame.timeStampNs / 1_000_000, rtpTimestamp: lkFrame.rtpTimestamp)
         return encoder.encode(lkFrame, frameTypes: types).rawValue
     }
 

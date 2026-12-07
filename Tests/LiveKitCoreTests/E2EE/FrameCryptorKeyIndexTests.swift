@@ -288,6 +288,51 @@ struct KeyIndexObserverTests {
         }
     }
 
+    /// A send cryptor is installed before its publication exists, and the native cryptor reports
+    /// each state once, so the latest state from before binding has to be sent on bind, ahead of
+    /// any later one.
+    @Test
+    func stateReportedBeforeBindingIsSentOnBind() async throws {
+        let room = Room()
+        let watcher = E2EEStateWatcher()
+        room.add(delegate: watcher)
+        let manager = E2EEManager(options: EncryptionOptions(keyProvider: Self.provider()))
+        manager.setup(room: room)
+        let identity = Participant.Identity(from: "local")
+        let publication = LocalTrackPublication(info: Livekit_TrackInfo.with { $0.sid = "TR_unbound" },
+                                                participant: room.localParticipant)
+
+        try await RTC.run {
+            let pc = try #require(RTC.peerConnectionFactory.peerConnection(with: .liveKitDefault(),
+                                                                           constraints: .defaultPCConstraints,
+                                                                           delegate: nil))
+            var created: [AnyObject] = []
+            defer {
+                manager.cleanUp()
+                nonisolated(unsafe) let pc = pc
+                nonisolated(unsafe) let objects = created
+                RTC.park {
+                    pc.close()
+                    _ = objects
+                }
+            }
+            let track = RTC.createAudioTrack(source: RTC.createAudioSource(nil))
+            created.append(track)
+            let sender = try #require(pc.add(track, streamIds: ["local"]))
+            created.append(sender)
+            let frameCryptor = manager.makeCryptor(rtpSender: sender, participantIdentity: identity)
+            created.append(frameCryptor)
+
+            manager.frameCryptor(frameCryptor, didStateChangeWithParticipantId: "local", with: .missingKey)
+            manager.frameCryptor(frameCryptor, didStateChangeWithParticipantId: "local", with: .ok)
+            manager.bindCryptor(senderId: sender.senderId, to: publication, participantIdentity: identity)
+            manager.frameCryptor(frameCryptor, didStateChangeWithParticipantId: "local", with: .encryptionFailed)
+        }
+
+        try await watcher.waitFor(.encryption_failed)
+        #expect(watcher.states == [.ok, .encryption_failed])
+    }
+
     /// One provider shared by several managers keeps one observer per manager, and a manager
     /// going away leaves the others registered.
     @Test

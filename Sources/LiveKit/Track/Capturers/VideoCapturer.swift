@@ -81,6 +81,10 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
         var isFrameProcessingBusy: Bool = false
         var repeatsLastFrameWhileIdle = false
         var lastCapture: LastCapture?
+        // Frame metadata: set while a track using this capturer is published with it.
+        var frameMetadataOptions: FrameMetadataPublishOptions?
+        weak var frameMetadataProvider: FrameMetadataProvider?
+        var nextFrameId: UInt32 = 1
     }
 
     struct LastCapture {
@@ -383,6 +387,7 @@ extension VideoCapturer {
         // Resolve real dimensions (apply frame rotation)
         set(dimensions: Dimensions(width: rtcFrame.width, height: rtcFrame.height).apply(rotation: rtcFrame.rotation))
 
+        rtcFrame = stampFrameMetadata(rtcFrame: rtcFrame, frame: lkFrame)
         delegate?.capturer(capturer, didCapture: rtcFrame)
 
         if rendererDelegates.isDelegatesNotEmpty {

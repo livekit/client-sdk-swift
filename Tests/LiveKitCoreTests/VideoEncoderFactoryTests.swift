@@ -146,6 +146,60 @@ struct VideoEncoderFactoryTests {
         #expect(factory.encoder.lastFrameTypes == [.key, .delta, .delta])
     }
 
+    // MARK: - Capture time
+
+    /// Encodes frames with these RTP timestamps and capture times, then returns the capture time
+    /// each encoded frame with `deliveredRtpTimestamps` reports to WebRTC.
+    func reportedCaptureTimes(encoding frames: [(rtpTimestamp: UInt32, timeStampNs: Int64)],
+                              delivering deliveredRtpTimestamps: [UInt32]) throws -> [Int64]
+    {
+        let factory = FakeFactory([h264])
+        let encoder = try #require(VideoEncoderFactoryAdapter(factory: factory, supportedCodecs: [h264]).createEncoder(h264.toRTCType()))
+        let reported = StateSync([Int64]())
+        encoder.setCallback { image, _ in reported.mutate { $0.append(image.captureTimeMs) }; return true }
+
+        for frame in frames {
+            let rtcFrame = try makeRTCFrame()
+            let timed = LKRTCVideoFrame(buffer: rtcFrame.buffer, rotation: ._0, timeStampNs: frame.timeStampNs)
+            timed.timeStamp = Int32(bitPattern: frame.rtpTimestamp)
+            _ = encoder.encode(timed, codecSpecificInfo: nil, frameTypes: [3])
+        }
+        for rtpTimestamp in deliveredRtpTimestamps {
+            let encoded = EncodedVideoFrame(data: Data([0, 0, 0, 1, 0x65]),
+                                            dimensions: Dimensions(width: 16, height: 16),
+                                            rtpTimestamp: rtpTimestamp,
+                                            frameType: .key)
+            _ = factory.encoder.callback?(encoded)
+        }
+        return reported.read { $0 }
+    }
+
+    /// The frame metadata send transformer finds its values by capture time, which app encoders
+    /// don't set, so the adapter has to.
+    @Test func encodedFramesReportTheCaptureTimeOfTheirInput() throws {
+        let reported = try reportedCaptureTimes(encoding: [(90000, 5_000_000_000), (93000, 5_033_000_000)],
+                                                delivering: [93000, 90000, 90000])
+        // In ms, like the VideoToolbox encoders; a second output for the same input still finds it.
+        #expect(reported == [5033, 5000, 5000])
+    }
+
+    @Test func unknownRtpTimestampReportsNoCaptureTime() throws {
+        let reported = try reportedCaptureTimes(encoding: [(90000, 5_000_000_000)], delivering: [12345])
+        #expect(reported == [0])
+    }
+
+    /// Frames the encoder drops never come back, so their entries leave by capacity.
+    @Test func oldestCaptureTimesAreEvictedPastTheCap() throws {
+        let capacity = VideoEncoderAdapter.CaptureTimes.capacity
+        // Frame n has RTP timestamp n and capture time n ms.
+        let frames: [(rtpTimestamp: UInt32, timeStampNs: Int64)] = (1 ... capacity + 1).map { n in
+            let timeStampNs = Int64(n) * 1_000_000
+            return (rtpTimestamp: UInt32(n), timeStampNs: timeStampNs)
+        }
+        let reported = try reportedCaptureTimes(encoding: frames, delivering: [1, 2, UInt32(capacity + 1)])
+        #expect(reported == [0, 2, Int64(capacity + 1)])
+    }
+
     @Test func callbackIsAttachedOnceAndDroppedAfterRelease() throws {
         let factory = FakeFactory([h264])
         let encoder = try #require(VideoEncoderFactoryAdapter(factory: factory, supportedCodecs: [h264]).createEncoder(h264.toRTCType()))
