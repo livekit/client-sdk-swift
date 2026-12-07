@@ -49,11 +49,18 @@ extension Room {
 
     // MARK: - Public
 
-    // prepareConnection should be called as soon as the page is loaded, in order
-    // to speed up the connection attempt.
-    //
-    // With LiveKit Cloud, it will also determine the best edge data center for
-    // the current client to connect to if a token is provided.
+    /// Prepares a later ``connect(url:token:connectOptions:roomOptions:)`` to `url`, to shorten it. Call it as soon as
+    /// the URL is known, for example when the screen that connects appears.
+    ///
+    /// It opens the network connection that the signal connection of the next `connect` to the same server uses, if
+    /// that `connect` comes within 30 seconds. This part is best effort: when it fails, or nothing uses it in time,
+    /// `connect` opens its own connection and nothing is reported.
+    ///
+    /// With LiveKit Cloud and a `token`, it also finds the best region for this client, and prepares the connection to
+    /// that region.
+    ///
+    /// - Throws: ``LiveKitError`` when the room is not disconnected or `url` is not valid, and when the LiveKit Cloud
+    ///   region lookup fails.
     public func prepareConnection(url providedUrlString: String, token: String? = nil) async throws {
         // Must be in disconnected state.
         guard _state.connectionState == .disconnected else {
@@ -74,7 +81,7 @@ extension Room {
             }
 
             guard let regionManager = await regionManager(for: providedUrl) else {
-                WebSocket.prepare(url: providedUrl)
+                WebSocket.prepare(url: providedUrl.toSocketUrl())
                 return
             }
 
@@ -83,10 +90,10 @@ extension Room {
             if let bestRegion = try await regionManager.resolveBest(token: token) {
                 _state.mutate { $0.preparedRegion = bestRegion }
                 log("Preparing connection to region \(bestRegion.url)")
-                WebSocket.prepare(url: bestRegion.url)
+                WebSocket.prepare(url: bestRegion.url.toSocketUrl())
             }
         } else {
-            WebSocket.prepare(url: providedUrl)
+            WebSocket.prepare(url: providedUrl.toSocketUrl())
         }
     }
 

@@ -19,8 +19,17 @@ import Network
 
 /// A connection opened ahead of a socket, for the next socket to the same endpoint to take.
 struct PreparedConnection {
+    let id: UUID
     let endpoint: String
     let connection: NWConnection
+    /// `CLOCK_MONOTONIC` nanoseconds, which count while the device sleeps, after which no socket takes it.
+    var expiry: UInt64
+}
+
+/// The upgrade request got no byte of a response before the connection ended: the server or a middlebox dropped a
+/// prepared connection, and a new one can send the request again. `cause` is the error a fresh connection reports.
+struct UpgradeUnanswered: Error {
+    let cause: any Error
 }
 
 // ponytail: one slot for the whole process, the latest prepare wins; key it by endpoint if apps prepare several hosts at once.
@@ -32,59 +41,70 @@ extension WebSocket {
     static let preparedLifetime: TimeInterval = 30
 
     /// Opens the TCP (and TLS) connection that the next socket to `url`'s scheme, host and port takes, so that its
-    /// open skips those handshakes. Replaces, and cancels, an earlier one. Cancelled when it fails, or after
-    /// `lifetime` if no socket takes it. Does not block.
+    /// open skips those handshakes. Replaces, and cancels, an earlier one. Cancelled when it fails, when the server
+    /// asks for a client certificate, or after `lifetime` if no socket takes it. Does not block.
+    ///
+    /// - Parameter url: The URL the socket opens, its scheme included: `ws` or `wss`.
     @discardableResult
     static func prepare(url: URL, lifetime: TimeInterval = preparedLifetime) -> NWConnection? {
         guard let endpoint = endpoint(of: url) else { return nil }
-        let connection = NWConnection(to: .url(url), using: makeParameters(url: url, timeoutInterval: .defaultSocketConnect))
+        let id = UUID()
+        // A socket's client certificate depends on its whole URL, which is not known yet: such a connection is not reused.
+        let parameters = makeParameters(url: url, timeoutInterval: .defaultSocketConnect,
+                                        onClientCertificateRequest: { discardPrepared(id) })
+        let connection = NWConnection(to: .url(url), using: parameters)
+        let entry = PreparedConnection(id: id, endpoint: endpoint, connection: connection,
+                                       expiry: monotonicNow() + UInt64(lifetime * 1_000_000_000))
         let replaced = preparedConnection.mutate { prepared in
-            defer { prepared = PreparedConnection(endpoint: endpoint, connection: connection) }
+            defer { prepared = entry }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .failed, .waiting: discardPrepared(id)
+                default: break
+                }
+            }
+            connection.start(queue: queue)
             return prepared?.connection
         }
         if let replaced { cancel(replaced) }
-        connection.stateUpdateHandler = { [weak connection] state in
-            switch state {
-            case .failed, .waiting: connection.map(discardPrepared)
-            default: break
-            }
-        }
-        connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + lifetime) { [weak connection] in
-            connection.map(discardPrepared)
-        }
+        queue.asyncAfter(wallDeadline: .now() + lifetime) { discardPrepared(id) }
         return connection
     }
 
-    /// Takes the prepared connection when it goes where `url` does: a ready one is the caller's to use and cancel,
-    /// one still opening is cancelled.
+    /// Takes the prepared connection when it goes where `url` does: a ready, unexpired one is the caller's to use and
+    /// cancel; one still opening, or expired, is cancelled.
     static func takePrepared(for url: URL) -> NWConnection? {
         guard let endpoint = endpoint(of: url),
-              let connection = preparedConnection.mutate({ prepared -> NWConnection? in
-                  guard let taken = prepared, taken.endpoint == endpoint else { return nil }
+              let taken = preparedConnection.mutate({ prepared -> PreparedConnection? in
+                  guard let entry = prepared, entry.endpoint == endpoint else { return nil }
                   prepared = nil
-                  return taken.connection
+                  return entry
               })
         else { return nil }
-        guard connection.state == .ready else {
-            cancel(connection)
+        guard monotonicNow() < taken.expiry, taken.connection.state == .ready else {
+            cancel(taken.connection)
             return nil
         }
-        return connection
+        return taken.connection
     }
 
-    private static func discardPrepared(_ connection: NWConnection) {
-        let isPrepared = preparedConnection.mutate { prepared in
-            guard prepared?.connection === connection else { return false }
+    private static func discardPrepared(_ id: UUID) {
+        let discarded = preparedConnection.mutate { prepared -> NWConnection? in
+            guard let entry = prepared, entry.id == id else { return nil }
             prepared = nil
-            return true
+            return entry.connection
         }
-        if isPrepared { cancel(connection) }
+        if let discarded { cancel(discarded) }
     }
 
+    private static func monotonicNow() -> UInt64 {
+        clock_gettime_nsec_np(CLOCK_MONOTONIC)
+    }
+
+    /// The scheme as the socket uses it, the host, and the port the scheme implies when the URL names none.
     private static func endpoint(of url: URL) -> String? {
         guard let host = url.host?.lowercased(), let scheme = url.scheme?.lowercased() else { return nil }
-        let isSecure = ["wss", "https"].contains(scheme)
-        return "\(isSecure ? "tls" : "tcp")://\(host):\(url.port ?? (isSecure ? 443 : 80))"
+        let port = url.port ?? (["wss", "https"].contains(scheme) ? 443 : 80)
+        return "\(scheme)://\(host):\(port)"
     }
 }

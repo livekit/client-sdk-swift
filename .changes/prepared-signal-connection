@@ -1,1 +1,0 @@
-patch type="changed" "prepareConnection now opens the TCP and TLS connection that the next connect to the same server uses"

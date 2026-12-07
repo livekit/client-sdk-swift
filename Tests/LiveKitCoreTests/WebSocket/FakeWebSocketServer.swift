@@ -15,7 +15,6 @@
  */
 
 import CryptoKit
-import Darwin
 import Foundation
 @testable import LiveKit
 import Network
@@ -62,6 +61,9 @@ final class FakeWebSocketServer: Sendable {
         case upgradeOnly
         /// Read the TLS ClientHello record without completing the handshake.
         case tlsClientHello
+        /// Read the first connection's upgrade request, then drop that connection unanswered after `after` seconds, with
+        /// a reset if `reset`. Later connections are answered as `idle` if `thenAnswers`, else as `blackhole`.
+        case dropFirstUpgrade(after: TimeInterval = 0, reset: Bool = false, thenAnswers: Bool = true)
     }
 
     let behavior: Behavior
@@ -172,6 +174,10 @@ final class FakeWebSocketServer: Sendable {
                 $0.append((allLines.first ?? "", Array(lines)))
                 return index
             }
+            if case let .dropFirstUpgrade(after, reset, thenAnswers) = behavior, index == 0 || !thenAnswers {
+                if index == 0 { Self.queue.asyncAfter(deadline: .now() + after) { [self] in cancel(connection, force: reset) } }
+                return
+            }
             let key = lines
                 .first { $0.lowercased().hasPrefix("sec-websocket-key:") }
                 .map { $0.dropFirst("sec-websocket-key:".count).trimmingCharacters(in: .whitespaces) } ?? ""
@@ -203,7 +209,7 @@ final class FakeWebSocketServer: Sendable {
             switch behavior {
             case .blackhole, .tlsClientHello, .reject, .upgradeResponse, .upgradeResponses, .upgradeOnly:
                 break
-            case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose:
+            case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose, .dropFirstUpgrade:
                 answerClose(connection, buffered: Data())
             case .stalledReadThenClose:
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [served] _, _, _, _ in
@@ -287,7 +293,7 @@ final class FakeWebSocketServer: Sendable {
     private func goAway(_ connection: NWConnection) {
         switch behavior {
         case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose, .blackhole, .tlsClientHello, .reject,
-             .upgradeResponse, .upgradeResponses, .stalledReadThenClose, .upgradeOnly:
+             .upgradeResponse, .upgradeResponses, .stalledReadThenClose, .upgradeOnly, .dropFirstUpgrade:
             break
         case let .frames(bytes, _):
             connection.send(content: bytes, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [self] _ in
@@ -350,34 +356,6 @@ extension FakeWebSocketServer {
         }
         guard claimed else { return }
         if force { connection.forceCancel() } else { connection.cancel() }
-    }
-
-    static func unusedTCPPort() throws -> UInt16 {
-        let automaticStart = try #require(try ["first", "last", "hifirst", "hilast"].map { name in
-            var value: Int32 = 0
-            var size = MemoryLayout.size(ofValue: value)
-            try #require(sysctlbyname("net.inet.ip.portrange.\(name)", &value, &size, nil, 0) == 0)
-            return value
-        }.min())
-        try #require(automaticStart > 1024 && automaticStart <= UInt16.max)
-        let descriptor = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
-        try #require(descriptor >= 0)
-        defer { Darwin.close(descriptor) }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        for port in (UInt16(1024) ..< UInt16(automaticStart)).shuffled() {
-            address.sin_port = port.bigEndian
-            let bound = withUnsafePointer(to: &address) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                }
-            }
-            if bound == 0 { return port }
-            try #require(errno == EADDRINUSE)
-        }
-        return try #require(nil as UInt16?, "No unused destination outside automatic source-port ranges")
     }
 
     private func customResponse(index: Int, accept: String) -> Data? {
