@@ -194,6 +194,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
             state.dataTracks = []
             return tracks
         }
+        _room?.dataTracks?.retireRemoteTracks(dataTracks)
         guard _notify, let room = _room else { return }
         // `info` crosses the FFI boundary; read it outside the state lock above.
         for sid in dataTracks.map(\.info.sid) {

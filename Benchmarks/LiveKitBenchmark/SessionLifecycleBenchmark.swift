@@ -40,8 +40,8 @@ import LiveKit
 //   disconnect_ms              `room.disconnect()` on the publisher, call to return.
 //
 // Variants mirror BM-CONN so a run can be compared across transport modes:
-//   BM-SESSION-001: Dual PeerConnection (default)
-//   BM-SESSION-002: Single PeerConnection
+//   BM-SESSION-001: Dual PeerConnection
+//   BM-SESSION-002: Single PeerConnection (default)
 
 private let mConnect: BenchmarkMetric = .custom("connect_ms", polarity: .prefersSmaller, useScalingFactor: false)
 private let mPeerVisible: BenchmarkMetric = .custom("peer_visible_ms", polarity: .prefersSmaller, useScalingFactor: false)

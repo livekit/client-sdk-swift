@@ -25,7 +25,7 @@ import LiveKit
 // data channel phases via the shared `Tracing` spans.
 //
 // Variants:
-// - BM-CONN-001: Dual PeerConnection, subscriber-primary (default)
+// - BM-CONN-001: Dual PeerConnection, subscriber-primary
 // - BM-CONN-003: Single PeerConnection
 
 private let dWs: BenchmarkMetric = .custom("D_WS_MS", polarity: .prefersSmaller, useScalingFactor: false)
@@ -38,7 +38,7 @@ private let dIceDtls: BenchmarkMetric = .custom("D_ICE_DTLS_MS", polarity: .pref
 // private let dDc: BenchmarkMetric = .custom("D_DC_MS", polarity: .prefersSmaller, useScalingFactor: false)
 
 let connectionBenchmarks: @Sendable () -> Void = {
-    // BM-CONN-001: Dual PeerConnection, subscriber-primary (default)
+    // BM-CONN-001: Dual PeerConnection, subscriber-primary
     Benchmark(
         "BM-CONN-001-DualPC-SubscriberPrimary",
         configuration: .init(
@@ -55,7 +55,9 @@ let connectionBenchmarks: @Sendable () -> Void = {
         let tokenGen = TokenGenerator(apiKey: config.apiKey, apiSecret: config.apiSecret)
 
         for _ in benchmark.scaledIterations {
-            let room = Room()
+            // Explicit: single PC is the default now, so a bare `Room()` here would measure it
+            // and duplicate BM-CONN-003 rather than the dual-PC baseline this case exists for.
+            let room = Room(roomOptions: RoomOptions(singlePeerConnection: false))
             let roomName = "benchmark-conn-001-\(UUID().uuidString.prefix(8))"
             let token = tokenGen.generate(roomName: roomName, identity: "bench-sender")
 

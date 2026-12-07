@@ -314,17 +314,25 @@ extension Room {
         // connect, full reconnect, region failover) times itself from scratch. See
         // `Transport.set(connectionSetupTime:)`.
         let connectStartedAt = ProcessInfo.processInfo.systemUptime
-        var singlePC = _state.roomOptions.singlePeerConnection
+
+        // Honours what this session negotiated, not just the option. Against a server with no
+        // `/rtc/v1` the first attempt falls back to the legacy path and records that; asking for
+        // single PC again on a full reconnect would rebuild the v1 join URL for a server that
+        // cannot answer it, and the fallback does not fire a second time because the reconnect
+        // skips the validation that raises `serviceNotFound`. `quickReconnectSequence` reads the
+        // same flag, so both reconnect paths follow one rule.
+        let mayUseV1 = await !signalClient.useV0SignalPath
+        var singlePC = _state.roomOptions.singlePeerConnection && mayUseV1
 
         // Built before the socket opens so its offer rides along with the JOIN request, removing
         // the offer→answer round trip from the connect path. It is serialized ahead of the
         // handshake rather than overlapped with it — the offer has to be in the JOIN URL.
         //
-        // Skipped once the signal client knows this server only speaks v0: the peer connection
-        // and its three data channels would be built and immediately discarded on every
-        // full-reconnect and region-failover attempt. `quickReconnectSequence` gates the same way.
-        let mayBundleOffer = await !signalClient.useV0SignalPath
-        var earlyPublisher: EarlyPublisher? = if singlePC, mayBundleOffer {
+        // `singlePC` already accounts for a server that only speaks v0, so there is nothing to
+        // bundle an offer into there: the peer connection and its three data channels would be
+        // built and immediately discarded on every full-reconnect and region-failover attempt.
+        // `quickReconnectSequence` gates the same way.
+        var earlyPublisher: EarlyPublisher? = if singlePC {
             try await EarlyPublisher.make(room: self,
                                           rtcConfiguration: makeRTCConfiguration(connectResponse: nil))
         } else {
@@ -423,20 +431,35 @@ extension Room {
             throw LiveKitError(.invalidState)
         }
 
-        guard _state.transport != nil else {
-            log("[Connect] Transport is nil", .error)
-            throw LiveKitError(.invalidState)
-        }
-
-        guard _state.isReconnectingWithMode == nil else {
-            log("[Connect] Reconnect already in progress...", .warning)
-            throw LiveKitError(.invalidState)
-        }
-
+        // Recheck and mark atomically so concurrent callers cannot start competing reconnects.
+        var rejection: (message: String, level: LogLevel)?
         _state.mutate {
+            if $0.connectionState != .connected {
+                rejection = ("[Connect] Must be called with connected state", .error)
+            } else if $0.transport == nil {
+                rejection = ("[Connect] Transport is nil", .error)
+            } else if $0.isReconnectingWithMode != nil {
+                rejection = ("[Connect] Reconnect already in progress...", .warning)
+            }
+            guard rejection == nil else { return }
+
             // Mark as Re-connecting internally
             $0.isReconnectingWithMode = .quick
-            $0.nextReconnectMode = nextReconnectMode
+            // An explicit mode from the caller wins; otherwise keep whatever a server
+            // `LeaveRequest` has already requested.
+            //
+            // `didReceiveLeave` sets `.full` and *then* tears down signalling, and that
+            // teardown is what schedules this call (with no mode). Assigning
+            // unconditionally therefore erased the server's instruction every time,
+            // downgrading a requested full reconnect to a resume — which the server
+            // rejects, since the participant it refers to is already gone.
+            if let nextReconnectMode {
+                $0.nextReconnectMode = nextReconnectMode
+            }
+        }
+        if let rejection {
+            log(rejection.message, rejection.level)
+            throw LiveKitError(.invalidState)
         }
 
         // quick connect sequence, does not update connection state
@@ -517,6 +540,7 @@ extension Room {
                     throw LiveKitError(.onlyForCloud)
                 }
 
+                await regionManager.resetAttempts()
                 finalUrl = try await connectWithCloudRegionFailover(regionManager: regionManager,
                                                                     initialUrl: connectedUrl,
                                                                     initialRegion: nil,
@@ -550,8 +574,8 @@ extension Room {
 
                 self.log("[Connect] Starting retry attempt \(currentAttempt)/\(totalAttempts) with mode: \(currentMode)")
 
-                // Try full reconnect for the final attempt
-                if totalAttempts == currentAttempt, self._state.nextReconnectMode == nil {
+                // Only the first of several attempts resumes
+                if currentAttempt > 1 || totalAttempts == currentAttempt, self._state.nextReconnectMode == nil {
                     self._state.mutate { $0.nextReconnectMode = .full }
                 }
 
