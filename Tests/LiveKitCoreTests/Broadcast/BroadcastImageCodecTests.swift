@@ -42,7 +42,7 @@ struct BroadcastImageCodecTests {
         #expect(CVPixelBufferGetHeight(decodedBuffer) == height)
     }
 
-    @Test func decodeNonImageData() throws {
+    @Test func decodeNonImageData() {
         let nonImageData = Data(repeating: 0xFA, count: 1024)
         let metadata = BroadcastImageCodec.Metadata(width: 100, height: 100)
         #expect(throws: BroadcastImageCodec.Error.decodingFailed) {
@@ -50,7 +50,7 @@ struct BroadcastImageCodecTests {
         }
     }
 
-    @Test func decodeEmpty() throws {
+    @Test func decodeEmpty() {
         let metadata = BroadcastImageCodec.Metadata(width: 100, height: 100)
         #expect(throws: BroadcastImageCodec.Error.decodingFailed) {
             try codec.decode(Data(), with: metadata)

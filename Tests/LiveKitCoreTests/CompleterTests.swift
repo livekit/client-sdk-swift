@@ -304,7 +304,7 @@ struct CompleterMapActorTests {
     }
 
     /// A completer handed out before the rejecting reset fails with its error, whether its wait came first or comes later.
-    @Test func resetRejectingNewSettlesCompletersAlreadyHandedOut() async throws {
+    @Test func resetRejectingNewSettlesCompletersAlreadyHandedOut() async {
         let map = CompleterMapActor<Void>(label: "reject-handed-out", defaultTimeout: 5)
         let handedOut = await map.completer(for: "handed-out")
         let waiting = await map.completer(for: "waiting")
