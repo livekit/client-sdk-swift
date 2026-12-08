@@ -226,7 +226,6 @@ actor NativeRoomDriver {
         if receiveTransient(update.event, room: room) { return }
         guard update.revision > snapshot.revision else { return }
         snapshot.revision = update.revision
-        var mediaChanged = false
         switch update.event {
         case let .connectionStateChanged(state): snapshot.connection = state
         case let .disconnected(reason):
@@ -244,13 +243,10 @@ actor NativeRoomDriver {
             snapshot.publications.removeAll { $0.participantIdentity == identity }
         case let .trackPublished(publication), let .trackMuted(publication), let .trackUnmuted(publication),
              let .localTrackPublished(publication, _), let .trackSubscribed(publication, _), let .trackUnsubscribed(publication, _):
-            mediaChanged = true
             snapshot.updatePublication(publication)
         case let .trackUnpublished(publication):
-            mediaChanged = true
             snapshot.publications.removeAll { $0.sid == publication.publication.sid() }
         case let .localTrackRepublished(previous, publication, _):
-            mediaChanged = true
             snapshot.updatePublication(publication, replacing: previous)
         case let .activeSpeakersChanged(speakers):
             updateSpeakers(speakers, in: &snapshot, room: room)
@@ -270,7 +266,14 @@ actor NativeRoomDriver {
         if case let .localTrackRepublished(previous, association, _) = update.event {
             await room.localParticipant.replaceNativePublication(previous: previous, association: association, session: native)
         }
-        await room.applyNativeSnapshot(snapshot, restoreMedia: mediaChanged)
+        await room.applyNativeSnapshot(snapshot)
+        switch update.event {
+        case let .trackSubscribed(publication, track):
+            await room.applyNativeSubscription(publication, track: track, session: native)
+        case let .trackUnsubscribed(publication, track):
+            await room.applyNativeSubscription(publication, track: nil, removing: track, session: native)
+        default: break
+        }
     }
 
     private func updateSpeakers(_ speakers: [FfiParticipant], in snapshot: inout NativeRoomState, room: Room) {

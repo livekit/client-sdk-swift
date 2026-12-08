@@ -140,10 +140,15 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     }
 
     @discardableResult
-    override func set(track newValue: Track?) async -> Track? {
+    override func set(track newValue: Track?) -> Track? {
+        set(track: newValue, notifyUnsubscribe: true)
+    }
+
+    @discardableResult
+    func set(track newValue: Track?, notifyUnsubscribe: Bool) -> Track? {
         log("RemoteTrackPublication set track: \(String(describing: newValue))")
 
-        let oldValue = await super.set(track: newValue)
+        let oldValue = super.set(track: newValue)
         if newValue != oldValue {
             // always suspend adaptiveStream timer first
             _asTimer.cancel()
@@ -174,7 +179,7 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
                              notify: false)
             }
 
-            if oldValue != nil, newValue == nil,
+            if notifyUnsubscribe, oldValue != nil, newValue == nil,
                let participant = participant as? RemoteParticipant,
                let room = participant._room
             {

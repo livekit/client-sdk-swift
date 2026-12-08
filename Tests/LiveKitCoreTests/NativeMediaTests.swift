@@ -92,6 +92,120 @@ extension NativeRoomTests {
         return (publication, source)
     }
 
+    @Test func invalidDecodedFrameDoesNotStopDelivery() {
+        let track = RemoteVideoTrack(name: "decode", source: .camera, track: nil, reportStatistics: false)
+        let valid = NativeVideoFrame(format: .bgra, data: Data(repeating: 128, count: 16), width: 2, height: 2, stride: 8, timestampUs: 1, rotation: 0)
+        var malformed = valid
+        malformed.data = Data([0])
+        track.receiveNativeFrame(malformed)
+        #expect(track.videoFrame == nil)
+        track.receiveNativeFrame(valid)
+        #expect(track.videoFrame?.timeStampNs == 1000)
+    }
+
+    @Test func unpublishCommitsEvenWhenSourceCleanupThrows() async throws {
+        let room = Room(roomOptions: RoomOptions(stopLocalTrackOnUnpublish: true))
+        let closing = FfiRoom()
+        do {
+            try await room.connect(url: url, token: token("sender", room: "cleanup-\(UUID())"))
+            let (publication, source) = try await publishAudio(room, microphone: false)
+            let owned = try #require(source)
+            let audio = try #require(publication.track as? LocalAudioTrack)
+            // Deterministically present the cleanup path with a closed source after a real core unpublish.
+            let closed = try await closing.createAudioTrack(name: "closed", channels: 1)
+            try await closing.disconnect()
+            audio.nativeAudio.mutate { $0 = closed }
+            await #expect(throws: LiveKitError.self) { try await room.localParticipant.unpublish(publication: publication) }
+            #expect(room.localParticipant.trackPublications[publication.sid] == nil)
+            #expect(publication.track == nil && audio.publishState == .unpublished && audio.nativePublication.copy() == nil)
+            try await owned.release()
+            await room.disconnect()
+        } catch {
+            try? await closing.disconnect()
+            await room.disconnect()
+            throw error
+        }
+    }
+
+    @Test func delayedUnsubscribeUsesTheEventTrack() async throws {
+        let sender = Room()
+        let core = FfiRoom()
+        let projection = Room()
+        let name = "queued-subscription-\(UUID())"
+        do {
+            try await sender.connect(url: url, token: token("sender", room: name))
+            _ = try await publishAudio(sender, microphone: false)
+            let snapshot = try await core.connect(url: url, token: token("receiver", room: name), options: defaultRoomOptions())
+            projection.nativeRoom.mutate { $0 = core }
+            let initial = NativeRoomState(snapshot)
+            await projection.applyNativeSnapshot(initial)
+            let publication = try #require(projection.remoteParticipants.values.first?.audioTracks.first as? RemoteTrackPublication)
+            let handle = try #require(publication.nativeAssociation)
+            try await eventually { handle.publication.observation().track != nil }
+            let old = try #require(handle.publication.observation().track)
+            await projection.applyNativeSubscription(handle, track: old, session: core)
+            let oldWrapper = try #require(publication.track)
+
+            try await core.setPublicationSubscribed(publication: handle, subscribed: false)
+            try await Task.sleep(nanoseconds: 500_000_000) // The SFU negotiates removal asynchronously.
+            try await core.setPublicationSubscribed(publication: handle, subscribed: true)
+            try await eventually { handle.publication.observation().track?.sameInstance(other: old) == false }
+            let current = try #require(handle.publication.observation().track)
+            // Core has advanced. The projection still holds the old wrapper and its cancelled sink.
+            await projection.applyNativeSubscription(handle, track: nil, removing: old, session: core)
+            #expect(publication.track == nil)
+            await projection.applyNativeSubscription(handle, track: current, session: core)
+            let replacement = try #require(publication.track)
+            #expect(replacement !== oldWrapper)
+            await projection.applyNativeSubscription(handle, track: nil, removing: old, session: core)
+            #expect(publication.track === replacement)
+            try await core.disconnect()
+            await sender.disconnect()
+        } catch {
+            try? await core.disconnect()
+            await sender.disconnect()
+            throw error
+        }
+    }
+
+    @Test func sameSidPublicationOrdersRetirementBeforeReplacement() async throws {
+        let sender = Room()
+        do {
+            try await sender.connect(url: url, token: token("sender", room: "callback-order-\(UUID())"))
+            let (first, _) = try await publishAudio(sender, microphone: false)
+            let (second, _) = try await publishAudio(sender, microphone: false)
+            let info = try #require(sender.localParticipant._state.copy())
+            let firstInfo = try NativeTrackPublication(#require(first.nativeAssociation))
+            var secondInfo = try NativeTrackPublication(#require(second.nativeAssociation))
+            // The server normally assigns distinct SIDs. Replay the two real core instances under a reused SID.
+            secondInfo.values.sid = firstInfo.sid
+            let watcher = ReplacementWatcher()
+            let projection = Room(delegate: watcher)
+            let remote = RemoteParticipant(info: info, publications: [firstInfo], room: projection, connectionState: .connecting)
+            let original = try #require(remote.audioTracks.first as? RemoteTrackPublication)
+            original.set(track: RemoteAudioTrack(name: "old", source: .microphone, track: nil, reportStatistics: false))
+            await remote.retirePublications(absentFrom: [secondInfo], identity: info.identity)
+            remote.set(info: info, publications: [secondInfo], connectionState: .connected)
+            try await eventually { watcher.events.copy().count == 3 }
+            #expect(watcher.events.copy() == ["unsubscribe", "unpublish", "publish"])
+            #expect(remote.trackPublications[original.sid] !== original)
+            #expect(original.track == nil)
+            try await sender.localParticipant.unpublish(publication: second)
+            try await sender.localParticipant.unpublish(publication: first)
+            await sender.disconnect()
+        } catch {
+            await sender.disconnect()
+            throw error
+        }
+    }
+
+    private final class ReplacementWatcher: NSObject, RoomDelegate, Sendable {
+        let events = StateSync<[String]>([])
+        func room(_: Room, participant _: RemoteParticipant, didUnsubscribeTrack _: RemoteTrackPublication) { events.mutate { $0.append("unsubscribe") } }
+        func room(_: Room, participant _: RemoteParticipant, didUnpublishTrack _: RemoteTrackPublication) { events.mutate { $0.append("unpublish") } }
+        func room(_: Room, participant _: RemoteParticipant, didPublishTrack _: RemoteTrackPublication) { events.mutate { $0.append("publish") } }
+    }
+
     @Test func replaceRetiredPublicationKeepsReusableSource() async throws {
         let room = Room()
         do {
@@ -105,6 +219,8 @@ extension NativeRoomTests {
             var options = defaultTrackPublishOptions()
             options.source = .microphone
             let current = try await source.publish(options: options)
+            await room.localParticipant.replaceNativePublication(previous: old.sid.stringValue, association: current, session: FfiRoom())
+            #expect(old.track === track && room.localParticipant.trackPublications[old.sid] === old)
             await room.localParticipant.replaceNativePublication(previous: old.sid.stringValue, association: current, session: session)
             let replacement = try #require(room.localParticipant.audioTracks.first as? LocalTrackPublication)
             #expect(replacement !== old)

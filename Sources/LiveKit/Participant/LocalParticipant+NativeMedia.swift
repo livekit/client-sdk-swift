@@ -24,16 +24,21 @@ extension LocalParticipant {
               let old = trackPublications[sid] as? LocalTrackPublication, let track = old.track,
               old.nativeAssociation?.publication.observation().terminal == true else { return }
         let replacement = LocalTrackPublication(info: NativeTrackPublication(association), participant: self)
-        await old.set(track: nil)
-        await replacement.set(track: track)
-        guard room.nativeRoom.copy() === session, _localState.mutate({ state in
-            guard state.trackPublications[sid] === old else { return false }
-            state.trackPublications.removeValue(forKey: sid)
-            state.trackPublications[replacement.sid] = replacement
-            return true
-        }) else { return }
-        track.nativePublication.mutate { $0 = association }
-        track._state.mutate { $0.sid = replacement.sid }
+        let installed = room.nativeRoom.read { current in
+            guard current === session else { return false }
+            return _localState.mutate { state in
+                guard state.trackPublications[sid] === old, old.track === track,
+                      state.trackPublications[replacement.sid].map({ $0 === old }) ?? true else { return false }
+                old.set(track: nil)
+                replacement.set(track: track)
+                track.nativePublication.mutate { $0 = association }
+                track._state.mutate { $0.sid = replacement.sid }
+                state.trackPublications.removeValue(forKey: sid)
+                state.trackPublications[replacement.sid] = replacement
+                return true
+            }
+        }
+        guard installed else { return }
         delegates.notify { $0.participant?(self, didPublishTrack: replacement) }
         room.delegates.notify { $0.room?(room, participant: self, didPublishTrack: replacement) }
     }
@@ -76,7 +81,7 @@ extension LocalParticipant {
                 $0.publishState = .published
                 $0.lastPublishOptions = options
             }
-            await publication.set(track: audio)
+            publication.set(track: audio)
             guard room.nativeRoom.copy() === session else { throw CancellationError() }
             await audio.set(reportStatistics: audio._state.reportStatistics)
             add(publication: publication)
@@ -118,7 +123,7 @@ extension LocalParticipant {
                 let info = NativeTrackPublication(native)
                 let publication = LocalTrackPublication(info: info, participant: self)
                 track._state.mutate { $0.nativeRoom = session; $0.sid = Track.Sid(from: info.sid); $0.publishState = .published; $0.lastPublishOptions = options; $0.dimensions = dimensions }
-                await publication.set(track: track)
+                publication.set(track: track)
                 guard room.nativeRoom.copy() === session else { throw CancellationError() }
                 await track.set(reportStatistics: track._state.reportStatistics)
                 add(publication: publication)

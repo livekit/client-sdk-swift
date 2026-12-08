@@ -69,15 +69,15 @@ public class RemoteAudioTrack: Track, RemoteTrackProtocol, AudioTrackProtocol, @
         mediaTrack?.park { ($0 as? LKRTCAudioTrack)?.remove(adapter) }
     }
 
-    private let nativeFrames = StateSync<AnyTaskCancellable?>(nil)
+    private let nativeFrames = StateSync<(task: AnyTaskCancellable, stream: NativeAudioFrames)?>(nil)
 
     func receiveNativeAudio(_ frames: NativeAudioFrames) {
         let adapter = _adapter
         nativeFrames.mutate {
-            $0 = Task {
+            let task = Task {
                 do {
                     try await withTaskCancellationHandler {
-                        while !Task.isCancelled, let frame = try await frames.next() {
+                        while !Task.isCancelled, let frame = try await frames.next(), !Task.isCancelled {
                             guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(frame.sampleRate), channels: frame.numChannels, interleaved: true),
                                   let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frame.samplesPerChannel),
                                   let data = buffer.int16ChannelData?[0] else { continue }
@@ -93,13 +93,20 @@ public class RemoteAudioTrack: Track, RemoteTrackProtocol, AudioTrackProtocol, @
                 } catch {
                     if !Task.isCancelled { adapter.log("Native audio sink ended: \(error)") }
                 }
-            }.cancellable()
+            }
+            $0 = (task.cancellable(), frames)
         }
     }
 
     override func stopCapture() async throws {
         cancelStatisticsTimer()
-        nativeFrames.mutate { $0 = nil }
+        let reader = nativeFrames.mutate { value in
+            defer { value = nil }
+            return value
+        }
+        reader?.task.cancel()
+        if let stream = reader?.stream { await Task.detached { stream.cancel() }.value }
+        nativeSubscriptionTrack.mutate { $0 = nil }
     }
 
     public func add(audioRenderer: AudioRenderer) {

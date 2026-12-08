@@ -125,14 +125,14 @@ struct NativeRoomMappingTests {
     }
 
     @Test
-    func publicationReplacementPreservesLocalAttachmentAndSettings() async {
+    func publicationReplacementPreservesLocalAttachmentAndSettings() {
         let room = Room()
         var info = NativeTrackPublication(sid: "TR_a", participantIdentity: "a", name: "before", kind: .video,
                                           source: .camera, isMuted: false, simulcasted: true, width: 640, height: 480,
                                           mimeType: "video/VP8", encryptionType: .none)
         let publication = TrackPublication(info: info, participant: room.localParticipant)
         let track = Track(name: "track", kind: .video, source: .camera, track: nil, reportStatistics: false)
-        await publication.set(track: track)
+        publication.set(track: track)
         let settings = TrackSettings(enabled: true, videoQuality: .high, preferredFPS: 24)
         publication._localState.mutate {
             $0.trackSettings = settings

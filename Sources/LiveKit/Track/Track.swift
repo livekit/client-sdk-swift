@@ -91,6 +91,7 @@ public class Track: NSObject, @unchecked Sendable, Loggable {
     let delegates = MulticastDelegate<TrackDelegate>(label: "TrackDelegate")
 
     let mediaTrack: RTCMediaTrack?
+    let nativeSubscriptionTrack = StateSync<FfiTrack?>(nil)
     let nativePublication = StateSync<FfiPublication?>(nil)
 
     struct State {

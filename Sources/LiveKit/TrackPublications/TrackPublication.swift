@@ -147,7 +147,7 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
     }
 
     @discardableResult
-    func set(track newValue: Track?) async -> Track? {
+    func set(track newValue: Track?) -> Track? {
         // keep ref to old value
         let oldValue = track
         // continue only if updated

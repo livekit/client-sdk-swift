@@ -64,27 +64,15 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
     override func set(info: LiveKitFFI.ParticipantInfo, publications: [NativeTrackPublication], connectionState: ConnectionState) {
         super.set(info: info, publications: publications, connectionState: connectionState)
 
-        var validTrackPublications = [Track.Sid: RemoteTrackPublication]()
-        var newTrackPublications = [Track.Sid: RemoteTrackPublication]()
-        var replacedPublications = [RemoteTrackPublication]()
-
+        var newTrackPublications = [RemoteTrackPublication]()
         for trackInfo in publications where trackInfo.participantIdentity == info.identity {
-            let trackSid = Track.Sid(from: trackInfo.sid)
-            var publication = _localState.trackPublications[trackSid] as? RemoteTrackPublication
-            if let retired = publication, retired.nativeAssociation?.publication.observation().terminal == true,
-               trackInfo.association?.publication.observation().terminal == false
-            {
-                replacedPublications.append(retired)
-                publication = nil
-            }
-            if publication == nil {
-                publication = RemoteTrackPublication(info: trackInfo, participant: self)
-                newTrackPublications[trackSid] = publication
-                add(publication: publication!)
+            if let publication = trackPublications[Track.Sid(from: trackInfo.sid)] as? RemoteTrackPublication {
+                publication.updateFromInfo(info: trackInfo)
             } else {
-                publication!.updateFromInfo(info: trackInfo)
+                let publication = RemoteTrackPublication(info: trackInfo, participant: self)
+                add(publication: publication)
+                newTrackPublications.append(publication)
             }
-            validTrackPublications[trackSid] = publication!
         }
 
         guard let room = _room else {
@@ -93,7 +81,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         }
 
         if case .connected = connectionState {
-            for publication in newTrackPublications.values {
+            for publication in newTrackPublications {
                 delegates.notify(label: { "participant.didPublish \(publication)" }) {
                     $0.participant?(self, didPublishTrack: publication)
                 }
@@ -102,18 +90,21 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
                 }
             }
         }
+    }
 
-        let unpublishRemoteTrackPublications = _localState.trackPublications.values
-            .filter { validTrackPublications[$0.sid] == nil }
-            .compactMap { $0 as? RemoteTrackPublication }
-
-        for unpublishRemoteTrackPublication in unpublishRemoteTrackPublications + replacedPublications {
-            Task.detached {
-                do {
-                    try await self.unpublish(publication: unpublishRemoteTrackPublication)
-                } catch {
-                    self.log("Failed to unpublish with error: \(error)")
-                }
+    /// The ordered room driver awaits retirement before installing a same-SID replacement.
+    func retirePublications(absentFrom publications: [NativeTrackPublication], identity: String) async {
+        let incoming = Dictionary(publications.filter { $0.participantIdentity == identity }.map { ($0.sid, $0) },
+                                  uniquingKeysWith: { _, latest in latest })
+        for case let old as RemoteTrackPublication in trackPublications.values {
+            if let next = incoming[old.sid.stringValue] {
+                guard let previous = old.nativeAssociation, let replacement = next.association,
+                      !previous.publication.sameInstance(other: replacement.publication) else { continue }
+            }
+            do {
+                try await unpublish(publication: old)
+            } catch {
+                log("Failed to retire remote publication: \(error)", .error)
             }
         }
     }
@@ -162,32 +153,27 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         }
 
         // Remove the publication
-        _localState.mutate {
-            if $0.trackPublications[publication.sid] === publication { $0.trackPublications.removeValue(forKey: publication.sid) }
-        }
+        guard _localState.mutate({ state in
+            guard state.trackPublications[publication.sid] === publication else { return false }
+            state.trackPublications.removeValue(forKey: publication.sid)
+            return true
+        }) else { return }
 
         // Continue if the publication has a track
         guard let track = publication.track else {
             return await _notifyUnpublish()
         }
 
-        if publication.nativeAssociation?.publication.observation().terminal == true {
+        if publication.nativeAssociation != nil {
             try await track.stopCapture()
             track.cancelStatisticsTimer()
             track.set(trackState: .stopped)
+            track.nativePublication.mutate { $0 = nil }
         } else {
             try await track.stop()
         }
 
-        if _notify {
-            // Notify unsubscribe
-            delegates.notify(label: { "participant.didUnsubscribe \(publication)" }) {
-                $0.participant?(self, didUnsubscribeTrack: publication)
-            }
-            room.delegates.notify(label: { "room.didUnsubscribe \(publication)" }) {
-                $0.room?(room, participant: self, didUnsubscribeTrack: publication)
-            }
-        }
+        publication.set(track: nil, notifyUnsubscribe: _notify)
 
         await _notifyUnpublish()
     }

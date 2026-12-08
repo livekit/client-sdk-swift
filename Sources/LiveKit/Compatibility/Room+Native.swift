@@ -75,6 +75,10 @@ extension Room {
             let participant = existing ?? _state.mutate {
                 $0.updateRemoteParticipant(info: info, publications: snapshot.publications, room: self)
             }
+            if existing != nil {
+                await participant.retirePublications(absentFrom: snapshot.publications, identity: info.identity)
+                guard nativeRoom.copy() === native else { return }
+            }
             applyNativeParticipant(info, to: participant, publications: snapshot.publications)
             if existing == nil, connectionState == .connected {
                 delegates.notify { $0.room?(self, participantDidConnect: participant) }
@@ -144,56 +148,66 @@ extension Room {
     func applyNativeMedia(_ snapshot: NativeRoomState) async {
         guard let session = nativeRoom.copy() else { return }
         for info in snapshot.publications {
-            guard let participant = remoteParticipants[Participant.Identity(from: info.participantIdentity)],
-                  let publication = participant.trackPublications[Track.Sid(from: info.sid)] as? RemoteTrackPublication else { continue }
-            var attaching: Track?
-            do {
-                guard let handle = publication.nativeAssociation else { continue }
-                let kind = handle.publication.observation().track?.observation().values.kind
-                if kind == .audio {
-                    guard publication.track == nil else { continue }
-                    let track = RemoteAudioTrack(name: info.name, source: publication.source, track: nil, reportStatistics: _state.roomOptions.reportRemoteTrackStatistics)
-                    attaching = track
-                    track._state.mutate { $0.nativeRoom = session }
-                    track.nativePublication.mutate { $0 = handle }
-                    try await track.receiveNativeAudio(session.audioFrames(publication: handle, channels: 1, capacity: 8))
-                    await finishNativeSubscription(track, publication: publication, participant: participant, session: session)
-                } else if kind == .video {
-                    guard publication.track == nil else { continue }
-                    let track = RemoteVideoTrack(name: info.name, source: publication.source, track: nil, reportStatistics: _state.roomOptions.reportRemoteTrackStatistics)
-                    attaching = track
-                    track._state.mutate { $0.nativeRoom = session }
-                    track.nativePublication.mutate { $0 = handle }
-                    try await track.receiveNativeVideo(session.videoFrames(publication: handle, capacity: 2))
-                    await finishNativeSubscription(track, publication: publication, participant: participant, session: session)
-                } else if let track = publication.track {
-                    try await track.stopCapture()
-                    await publication.set(track: nil)
-                }
-            } catch {
-                await discardNativeAttachment(attaching)
-                log("Native publication projection failed: \(error)", .warning)
+            guard let handle = info.association else { continue }
+            await applyNativeSubscription(handle, track: handle.publication.observation().track, session: session)
+        }
+    }
+
+    func applyNativeSubscription(_ handle: FfiPublication, track expected: FfiTrack?, removing: FfiTrack? = nil, session: FfiRoom) async {
+        guard nativeRoom.copy() === session,
+              let participant = remoteParticipants[Participant.Identity(from: handle.participant.identity())],
+              let publication = participant.trackPublications[Track.Sid(from: handle.publication.sid())] as? RemoteTrackPublication,
+              publication.nativeAssociation?.publication.sameInstance(other: handle.publication) == true else { return }
+        if let expected, handle.publication.observation().track?.sameInstance(other: expected) != true { return }
+        if let old = publication.track {
+            let attached = old.nativeSubscriptionTrack.copy()
+            if let removing, attached?.sameInstance(other: removing) != true { return }
+            if let expected, attached?.sameInstance(other: expected) == true { return }
+            try? await old.stopCapture()
+            old.set(trackState: .stopped)
+            old.nativePublication.mutate { $0 = nil }
+            publication.set(track: nil)
+        }
+        guard let expected else { return }
+        do {
+            let report = _state.roomOptions.reportRemoteTrackStatistics
+            guard let track = try await attachNativeFrames(to: expected, publication: publication, handle: handle, session: session, report: report) else { return }
+            track._state.mutate { $0.nativeRoom = session }
+            track.nativePublication.mutate { $0 = handle }
+            track.nativeSubscriptionTrack.mutate { $0 = expected }
+            await track.set(reportStatistics: report)
+            guard nativeRoom.copy() === session, participant.trackPublications[publication.sid] === publication,
+                  publication.track == nil, handle.publication.observation().track?.sameInstance(other: expected) == true
+            else {
+                try? await track.stopCapture()
+                return
             }
+            publication.set(track: track)
+            track.set(trackState: .started)
+            participant.delegates.notify { $0.participant?(participant, didSubscribeTrack: publication) }
+            delegates.notify { $0.room?(self, participant: participant, didSubscribeTrack: publication) }
+        } catch {
+            log("Native subscription \(publication.sid) could not attach: \(error)", .warning)
         }
     }
 
-    private func discardNativeAttachment(_ track: Track?) async {
-        guard let track else { return }
-        try? await track.stopCapture()
-        track.nativePublication.mutate { $0 = nil }
-    }
-
-    private func finishNativeSubscription(_ track: Track, publication: RemoteTrackPublication,
-                                          participant: RemoteParticipant, session: FfiRoom) async
+    private func attachNativeFrames(to expected: FfiTrack, publication: RemoteTrackPublication, handle: FfiPublication,
+                                    session: FfiRoom, report: Bool) async throws -> Track?
     {
-        await track.set(reportStatistics: track._state.reportStatistics)
-        guard nativeRoom.copy() === session, publication.track == nil else {
-            await discardNativeAttachment(track)
-            return
+        switch expected.observation().values.kind {
+        case .audio:
+            let frames = try await session.audioFrames(publication: handle, channels: 1, capacity: 8)
+            guard frames.matchesTrack(track: expected) else { frames.cancel(); return nil }
+            let audio = RemoteAudioTrack(name: publication.name, source: publication.source, track: nil, reportStatistics: report)
+            audio.receiveNativeAudio(frames)
+            return audio
+        case .video:
+            let frames = try await session.videoFrames(publication: handle, capacity: 2)
+            guard frames.matchesTrack(track: expected) else { frames.cancel(); return nil }
+            let video = RemoteVideoTrack(name: publication.name, source: publication.source, track: nil, reportStatistics: report)
+            video.receiveNativeVideo(frames)
+            return video
+        @unknown default: return nil
         }
-        await publication.set(track: track)
-        track.set(trackState: .started)
-        participant.delegates.notify { $0.participant?(participant, didSubscribeTrack: publication) }
-        delegates.notify { $0.room?(self, participant: participant, didSubscribeTrack: publication) }
     }
 }

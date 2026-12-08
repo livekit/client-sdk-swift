@@ -84,27 +84,22 @@ public class LocalParticipant: Participant, @unchecked Sendable {
 
         if let native = publication.nativeAssociation {
             do { try await room.requireNativeRoom().unpublish(publication: native) } catch { throw LiveKitError.mappingNative(error) }
-            publication.track?.cancelStatisticsTimer()
-            if stopTrack, room._state.roomOptions.stopLocalTrackOnUnpublish, let audio = publication.track as? LocalAudioTrack {
-                do { try await audio.nativeAudio.copy()?.release() } catch { throw LiveKitError.mappingNative(error) }
-                audio.nativeAudio.mutate { $0 = nil }
-            }
-            if stopTrack, room._state.roomOptions.stopLocalTrackOnUnpublish, let video = publication.track as? LocalVideoTrack {
-                video.nativeCapture.mutate { $0 = nil }
-                do { try await video.nativeVideo.copy()?.release() } catch { throw LiveKitError.mappingNative(error) }
-                video.nativeVideo.mutate { $0 = nil }
-                try await video.stop()
-            }
-            publication.track?.nativePublication.mutate { $0 = nil }
-            publication.track?._state.mutate {
+            guard _localState.mutate({ state in
+                guard state.trackPublications[publication.sid] === publication else { return false }
+                state.trackPublications.removeValue(forKey: publication.sid)
+                return true
+            }) else { return }
+            let track = publication.set(track: nil)
+            track?.cancelStatisticsTimer()
+            let stop = stopTrack && room._state.roomOptions.stopLocalTrackOnUnpublish
+            let cleanupError = stop ? await releaseNativeSource(of: track) : nil
+            track?._state.mutate {
                 $0.publishState = .unpublished
-                if stopTrack, room._state.roomOptions.stopLocalTrackOnUnpublish { $0.trackState = .stopped }
+                if stop { $0.trackState = .stopped }
             }
-            _localState.mutate {
-                if $0.trackPublications[publication.sid] === publication { $0.trackPublications.removeValue(forKey: publication.sid) }
-            }
-            await publication.set(track: nil)
+            track?.nativePublication.mutate { $0 = nil }
             await _notifyDidUnpublish()
+            if let cleanupError { throw LiveKitError.mappingNative(cleanupError) }
             return
         }
 
@@ -124,6 +119,21 @@ public class LocalParticipant: Participant, @unchecked Sendable {
         try await track.onUnpublish()
 
         await _notifyDidUnpublish()
+    }
+
+    private func releaseNativeSource(of track: Track?) async -> Error? {
+        var cleanupError: Error?
+        if let audio = track as? LocalAudioTrack {
+            do { try await audio.nativeAudio.copy()?.release() } catch { cleanupError = error }
+            audio.nativeAudio.mutate { $0 = nil }
+        }
+        if let video = track as? LocalVideoTrack {
+            video.nativeCapture.mutate { $0 = nil }
+            do { try await video.nativeVideo.copy()?.release() } catch { cleanupError = error }
+            video.nativeVideo.mutate { $0 = nil }
+            do { try await video.stop() } catch { cleanupError = cleanupError ?? error }
+        }
+        return cleanupError
     }
 
     /// Publish data to the other participants in the room
