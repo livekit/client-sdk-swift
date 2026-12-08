@@ -160,25 +160,33 @@ private func waitUntil(_ milestone: String, timeout: TimeInterval = 10, _ condit
     }
 }
 
-private struct UnexpectedCodec: Error, CustomStringConvertible {
-    let mimeType: String?
-    var description: String { "Expected video/VP8, received \(mimeType ?? "no codec")" }
+private struct CodecCheckFailed: Error, CustomStringConvertible {
+    let description: String
 }
 
-/// Fails unless every track `room` is subscribed to arrives as VP8. The publish options only ask
-/// for the codec, so this reads the one that was negotiated from the inbound statistics, which
-/// takes the second until the track's first report.
-private func requireVP8(in room: Room) async throws {
+/// Fails unless `room` is subscribed to exactly `count` tracks and each arrives as VP8. The
+/// publish options only ask for the codec, so this reads the one that was negotiated from the
+/// inbound statistics, which takes the second until the track's first report.
+private func requireVP8(in room: Room, tracks count: Int) async throws {
     let tracks = room.remoteParticipants.values.flatMap(\.trackPublications.values).compactMap(\.track)
+    guard tracks.count == count else {
+        throw CodecCheckFailed(description: "Expected \(count) subscribed tracks, found \(tracks.count)")
+    }
     for track in tracks {
         await track.set(reportStatistics: true)
     }
     for track in tracks {
-        try await waitUntil("inbound_statistics") { track.statistics?.inboundRtpStream.first?.codecId != nil }
+        var mimeType: String?
+        try await waitUntil("inbound_statistics") {
+            guard let statistics = track.statistics,
+                  let codecId = statistics.inboundRtpStream.first?.codecId else { return false }
+            mimeType = statistics.codec.first { $0.id == codecId }?.mimeType
+            return true
+        }
         await track.set(reportStatistics: false)
-        let codecId = track.statistics?.inboundRtpStream.first?.codecId
-        let mimeType = track.statistics?.codec.first { $0.id == codecId }?.mimeType
-        guard mimeType?.lowercased() == "video/vp8" else { throw UnexpectedCodec(mimeType: mimeType) }
+        guard mimeType?.lowercased() == "video/vp8" else {
+            throw CodecCheckFailed(description: "Expected video/VP8, received \(mimeType ?? "no codec")")
+        }
     }
 }
 
@@ -219,15 +227,17 @@ private func measureSubscribedTracks(_ benchmark: Benchmark,
         _ = try await observer.allFrames.wait()
         // Inside the window, so that a wrong codec leaves no sample. Its second of frames is
         // also what brings the decoder's frame pool to its working size.
-        try await requireVP8(in: subscriber)
+        try await requireVP8(in: subscriber, tracks: publisherCount)
         benchmark.stopMeasurement()
     }
 }
 
 /// Brings a track to the subscriber and takes it away again, `memoryCycleCount` times inside the
-/// window. `remove` returns once the subscriber no longer has the track.
+/// window. The first cycle checks the codec, and so does the last one when every cycle negotiates
+/// a new publication.
 private func measureCycles<Added>(_ benchmark: Benchmark,
                                   subscriber: Room,
+                                  verifyingLastCycle: Bool = false,
                                   add: () async throws -> Added,
                                   remove: (Added) async throws -> Void) async throws
 {
@@ -239,7 +249,7 @@ private func measureCycles<Added>(_ benchmark: Benchmark,
 
         let added = try await add()
         _ = try await observer.allFrames.wait()
-        if verifyingCodec { try await requireVP8(in: subscriber) }
+        if verifyingCodec { try await requireVP8(in: subscriber, tracks: 1) }
         try await remove(added)
     }
 
@@ -249,8 +259,8 @@ private func measureCycles<Added>(_ benchmark: Benchmark,
     try await cycle()
 
     benchmark.startMeasurement()
-    for _ in 0 ..< memoryCycleCount {
-        try await cycle()
+    for index in 1 ... memoryCycleCount {
+        try await cycle(verifyingCodec: verifyingLastCycle && index == memoryCycleCount)
     }
     try await Task.sleep(nanoseconds: settle)
     benchmark.stopMeasurement()
@@ -271,7 +281,7 @@ private func measureSubscribeCycles(_ benchmark: Benchmark, _ context: MemoryCon
             try await publication.set(subscribed: true)
         } remove: {
             try await publication.set(subscribed: false)
-            // Nothing reports that the SFU has unsubscribed, and it drops a subscribe that arrives with the unsubscribe.
+            // Pacing: the SFU drops a subscribe that arrives together with the unsubscribe.
             try await Task.sleep(nanoseconds: 500_000_000)
         }
     }
@@ -293,7 +303,7 @@ private func measurePublishCycles(_ benchmark: Benchmark, _ context: MemoryConte
         try await context.connect(publisher, identity: "bench-pub", autoSubscribe: false)
         try await context.connect(subscriber, identity: "bench-sub")
 
-        try await measureCycles(benchmark, subscriber: subscriber) {
+        try await measureCycles(benchmark, subscriber: subscriber, verifyingLastCycle: true) {
             try await publisher.localParticipant.publish(videoTrack: track, options: memoryPublishOptions)
         } remove: { publication in
             try await publisher.localParticipant.unpublish(publication: publication)
@@ -330,7 +340,7 @@ private func runSubscriberSession(_ context: MemoryContext) async throws -> () -
     try await withCleanup(subscriber.disconnect) {
         try await context.connect(subscriber, identity: "bench-sub")
         _ = try await observer.allFrames.wait()
-        try await requireVP8(in: subscriber)
+        try await requireVP8(in: subscriber, tracks: 1)
     }
     return { [weak subscriber] in subscriber == nil }
 }
