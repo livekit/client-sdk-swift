@@ -20,7 +20,7 @@ jobs:
   benchmark:
     name: Benchmark
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       LK_BENCHMARK: 1
       LIVEKIT_URL: ${{ inputs.target != 'local' && secrets.BENCHMARK_URL || '' }}
