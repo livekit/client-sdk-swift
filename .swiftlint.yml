@@ -32,6 +32,13 @@ custom_rules:
     included:
       - "Tests/LiveKitCoreTests/.*\\.swift"
       - "Tests/LiveKitAudioTests/.*\\.swift"
+  guard_test_support_import:
+    name: "Guard LiveKitTestSupport Import"
+    regex: "(?<!#if canImport\\(LiveKitTestSupport\\)\\n)^(@testable )?import LiveKitTestSupport"
+    message: "Wrap in #if canImport(LiveKitTestSupport): LKTestHost compiles the support sources into its test targets, so the module does not exist there."
+    severity: error
+    included:
+      - "Tests/.*\\.swift"
   no_manual_task_management:
     name: "No Manual Task Management"
     regex: "(let|var)\\s+\\w+\\s*:\\s*Task<Void,"
