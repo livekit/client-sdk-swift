@@ -220,15 +220,27 @@ struct WebSocketPreparedTests {
         case .closed:
             try await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 5).close()
         case .timedOut:
-            _ = try? await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 1)
+            let error = try await #require(throws: LiveKitError.self) {
+                _ = try await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 1)
+            }
+            #expect(error.type == .timedOut)
         case .cancelled:
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { _ = try? await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 5) }
-                try? await poll(timeout: 5, for: "the socket to wait on the first read") {
+            let error = try await withThrowingTaskGroup(of: LiveKitError?.self) { group in
+                group.addTask {
+                    do {
+                        _ = try await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 5)
+                        return nil
+                    } catch {
+                        return error as? LiveKitError
+                    }
+                }
+                try await poll(timeout: 5, for: "the socket to wait on the first read") {
                     if case .continued = read.copy() { true } else { false }
                 }
                 group.cancelAll()
+                return try await group.next() ?? nil
             }
+            #expect(error?.type == .cancelled)
         }
         try await poll(timeout: 5, for: "the connection to be released") { connection.value == nil }
         withExtendedLifetime(read) {}
@@ -280,7 +292,7 @@ struct WebSocketPreparedTests {
         for _ in 0 ..< 10 {
             await Self.overlapPrepareAndTake(url)
         }
-        // A new connection ready means Network.framework has worked through those 500 before the next test.
+        // Then one new prepared connection to the same server becomes ready.
         _ = try await Self.prepared(url)
     }
 
@@ -358,7 +370,6 @@ private extension WebSocketPreparedTests {
     }
 }
 
-private final class WeakConnection: @unchecked Sendable {
+private struct WeakConnection: Sendable {
     weak var value: NWConnection?
-    init(value: NWConnection) { self.value = value }
 }
