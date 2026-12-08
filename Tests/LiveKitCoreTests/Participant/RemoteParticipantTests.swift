@@ -51,7 +51,7 @@ struct RemoteParticipantTests {
             let inactive = try #require(rooms[0].remoteParticipants.values.first)
             try await forgetActive(inactive, in: rooms[0])
 
-            await #expect { try await inactive.waitUntilActive(timeout: self.timeout) } throws: { ($0 as? LiveKitError)?.type == .timedOut }
+            await #expect { try await inactive.waitUntilActive(timeout: timeout) } throws: { ($0 as? LiveKitError)?.type == .timedOut }
         }
     }
 
@@ -68,7 +68,7 @@ struct RemoteParticipantTests {
             let oneInactive = try #require(rooms[0].remoteParticipants.values.first)
             try await forgetActive(oneInactive, in: rooms[0])
 
-            await #expect { try await rooms[0].remoteParticipants.values.waitUntilAllActive(timeout: self.timeout) } throws: { ($0 as? LiveKitError)?.type == .timedOut }
+            await #expect { try await rooms[0].remoteParticipants.values.waitUntilAllActive(timeout: timeout) } throws: { ($0 as? LiveKitError)?.type == .timedOut }
             try await rooms[1].remoteParticipants.values.waitUntilAllActive(timeout: successTimeout)
             try await rooms[2].remoteParticipants.values.waitUntilAllActive(timeout: successTimeout)
         }
@@ -99,7 +99,7 @@ struct RemoteParticipantTests {
                 try await forgetActive(participant, in: rooms[0])
             }
 
-            await #expect { try await rooms[0].remoteParticipants.values.waitUntilAnyActive(timeout: self.timeout) } throws: { ($0 as? LiveKitError)?.type == .timedOut }
+            await #expect { try await rooms[0].remoteParticipants.values.waitUntilAnyActive(timeout: timeout) } throws: { ($0 as? LiveKitError)?.type == .timedOut }
             try await rooms[1].remoteParticipants.values.waitUntilAnyActive(timeout: successTimeout)
             try await rooms[2].remoteParticipants.values.waitUntilAnyActive(timeout: successTimeout)
         }

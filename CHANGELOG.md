@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.21.0
+
+### Minor Changes
+
+- After a failed resume, the next reconnect attempt is a full reconnect. Before, every attempt except the last one resumed. - [#1247](https://github.com/livekit/client-sdk-swift/pull/1247) ([@pblazej](https://github.com/pblazej))
+- Reconnect attempts follow each other sooner at the start. With the defaults the delays are now 0.3, 1.2, 2.7 and 4.8 s, then 7 s, less a random part of up to 10 percent. Before, the second delay was already 3.4 s. - [#1246](https://github.com/livekit/client-sdk-swift/pull/1246) ([@pblazej](https://github.com/pblazej))
+- When the network returns after a loss, the room resumes the session at once. Before, it waited until the old connection failed. - [#1245](https://github.com/livekit/client-sdk-swift/pull/1245) ([@pblazej](https://github.com/pblazej))
+- Default to a single peer connection, so the publisher offer rides with the JOIN request. After a fallback to the legacy path, keep it for the rest of the session, including resume and full reconnect. A new `connect` probes `/rtc/v1` again. - [#1209](https://github.com/livekit/client-sdk-swift/pull/1209) ([@xianshijing-lk](https://github.com/xianshijing-lk))
+
+### Patch Changes
+
+- Fix a room disconnecting when several reconnect triggers fire at the same time. - [#1248](https://github.com/livekit/client-sdk-swift/pull/1248) ([@pblazej](https://github.com/pblazej))
+- Fix data messages lost at join when the server opens the data channels (two peer connections). - [#1254](https://github.com/livekit/client-sdk-swift/pull/1254) ([@pblazej](https://github.com/pblazej))
+- Fix a full reconnect that failed when the server has no `/rtc/v1` path. The room now falls back to the legacy `/rtc` path instead of disconnecting. - [#1252](https://github.com/livekit/client-sdk-swift/pull/1252) ([@pblazej](https://github.com/pblazej))
+- Fix data races in DeviceManager, AudioManager and CameraCapturer, where two threads could create the same internal object. This could crash at startup, or stop camera frames and audio processing callbacks. - [#1089](https://github.com/livekit/client-sdk-swift/pull/1089) ([@tarsyang](https://github.com/tarsyang))
+- A `LeaveRequest` with `action == RECONNECT` is no longer downgraded to a resume. The leave handler stored the requested mode and then tore signalling down, and that teardown is what schedules the reconnect — which overwrote the stored mode with its own unset default, so the client resumed a participant the server had already dropped - [#1244](https://github.com/livekit/client-sdk-swift/pull/1244) ([@xianshijing-lk](https://github.com/xianshijing-lk))
+- Fix data races where two threads could create Room's local participant, data channels or pre-connect audio buffer at the same time, which could drop data channel callbacks or leave the room with two local participants. - [#1088](https://github.com/livekit/client-sdk-swift/pull/1088) ([@tarsyang](https://github.com/tarsyang))
+- Release audio session requirements even when deactivating the audio session fails, so the next engine start activates the session again. - [#1233](https://github.com/livekit/client-sdk-swift/pull/1233) ([@hiroshihorie](https://github.com/hiroshihorie))
+- Ignore updates from older participant sessions so a delayed update cannot replace or disconnect the current session or unpublish its tracks. - [#1208](https://github.com/livekit/client-sdk-swift/pull/1208) ([@pblazej](https://github.com/pblazej))
+- Fix static screen shares appearing blank for subscribers who join after the last captured frame. All screen share capturers now resend the last frame once per second, including broadcast, in-app, and buffer capture. - [#1238](https://github.com/livekit/client-sdk-swift/pull/1238) ([@pblazej](https://github.com/pblazej))
+- Update LiveKitWebRTC to 150.7871.10. - [#1254](https://github.com/livekit/client-sdk-swift/pull/1254) ([@pblazej](https://github.com/pblazej))
+
 ## 2.20.1
 
 ### Patch Changes

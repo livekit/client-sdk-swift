@@ -35,7 +35,7 @@ struct DataChannelPairTests {
 
     /// A send parked on either latch has to fail when the pair is torn down, or it outlives the
     /// connection it was waiting on by the latch's full timeout.
-    @Test func resetFailsWaitersOnBothLatches() async throws {
+    @Test func resetFailsWaitersOnBothLatches() async {
         let pair = DataChannelPair()
 
         let reliable = Task { try await pair.whenOpen(kind: .reliable).wait() }
@@ -122,7 +122,7 @@ struct DataChannelPairTests {
         } throws: { ($0 as? LiveKitError)?.type == .cancelled }
     }
 
-    @Test func oversizedSendRejectedWithInvalidParameter() async throws {
+    @Test func oversizedSendRejectedWithInvalidParameter() async {
         let pair = DataChannelPair()
         pair.set(maxMessageSize: 1024)
 
