@@ -95,7 +95,7 @@ import LiveKitTestSupport
     /// ever will, so the send has to fail rather than hang — `.disconnecting` included, which the
     /// reset of the drains happens under.
     @Test(arguments: [ConnectionState.disconnected, .disconnecting])
-    func sendDataPacketFailsWhileTearingDown(state: ConnectionState) async throws {
+    func sendDataPacketFailsWhileTearingDown(state: ConnectionState) async {
         let room = Room()
         room._state.mutate { $0.connectionState = state }
 

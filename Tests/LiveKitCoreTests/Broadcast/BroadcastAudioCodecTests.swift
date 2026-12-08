@@ -40,7 +40,7 @@ struct BroadcastAudioCodecTests {
         #expect(decodedBuffer.format.streamDescription.pointee == asbd)
     }
 
-    @Test func decodeEmpty() throws {
+    @Test func decodeEmpty() {
         let metadata = BroadcastAudioCodec.Metadata(
             sampleCount: 1,
             description: AudioStreamBasicDescription(),

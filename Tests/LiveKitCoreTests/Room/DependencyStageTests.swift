@@ -46,7 +46,7 @@ struct DependencyStageTests {
 
     /// The room-scoped tier is duplicated across the payloads, so the transition is what keeps
     /// them from disagreeing: a connection built against another room can't be staged here.
-    @Test func beginWithForeignRoomTierThrows() throws {
+    @Test func beginWithForeignRoomTierThrows() {
         let room = Room()
         let other = Room()
 
