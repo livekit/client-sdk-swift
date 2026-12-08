@@ -64,9 +64,9 @@ struct NativeCompatibilityTests {
     func iceConfigurationUsesNativeFields() throws {
         let server = IceServer(urls: ["turn:127.0.0.1:3478"], username: "test-user", credential: "test-password")
         let options = try NativeRoomDriver.options(.init(iceServers: [server], iceTransportPolicy: .relay), RoomOptions())
-        #expect(options.iceServers() == [.init(urls: server.urls, username: "test-user", password: "test-password")])
-        #expect(options.iceTransportPolicy() == .relay)
-        #expect(options.sdk() == "swift")
+        #expect(options.iceServers == [.init(urls: server.urls, username: "test-user", password: "test-password")])
+        #expect(options.iceTransportPolicy == .relay)
+        #expect(options.sdk == "swift")
         #expect(throws: LiveKitError.self) { try NativeRoomDriver.options(.init(iceTransportPolicy: .none), RoomOptions()) }
         #expect(throws: LiveKitError.self) { try NativeRoomDriver.options(.init(clientProtocol: .v0), RoomOptions()) }
     }

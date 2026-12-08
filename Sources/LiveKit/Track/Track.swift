@@ -91,7 +91,7 @@ public class Track: NSObject, @unchecked Sendable, Loggable {
     let delegates = MulticastDelegate<TrackDelegate>(label: "TrackDelegate")
 
     let mediaTrack: RTCMediaTrack?
-    let nativePublication = StateSync<NativePublicationHandle?>(nil)
+    let nativePublication = StateSync<FfiPublication?>(nil)
 
     struct State {
         let name: String
@@ -230,7 +230,8 @@ public class Track: NSObject, @unchecked Sendable, Loggable {
     @RTC
     func enable() async throws -> Bool {
         if let native = nativePublication.copy() {
-            do { try await native.setEnabled(enabled: true) } catch { throw LiveKitError.mappingNative(error) }
+            guard let session = _state.nativeRoom else { throw LiveKitError(.invalidState) }
+            do { try await session.setPublicationEnabled(publication: native, enabled: true) } catch { throw LiveKitError.mappingNative(error) }
             return true
         }
         guard let mediaTrack else { throw LiveKitError(.invalidState, message: "Track is not attached") }
@@ -244,7 +245,8 @@ public class Track: NSObject, @unchecked Sendable, Loggable {
     @RTC
     func disable() async throws -> Bool {
         if let native = nativePublication.copy() {
-            do { try await native.setEnabled(enabled: false) } catch { throw LiveKitError.mappingNative(error) }
+            guard let session = _state.nativeRoom else { throw LiveKitError(.invalidState) }
+            do { try await session.setPublicationEnabled(publication: native, enabled: false) } catch { throw LiveKitError.mappingNative(error) }
             return true
         }
         guard let mediaTrack else { throw LiveKitError(.invalidState, message: "Track is not attached") }
@@ -325,11 +327,12 @@ extension Track {
     // workaround for error:
     // @objc can only be used with members of classes, @objc protocols, and concrete extensions of classes
     //
-    func _mute() async throws {
+    func _mute(publication: FfiPublication? = nil) async throws {
         // LocalTrack only, already muted
         guard self is LocalTrack, !isMuted else { return }
-        if let native = nativePublication.copy() {
-            do { try await native.setMuted(muted: true) } catch { throw LiveKitError.mappingNative(error) }
+        if let native = publication ?? nativePublication.copy() {
+            guard let session = _state.nativeRoom else { throw LiveKitError(.invalidState) }
+            do { try await session.setPublicationMuted(publication: native, muted: true) } catch { throw LiveKitError.mappingNative(error) }
             set(muted: true)
             return
         }
@@ -341,11 +344,12 @@ extension Track {
         set(muted: true, shouldSendSignal: true)
     }
 
-    func _unmute() async throws {
+    func _unmute(publication: FfiPublication? = nil) async throws {
         // LocalTrack only, already un-muted
         guard self is LocalTrack, isMuted else { return }
-        if let native = nativePublication.copy() {
-            do { try await native.setMuted(muted: false) } catch { throw LiveKitError.mappingNative(error) }
+        if let native = publication ?? nativePublication.copy() {
+            guard let session = _state.nativeRoom else { throw LiveKitError(.invalidState) }
+            do { try await session.setPublicationMuted(publication: native, muted: false) } catch { throw LiveKitError.mappingNative(error) }
             set(muted: false)
             return
         }
@@ -431,10 +435,10 @@ public extension InboundRtpStreamStatistics {
 
 extension Track {
     func _onStatsTimer() async {
-        guard let native = nativePublication.copy() else { return }
+        guard let native = nativePublication.copy(), let session = _state.nativeRoom else { return }
         do {
-            let records = try await native.getStatistics()
-            guard nativePublication.copy() === native else { return }
+            let records = try await session.publicationStatistics(publication: native)
+            guard nativePublication.copy()?.publication === native.publication else { return }
             let statistics = TrackStatistics(native: records, previous: _state.statistics)
             _state.mutate { $0.statistics = statistics }
         } catch {

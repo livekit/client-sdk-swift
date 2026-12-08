@@ -18,6 +18,12 @@ internal import LiveKitFFI
 
 // Value projections belong to the removable v2 compatibility layer.
 struct NativeTrackPublication: Equatable, Sendable {
+    var association: FfiPublication?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.values == rhs.values && lhs.participantIdentity == rhs.participantIdentity
+    }
+
     var values: LiveKitFFI.NativePublicationValues
     var participantIdentity: String
 
@@ -39,6 +45,7 @@ extension NativeTrackPublication {
         let ffi = entry.publication
         let snapshot = ffi.observation()
         let values = snapshot.values
+        association = entry
         self.values = values
         participantIdentity = entry.participant.identity()
         // Child state has its own revision; this v2 adapter makes no aggregate atomicity claim.
@@ -88,6 +95,12 @@ struct NativeDataTrackPublication: Equatable, Sendable {
 }
 
 extension NativeRoomState {
+    mutating func updatePublication(_ entry: FfiPublication, replacing previous: String? = nil) {
+        let publication = NativeTrackPublication(entry)
+        publications.removeAll { $0.sid == publication.sid || $0.sid == previous }
+        publications.append(publication)
+    }
+
     mutating func updateParticipant(_ participant: LiveKitFFI.ParticipantInfo, isLocal: Bool, allowInsert: Bool = false) {
         if isLocal { localParticipant = participant } else {
             guard allowInsert || remoteParticipants.contains(where: { $0.identity == participant.identity }) else { return }

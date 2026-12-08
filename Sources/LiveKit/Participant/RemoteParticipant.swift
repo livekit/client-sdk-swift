@@ -66,10 +66,17 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
 
         var validTrackPublications = [Track.Sid: RemoteTrackPublication]()
         var newTrackPublications = [Track.Sid: RemoteTrackPublication]()
+        var replacedPublications = [RemoteTrackPublication]()
 
         for trackInfo in publications where trackInfo.participantIdentity == info.identity {
             let trackSid = Track.Sid(from: trackInfo.sid)
             var publication = _localState.trackPublications[trackSid] as? RemoteTrackPublication
+            if let retired = publication, retired.nativeAssociation?.publication.observation().terminal == true,
+               trackInfo.association?.publication.observation().terminal == false
+            {
+                replacedPublications.append(retired)
+                publication = nil
+            }
             if publication == nil {
                 publication = RemoteTrackPublication(info: trackInfo, participant: self)
                 newTrackPublications[trackSid] = publication
@@ -100,7 +107,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
             .filter { validTrackPublications[$0.sid] == nil }
             .compactMap { $0 as? RemoteTrackPublication }
 
-        for unpublishRemoteTrackPublication in unpublishRemoteTrackPublications {
+        for unpublishRemoteTrackPublication in unpublishRemoteTrackPublications + replacedPublications {
             Task.detached {
                 do {
                     try await self.unpublish(publication: unpublishRemoteTrackPublication)
@@ -155,14 +162,22 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         }
 
         // Remove the publication
-        _localState.mutate { $0.trackPublications.removeValue(forKey: publication.sid) }
+        _localState.mutate {
+            if $0.trackPublications[publication.sid] === publication { $0.trackPublications.removeValue(forKey: publication.sid) }
+        }
 
         // Continue if the publication has a track
         guard let track = publication.track else {
             return await _notifyUnpublish()
         }
 
-        try await track.stop()
+        if publication.nativeAssociation?.publication.observation().terminal == true {
+            try await track.stopCapture()
+            track.cancelStatisticsTimer()
+            track.set(trackState: .stopped)
+        } else {
+            try await track.stop()
+        }
 
         if _notify {
             // Notify unsubscribe

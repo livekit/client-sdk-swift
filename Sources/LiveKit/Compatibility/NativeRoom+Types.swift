@@ -169,18 +169,21 @@ extension NativeRoomDriver {
             encryption = try .init(keyProvider: options.keyProvider.nativeProvider(), legacyMediaOnly: true)
         } else { encryption = nil }
         _ = try milliseconds(connect.socketConnectTimeoutInterval)
-        return try FfiRoomOptions()
-            .withAutoSubscribe(value: connect.autoSubscribe)
-            .withAdaptiveStream(value: room.adaptiveStream)
-            .withDynacast(value: room.dynacast)
-            .withSinglePeerConnection(value: room.singlePeerConnection)
-            .withConnectTimeout(value: connect.socketConnectTimeoutInterval)
-            .withSdk(sdk: "swift", sdkVersion: LiveKitSDK.version, otherSdks: nil)
-            .withMaxStreamPayloadBytes(value: payload.map(UInt64.init))
-            .withEncryption(value: encryption)
-            .withRtcConfig(iceServers: connect.iceServers.map { .init(urls: $0.urls, username: $0.username ?? "", password: $0.credential ?? "") },
-                           iceTransportPolicy: connect.iceTransportPolicy == .relay ? .relay : connect.iceTransportPolicy == .noHost ? .noHost : .all,
-                           continualGatheringPolicy: .gatherContinually, enableSctpSnap: false)
+        var options = defaultRoomOptions()
+        options.autoSubscribe = connect.autoSubscribe
+        options.adaptiveStream = room.adaptiveStream
+        options.dynacast = room.dynacast
+        options.singlePeerConnection = room.singlePeerConnection
+        options.connectTimeout = connect.socketConnectTimeoutInterval
+        options.sdk = "swift"
+        options.sdkVersion = LiveKitSDK.version
+        options.maxStreamPayloadBytes = payload.map(UInt64.init)
+        options.encryption = encryption
+        options.iceServers = connect.iceServers.map { .init(urls: $0.urls, username: $0.username ?? "", password: $0.credential ?? "") }
+        options.iceTransportPolicy = connect.iceTransportPolicy == .relay ? .relay : connect.iceTransportPolicy == .noHost ? .noHost : .all
+        options.continualGatheringPolicy = .gatherContinually
+        options.enableSctpSnap = false
+        return options
     }
 }
 

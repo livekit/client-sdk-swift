@@ -29,7 +29,7 @@ public class LocalTrackPublication: TrackPublication, @unchecked Sendable {
             throw LiveKitError(.invalidState, message: "track is nil or not a LocalTrack")
         }
 
-        try await track._mute()
+        try await track._mute(publication: nativeAssociation)
     }
 
     public func unmute() async throws {
@@ -37,7 +37,7 @@ public class LocalTrackPublication: TrackPublication, @unchecked Sendable {
             throw LiveKitError(.invalidState, message: "track is nil or not a LocalTrack")
         }
 
-        try await track._unmute()
+        try await track._unmute(publication: nativeAssociation)
     }
 
     @discardableResult

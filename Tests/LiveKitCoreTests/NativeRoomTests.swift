@@ -272,16 +272,19 @@ struct NativeRoomTests {
 
 extension NativeRoomTests {
     private func checkEventValues(_ session: FfiRoom) throws {
-        var state = NativeRoomState(session.state())
-        let participant = try #require(session.state().localParticipant)
+        let observation = session.observation()
+        var state = NativeRoomState(dataTracks: [], revision: 0, connection: observation.values.connection,
+                                    room: observation.values.room, localParticipant: observation.localParticipant?.observation().values,
+                                    remoteParticipants: observation.remoteParticipants.map { $0.observation().values }, publications: [])
+        let participant = try #require(observation.localParticipant)
         state.applyParticipantEvent(.participantMetadataChanged(participant: participant, oldMetadata: "earlier", metadata: "event metadata"))
         #expect(state.localParticipant?.metadata == "event metadata")
-        #expect(participant.metadata() != "event metadata")
+        #expect(participant.observation().values.metadata != "event metadata")
         state.applyParticipantEvent(.participantNameChanged(participant: participant, oldName: "earlier", name: "event name"))
         #expect(state.localParticipant?.name == "event name")
         state.applyParticipantEvent(.connectionQualityChanged(participant: participant, quality: .poor))
         #expect(state.localParticipant?.connectionQuality == .poor)
-        let remote = try #require(session.state().remoteParticipants.first)
+        let remote = try #require(observation.remoteParticipants.first)
         state.remoteParticipants = []
         state.applyParticipantEvent(.participantsUpdated(participants: [remote]))
         #expect(state.remoteParticipants.isEmpty, "An update cannot insert membership before its join event")

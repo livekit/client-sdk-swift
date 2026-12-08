@@ -86,8 +86,7 @@ extension RemoteVideoTrack: VideoTrackProtocol {
 }
 
 extension RemoteVideoTrack {
-    func receiveNativeVideo(_ native: NativeRemoteVideoTrack) async throws {
-        let frames = try await native.frames(capacity: 2)
+    func receiveNativeVideo(_ frames: NativeVideoFrames) {
         nativeFrames.mutate {
             $0 = Task { [weak self] in
                 do {

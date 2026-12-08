@@ -79,10 +79,12 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
 
     typealias State = LiveKitFFI.NativePublicationValues
 
+    let nativeAssociation: FfiPublication?
     let _state: StateSync<State>
     let _localState: StateSync<LocalState>
 
     init(info: NativeTrackPublication, participant: Participant) {
+        nativeAssociation = info.association
         _state = StateSync(info.values)
         _localState = StateSync(LocalState(
             sid: Track.Sid(from: info.sid),
@@ -181,8 +183,8 @@ extension TrackPublication: TrackDelegateInternal {
             let room = try participant.requireRoom()
 
             if shouldSendSignal {
-                guard let native = self.track?.nativePublication.copy() else { throw LiveKitError(.invalidState) }
-                do { try await native.setMuted(muted: isMuted) } catch { throw LiveKitError.mappingNative(error) }
+                guard let native = self.nativeAssociation else { throw LiveKitError(.invalidState) }
+                do { try await room.requireNativeRoom().setPublicationMuted(publication: native, muted: isMuted) } catch { throw LiveKitError.mappingNative(error) }
             }
 
             participant.delegates.notify {

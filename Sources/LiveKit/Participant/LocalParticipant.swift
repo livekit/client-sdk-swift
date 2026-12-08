@@ -82,8 +82,8 @@ public class LocalParticipant: Participant, @unchecked Sendable {
             }
         }
 
-        if let native = publication.track?.nativePublication.copy() {
-            do { try await native.unpublish() } catch { throw LiveKitError.mappingNative(error) }
+        if let native = publication.nativeAssociation {
+            do { try await room.requireNativeRoom().unpublish(publication: native) } catch { throw LiveKitError.mappingNative(error) }
             publication.track?.cancelStatisticsTimer()
             if stopTrack, room._state.roomOptions.stopLocalTrackOnUnpublish, let audio = publication.track as? LocalAudioTrack {
                 do { try await audio.nativeAudio.copy()?.release() } catch { throw LiveKitError.mappingNative(error) }
@@ -100,7 +100,10 @@ public class LocalParticipant: Participant, @unchecked Sendable {
                 $0.publishState = .unpublished
                 if stopTrack, room._state.roomOptions.stopLocalTrackOnUnpublish { $0.trackState = .stopped }
             }
-            _localState.mutate { $0.trackPublications.removeValue(forKey: publication.sid) }
+            _localState.mutate {
+                if $0.trackPublications[publication.sid] === publication { $0.trackPublications.removeValue(forKey: publication.sid) }
+            }
+            await publication.set(track: nil)
             await _notifyDidUnpublish()
             return
         }

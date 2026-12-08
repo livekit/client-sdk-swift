@@ -18,6 +18,26 @@ internal import LiveKitFFI
 import Foundation
 
 extension LocalParticipant {
+    func replaceNativePublication(previous: String, association: FfiPublication, session: FfiRoom) async {
+        let sid = Track.Sid(from: previous)
+        guard let room = _room, room.nativeRoom.copy() === session,
+              let old = trackPublications[sid] as? LocalTrackPublication, let track = old.track,
+              old.nativeAssociation?.publication.observation().terminal == true else { return }
+        let replacement = LocalTrackPublication(info: NativeTrackPublication(association), participant: self)
+        await old.set(track: nil)
+        await replacement.set(track: track)
+        guard room.nativeRoom.copy() === session, _localState.mutate({ state in
+            guard state.trackPublications[sid] === old else { return false }
+            state.trackPublications.removeValue(forKey: sid)
+            state.trackPublications[replacement.sid] = replacement
+            return true
+        }) else { return }
+        track.nativePublication.mutate { $0 = association }
+        track._state.mutate { $0.sid = replacement.sid }
+        delegates.notify { $0.participant?(self, didPublishTrack: replacement) }
+        room.delegates.notify { $0.room?(room, participant: self, didPublishTrack: replacement) }
+    }
+
     func publishNative(track: LocalTrack, options: TrackPublishOptions?) async throws -> LocalTrackPublication {
         let room = try requireRoom()
         let session = try room.requireNativeRoom(forMedia: true)
@@ -47,7 +67,7 @@ extension LocalParticipant {
             audio.nativePublication.mutate { $0 = native }
             try Task.checkCancellation()
             guard room.nativeRoom.copy() === session else { throw CancellationError() }
-            let info = try NativeTrackPublication(native.info())
+            let info = NativeTrackPublication(native)
             let publication = LocalTrackPublication(info: info, participant: self)
             audio._state.mutate {
                 $0.nativeRoom = session
@@ -64,7 +84,7 @@ extension LocalParticipant {
             room.delegates.notify { $0.room?(room, participant: self, didPublishTrack: publication) }
             return publication
         } catch {
-            try? await audio.nativePublication.copy()?.unpublish()
+            if let native = audio.nativePublication.copy() { try? await session.unpublish(publication: native) }
             try? await source.release()
             await audio.detachNativeSource()
             throw LiveKitError.mappingNative(error)
@@ -95,7 +115,7 @@ extension LocalParticipant {
                 track.nativePublication.mutate { $0 = native }
                 try Task.checkCancellation()
                 guard room.nativeRoom.copy() === session else { throw CancellationError() }
-                let info = try NativeTrackPublication(native.info())
+                let info = NativeTrackPublication(native)
                 let publication = LocalTrackPublication(info: info, participant: self)
                 track._state.mutate { $0.nativeRoom = session; $0.sid = Track.Sid(from: info.sid); $0.publishState = .published; $0.lastPublishOptions = options; $0.dimensions = dimensions }
                 await publication.set(track: track)
@@ -106,7 +126,7 @@ extension LocalParticipant {
                 room.delegates.notify { $0.room?(room, participant: self, didPublishTrack: publication) }
                 return publication
             } catch {
-                try? await track.nativePublication.copy()?.unpublish()
+                if let native = track.nativePublication.copy() { try? await session.unpublish(publication: native) }
                 try? await source.release()
                 await track.detachNativeSource()
                 throw LiveKitError.mappingNative(error)

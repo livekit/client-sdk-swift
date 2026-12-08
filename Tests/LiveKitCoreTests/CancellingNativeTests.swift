@@ -101,13 +101,13 @@ struct CancellingNativeTests {
         // The cancel was joined: the cursor is already final when the pull returns.
         await #expect(throws: FfiRoomError.Cancelled) { try await events.next() }
         // The room is not cancelled, and a new cursor starts from its snapshot.
-        #expect(session.state().connection == .idle)
+        #expect(session.observation().values.connection == .idle)
         let replacement = session.events(options: .init())
         defer { replacement.cancel() }
         #expect(replacement.startState().connection == .idle)
     }
 
-    @Test func replacingNativeCursorEndsPreviousOwner() async throws {
+    @Test func replacingNativeCursorEndsPreviousOwner() async {
         let session = FfiRoom()
         let first = session.events(options: .init())
         let second = session.events(options: .init())

@@ -52,7 +52,7 @@ struct NativeStateObservationTests {
         try await entered.wait()
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(room.state().connection == .idle)
+        #expect(room.observation().values.connection == .idle)
         var other = room.states.makeAsyncIterator()
         #expect(try await other.next()?.values.connection == .idle)
         room.cancel()
@@ -122,7 +122,7 @@ struct NativeStateObservationTests {
             await #expect(throws: CancellationError.self) { try await task.value }
         }
         // The joined cancel leaves no pending native wait, so nothing else holds the room.
-        #expect(room?.state().connection == .idle)
+        #expect(room?.observation().values.connection == .idle)
         room = nil
         #expect(released == nil)
     }
@@ -191,7 +191,7 @@ struct NativeStateObservationTests {
         let room = Room()
         defer { native.cancel() }
         room.nativeRoom.mutate { $0 = native }
-        var stale = LiveKit.NativeRoomState(native.state())
+        var stale = LiveKit.NativeRoomState(native.events(options: .init()).startState())
         stale.room = roomInfo(name: "old", count: 1)
         room.applyNativeRoomValues(roomInfo(name: "new", count: 9))
         // Simulate an event invocation queued before the observation, resumed later.
@@ -241,7 +241,7 @@ struct NativeStateObservationTests {
     @Test func contentEqualityIgnoresOrderedEventRevision() {
         let room = FfiRoom()
         defer { room.cancel() }
-        var first = LiveKit.NativeRoomState(room.state())
+        var first = LiveKit.NativeRoomState(room.events(options: .init()).startState())
         var second = first
         first.revision = 10
         second.revision = 20

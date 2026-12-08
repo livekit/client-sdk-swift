@@ -244,19 +244,14 @@ actor NativeRoomDriver {
             snapshot.publications.removeAll { $0.participantIdentity == identity }
         case let .trackPublished(publication), let .trackMuted(publication), let .trackUnmuted(publication),
              let .localTrackPublished(publication, _), let .trackSubscribed(publication, _), let .trackUnsubscribed(publication, _):
-            let publication = NativeTrackPublication(publication)
             mediaChanged = true
-            snapshot.publications.removeAll { $0.sid == publication.sid }
-            snapshot.publications.append(publication)
+            snapshot.updatePublication(publication)
         case let .trackUnpublished(publication):
-            let publication = NativeTrackPublication(publication)
             mediaChanged = true
-            snapshot.publications.removeAll { $0.sid == publication.sid }
+            snapshot.publications.removeAll { $0.sid == publication.publication.sid() }
         case let .localTrackRepublished(previous, publication, _):
-            let publication = NativeTrackPublication(publication)
             mediaChanged = true
-            snapshot.publications.removeAll { $0.sid == previous || $0.sid == publication.sid }
-            snapshot.publications.append(publication)
+            snapshot.updatePublication(publication, replacing: previous)
         case let .activeSpeakersChanged(speakers):
             updateSpeakers(speakers, in: &snapshot, room: room)
             projection = snapshot
@@ -272,6 +267,9 @@ actor NativeRoomDriver {
         // Commit ordered fields synchronously on this actor, before any suspension.
         // applyNativeSnapshot deliberately never writes room information.
         if let info = snapshot.room { room.applyNativeRoomEventValues(info) }
+        if case let .localTrackRepublished(previous, association, _) = update.event {
+            await room.localParticipant.replaceNativePublication(previous: previous, association: association, session: native)
+        }
         await room.applyNativeSnapshot(snapshot, restoreMedia: mediaChanged)
     }
 

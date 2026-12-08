@@ -21,8 +21,15 @@ import LiveKitFFI
 import Testing
 
 extension NativeRoomTests {
-    @Test(arguments: [false, true])
-    func encryptedNativeAudioPublication(microphone: Bool) async throws {
+    @Test func encryptedSyntheticAudioPublication() async throws {
+        try await encryptedNativeAudioPublication(microphone: false)
+    }
+
+    @Test func encryptedMicrophonePublication() async throws {
+        try await encryptedNativeAudioPublication(microphone: true)
+    }
+
+    private func encryptedNativeAudioPublication(microphone: Bool) async throws {
         let name = "swift-media-\(UUID().uuidString)"
         let encryption = EncryptionOptions(keyProvider: BaseKeyProvider(isSharedKey: true, sharedKey: "native-swift-media-test-key"))
         let options = RoomOptions(encryptionOptions: encryption, reportRemoteTrackStatistics: true)
@@ -83,6 +90,35 @@ extension NativeRoomTests {
         let publication = try await sender.localParticipant.publish(audioTrack: track)
         #expect(publication.track === track)
         return (publication, source)
+    }
+
+    @Test func replaceRetiredPublicationKeepsReusableSource() async throws {
+        let room = Room()
+        do {
+            try await room.connect(url: url, token: token("publisher", room: "replacement-\(UUID())"))
+            let (old, audio) = try await publishAudio(room, microphone: false)
+            let source = try #require(audio)
+            let track = try #require(old.track)
+            let session = try room.requireNativeRoom()
+            let retired = try #require(old.nativeAssociation)
+            try await session.unpublish(publication: retired)
+            var options = defaultTrackPublishOptions()
+            options.source = .microphone
+            let current = try await source.publish(options: options)
+            await room.localParticipant.replaceNativePublication(previous: old.sid.stringValue, association: current, session: session)
+            let replacement = try #require(room.localParticipant.audioTracks.first as? LocalTrackPublication)
+            #expect(replacement !== old)
+            #expect(replacement.track === track)
+            #expect(old.track == nil)
+            await #expect(throws: LiveKitError.self) { try await room.localParticipant.unpublish(publication: old) }
+            try await replacement.mute()
+            #expect(current.publication.isMuted())
+            try await room.localParticipant.unpublish(publication: replacement)
+            await room.disconnect()
+        } catch {
+            await room.disconnect()
+            throw error
+        }
     }
 
     @Test @MainActor
@@ -170,7 +206,8 @@ extension NativeRoomTests {
                 (remote.statistics?.inboundRtpStream.first?.bytesReceived ?? 0) > 0
         }
         let native = try #require(local.nativePublication.copy())
-        let records = try await native.getStatistics()
+        let session = try #require(local._state.nativeRoom)
+        let records = try await session.publicationStatistics(publication: native)
         guard let value = records.compactMap({ record in
             if case let .outboundRtp(value)? = record.stats { return value }
             return nil

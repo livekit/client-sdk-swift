@@ -158,7 +158,7 @@ struct TransportRegistryTests {
         } else {
             let native = FfiRoom()
             do {
-                _ = try await native.connect(url: "ws://127.0.0.1:1", token: "test", options: .init())
+                _ = try await native.connect(url: "ws://127.0.0.1:1", token: "test", options: defaultRoomOptions())
                 Issue.record("Missing client unexpectedly connected")
             } catch {
                 #expect(error as? FfiRoomError == .Signal(failure: .transportNotConfigured))
@@ -170,14 +170,16 @@ struct TransportRegistryTests {
     private func checkShutdownTimeout(_ ws: CountingWSClient) async throws {
         let native = FfiRoom()
         let source = try await native.createAudioTrack(name: "preconnect", channels: 1)
-        let options = FfiRoomOptions().withJoinRetries(value: 0).withConnectTimeout(value: 30)
+        var options = defaultRoomOptions()
+        options.joinRetries = 0
+        options.connectTimeout = 30
         let connect = Task { try await native.connect(url: "ws://127.0.0.1:1", token: "test", options: options) }
         _ = try await ws.started.value()
         let requested = ContinuousClock.now
         await #expect(throws: FfiRoomError.ShutdownTimeout) { try await native.disconnect() }
         let elapsed = requested.duration(to: .now)
         #expect(elapsed >= .seconds(10) && elapsed < .seconds(12))
-        #expect(native.state().connection == .disconnected)
+        #expect(native.observation().values.connection == .disconnected)
         await #expect(throws: FfiRoomError.Closed) { _ = try await connect.value }
         #expect(throws: FfiRoomError.Closed) { try source.info() }
         #expect(!ffiRoomErrorIsShutdown(error: .ShutdownTimeout))
@@ -189,7 +191,9 @@ struct TransportRegistryTests {
 
     private func checkPendingConnect(_ ws: CountingWSClient, cancelSession: Bool) async throws {
         let native = FfiRoom()
-        let options = FfiRoomOptions().withJoinRetries(value: 0).withConnectTimeout(value: Double(CountingWSClient.connectTimeoutMs) / 1000)
+        var options = defaultRoomOptions()
+        options.joinRetries = 0
+        options.connectTimeout = Double(CountingWSClient.connectTimeoutMs) / 1000
         let connect = Task { try await native.connect(url: "ws://127.0.0.1:1", token: "test", options: options) }
         let callbackStarted = try await ws.started.value()
         if cancelSession {

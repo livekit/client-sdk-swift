@@ -148,20 +148,23 @@ extension Room {
                   let publication = participant.trackPublications[Track.Sid(from: info.sid)] as? RemoteTrackPublication else { continue }
             var attaching: Track?
             do {
-                let handle = try session.publication(identity: info.participantIdentity, sid: info.sid)
-                if let audio = try handle.remoteAudioTrack() {
+                guard let handle = publication.nativeAssociation else { continue }
+                let kind = handle.publication.observation().track?.observation().values.kind
+                if kind == .audio {
                     guard publication.track == nil else { continue }
                     let track = RemoteAudioTrack(name: info.name, source: publication.source, track: nil, reportStatistics: _state.roomOptions.reportRemoteTrackStatistics)
                     attaching = track
+                    track._state.mutate { $0.nativeRoom = session }
                     track.nativePublication.mutate { $0 = handle }
-                    try await track.receiveNativeAudio(audio)
+                    try await track.receiveNativeAudio(session.audioFrames(publication: handle, channels: 1, capacity: 8))
                     await finishNativeSubscription(track, publication: publication, participant: participant, session: session)
-                } else if let video = try handle.remoteVideoTrack() {
+                } else if kind == .video {
                     guard publication.track == nil else { continue }
                     let track = RemoteVideoTrack(name: info.name, source: publication.source, track: nil, reportStatistics: _state.roomOptions.reportRemoteTrackStatistics)
                     attaching = track
+                    track._state.mutate { $0.nativeRoom = session }
                     track.nativePublication.mutate { $0 = handle }
-                    try await track.receiveNativeVideo(video)
+                    try await track.receiveNativeVideo(session.videoFrames(publication: handle, capacity: 2))
                     await finishNativeSubscription(track, publication: publication, participant: participant, session: session)
                 } else if let track = publication.track {
                     try await track.stopCapture()

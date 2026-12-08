@@ -36,8 +36,8 @@ struct FfiRoomTests {
             let source = try await room.createAudioTrack(name: "startup", channels: 1)
             let track = try source.info()
             releasedTrack = track
-            let options = try startupOptions(track: track)
-            let initial = try await room.connect(url: url, token: token, options: options)
+            let startup = startupTrack(track: track)
+            let initial = try await room.connectWithTracks(url: url, token: token, options: defaultRoomOptions(), tracks: [startup])
             #expect(initial.room?.name == name)
             #expect(initial.localParticipant?.identity() == "direct")
             let participant = try #require(initial.localParticipant)
@@ -49,14 +49,13 @@ struct FfiRoomTests {
             #expect(relationship.participant.identity() == "direct")
             try await room.setMetadata(metadata: "direct metadata")
             try await expectMetadata(events: events, after: initial.revision)
-            #expect(participant.metadata() == "direct metadata", "A retained core handle observes the update")
-            let controls = try room.publication(identity: "direct", sid: publication.sid())
-            try await controls.setMuted(muted: true)
+            #expect(participant.observation().values.metadata == "direct metadata", "A retained core handle observes the update")
+            try await room.setPublicationMuted(publication: relationship, muted: true)
             #expect(publication.isMuted())
             try await room.disconnect()
-            #expect(participant.metadata() == "direct metadata")
+            #expect(participant.observation().values.metadata == "direct metadata")
             await #expect(throws: FfiRoomError.Closed) { try await room.setName(name: "closed") }
-            #expect(room.state().connection == .disconnected)
+            #expect(room.observation().values.connection == .disconnected)
             while try await events.next() != nil {}
         } catch {
             try await room.disconnect()
@@ -76,7 +75,7 @@ struct FfiRoomTests {
         defer { events.cancel(); room.cancel() }
         let source = try await room.createAudioTrack(name: "observed", channels: 1)
         let track = try source.info()
-        let initial = try await room.connect(url: url, token: roomToken(name: "observe-\(UUID())"), options: startupOptions(track: track))
+        let initial = try await room.connectWithTracks(url: url, token: roomToken(name: "observe-\(UUID())"), options: defaultRoomOptions(), tracks: [startupTrack(track: track)])
         let participant = try #require(initial.localParticipant)
         let publication = try #require(initial.publications.first?.publication)
         let observer = NativeStateWait()
@@ -85,7 +84,7 @@ struct FfiRoomTests {
         let historicalTrack = track.observation()
         let publicationState = publication.observation()
         #expect(publicationState.values.publishOptions?.source == .microphone)
-        #expect(publicationState.track?.name() == "observed")
+        #expect(publicationState.track?.observation().values.name == "observed")
         try await room.setMetadata(metadata: "direct metadata")
         try await expectMetadata(events: events, after: initial.revision)
         let changed = try #require(await observer.participantDidChange(participant: participant, since: historical.revision))
@@ -97,7 +96,7 @@ struct FfiRoomTests {
         #expect(!historicalTrack.values.muted)
         await Task.detached { observer.cancel() }.value
         #expect(await observer.participantDidChange(participant: participant, since: changed.revision) == nil)
-        #expect(room.state().connection == .connected)
+        #expect(room.observation().values.connection == .connected)
         try await room.disconnect()
         let terminal = participant.observation()
         #expect(terminal.terminal)
@@ -113,9 +112,9 @@ struct FfiRoomTests {
         let sender = FfiRoom()
         let events = receiver.events(options: .init())
         defer { events.cancel(); receiver.cancel(); sender.cancel() }
-        _ = try await receiver.connect(url: url, token: roomToken(name: name), options: .init())
+        _ = try await receiver.connect(url: url, token: roomToken(name: name), options: defaultRoomOptions())
         let audio = try await sender.createAudioTrack(name: "remote observation", channels: 1)
-        _ = try await sender.connect(url: url, token: roomToken(name: name, identity: "sender"), options: startupOptions(track: audio.info()))
+        _ = try await sender.connectWithTracks(url: url, token: roomToken(name: name, identity: "sender"), options: defaultRoomOptions(), tracks: [startupTrack(track: audio.info())])
         let entry = try await subscribedPublication(events)
         let participant = entry.participant
         let publication = entry.publication
@@ -136,7 +135,7 @@ struct FfiRoomTests {
         #expect(publication.observation().terminal)
         #expect(track.observation().terminal)
         #expect(!original.terminal, "Historical values do not change on removal")
-        #expect(receiver.state().connection == (closeReceiver ? .disconnected : .connected))
+        #expect(receiver.observation().values.connection == (closeReceiver ? .disconnected : .connected))
         let ended = await NativeStateWait().publicationDidChange(publication: publication, since: publication.observation().revision)
         #expect(ended == nil)
         try await receiver.disconnect()
@@ -154,7 +153,7 @@ struct FfiRoomTests {
         while let update = try await events.next() {
             if case let .participantMetadataChanged(participant, _, metadata) = update.event {
                 #expect(metadata == "direct metadata")
-                #expect(participant.metadata() == metadata)
+                #expect(participant.observation().values.metadata == metadata)
                 #expect(update.revision > revision)
                 received = true
                 break
@@ -164,19 +163,19 @@ struct FfiRoomTests {
     }
 
     private func checkCoreObjects(participant: FfiParticipant, publication: FfiTrackPublication, track: FfiTrack) {
-        #expect(publication.name() == "startup")
-        #expect(participant.publications()[publication.sid()]?.name() == "startup")
-        #expect(publication.local()?.publishOptions().source == .microphone)
-        #expect(publication.remote() == nil)
-        #expect(publication.mediaTrack()?.name() == "startup")
-        #expect(publication.dimensions().width() == 0)
-        #expect(track.streamState() == .active)
+        #expect(publication.observation().values.name == "startup")
+        #expect(participant.observation().publications.first { $0.sid() == publication.sid() }?.observation().values.name == "startup")
+        #expect(publication.observation().values.publishOptions?.source == .microphone)
+        #expect(!publication.isRemote())
+        #expect(publication.observation().track?.observation().values.name == "startup")
+        #expect(publication.observation().values.width == 0)
+        #expect(track.observation().values.streamState == .active)
     }
 
-    private func startupOptions(track: FfiTrack) throws -> FfiRoomOptions {
+    private func startupTrack(track: FfiTrack) -> NativeStartupTrack {
         var publish = defaultTrackPublishOptions()
         publish.source = .microphone
-        return try FfiRoomOptions().withPublishTrack(track: track, publishOptions: publish)
+        return NativeStartupTrack(track: track, options: publish)
     }
 
     private func roomToken(name: String, identity: String = "direct") throws -> String {
@@ -195,27 +194,31 @@ struct FfiRoomTests {
         let cancelled = FfiRoom()
         await Task.detached { cancelled.cancel() }.value
         await #expect(throws: FfiRoomError.Cancelled) {
-            _ = try await cancelled.connect(url: url, token: token, options: .init())
+            _ = try await cancelled.connect(url: url, token: token, options: defaultRoomOptions())
         }
         try await cancelled.disconnect()
     }
 
     @Test func ffiOptionsKeepCoreDefaultsAndNestedValues() async throws {
-        let defaults = FfiRoomOptions()
-        let configured = try defaults
-            .withConnectTimeout(value: 1.234567)
-            .withSdk(sdk: "probe", sdkVersion: "1", otherSdks: "components:2")
-            .withMaxStreamPayloadBytes(value: 1 << 33)
-            .withRtcConfig(iceServers: [.init(urls: ["turn:localhost"], username: "u", password: "p")],
-                           iceTransportPolicy: .relay, continualGatheringPolicy: .gatherOnce, enableSctpSnap: true)
-        #expect(defaults.autoSubscribe())
-        #expect(defaults.singlePeerConnection())
-        #expect(defaults.joinRetries() == 3)
-        #expect(defaults.iceServers().isEmpty)
-        #expect(abs(configured.connectTimeout() - 1.234567) < 0.000001)
-        #expect(configured.otherSdks() == "components:2")
-        #expect(configured.iceServers().first?.password == "p")
-        #expect(configured.enableSctpSnap())
+        let defaults = defaultRoomOptions()
+        var configured = defaults
+        configured.connectTimeout = 1.234567
+        configured.sdk = "probe"
+        configured.sdkVersion = "1"
+        configured.otherSdks = "components:2"
+        configured.maxStreamPayloadBytes = 1 << 33
+        configured.iceServers = [.init(urls: ["turn:localhost"], username: "u", password: "p")]
+        configured.iceTransportPolicy = .relay
+        configured.continualGatheringPolicy = .gatherOnce
+        configured.enableSctpSnap = true
+        #expect(defaults.autoSubscribe)
+        #expect(defaults.singlePeerConnection)
+        #expect(defaults.joinRetries == 3)
+        #expect(defaults.iceServers.isEmpty)
+        #expect(abs(configured.connectTimeout - 1.234567) < 0.000001)
+        #expect(configured.otherSdks == "components:2")
+        #expect(configured.iceServers.first?.password == "p")
+        #expect(configured.enableSctpSnap)
         var publish = defaultTrackPublishOptions()
         #expect(publish.simulcast)
         #expect(publish.dtx && publish.red)
@@ -232,13 +235,12 @@ struct FfiRoomTests {
         do {
             let source = try await room.createVideoTrack(name: "options", width: 640, height: 360, screencast: false)
             let track = try source.info()
-            let startup = try configured.withPublishTrack(track: track, publishOptions: publish)
-            #expect(configured.publishTrackCount() == 0)
-            #expect(startup.publishTrackCount() == 1)
-            #expect(startup.publishTrackOptions() == [publish])
-            #expect(track.name() == "options")
+            let startup = NativeStartupTrack(track: track, options: publish)
+            #expect(startup.options == publish)
+            #expect(configured.maxStreamPayloadBytes == 1 << 33)
+            #expect(track.observation().values.name == "options")
             try await source.setMuted(muted: true)
-            #expect(track.isMuted())
+            #expect(track.observation().values.muted)
             try await room.disconnect()
         } catch {
             try await room.disconnect()

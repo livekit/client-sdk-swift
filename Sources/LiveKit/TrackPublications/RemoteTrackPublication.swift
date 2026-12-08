@@ -66,10 +66,10 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     public func set(subscribed newValue: Bool) async throws {
         let participant = try await requireParticipant()
         let room = try participant.requireRoom()
-        guard let identity = participant.identity else { throw LiveKitError(.invalidState) }
+        guard let association = nativeAssociation else { throw LiveKitError(.invalidState) }
         do {
-            let native = try room.requireNativeRoom().publication(identity: identity.stringValue, sid: sid.stringValue)
-            try await native.setSubscribed(subscribed: newValue)
+            let native = try room.requireNativeRoom()
+            try await native.setPublicationSubscribed(publication: association, subscribed: newValue)
         } catch { throw LiveKitError.mappingNative(error) }
         _localState.mutate { $0.isSubscribePreferred = newValue }
     }
@@ -269,18 +269,18 @@ extension RemoteTrackPublication {
         }
         let participant = try await requireParticipant()
         let room = try participant.requireRoom()
-        guard let identity = participant.identity else { throw LiveKitError(.invalidState) }
+        guard let association = nativeAssociation else { throw LiveKitError(.invalidState) }
         do {
-            let native = try room.requireNativeRoom().publication(identity: identity.stringValue, sid: sid.stringValue)
+            let native = try room.requireNativeRoom()
             if settings.dimensions != previous.dimensions, settings.dimensions.width > 0, settings.dimensions.height > 0 {
-                try await native.setVideoDimensions(width: UInt32(settings.dimensions.width), height: UInt32(settings.dimensions.height))
+                try await native.setPublicationVideoDimensions(publication: association, width: UInt32(settings.dimensions.width), height: UInt32(settings.dimensions.height))
             }
             // The server ignores quality for audio, so only video reaches the video-only native command.
             if settings.videoQuality != previous.videoQuality, kind == .video {
-                try await native.setVideoQuality(quality: settings.videoQuality.toNativeType())
+                try await native.setPublicationVideoQuality(publication: association, quality: settings.videoQuality.toNativeType())
             }
             if settings.isEnabled != previous.isEnabled {
-                try await native.setEnabled(enabled: settings.isEnabled)
+                try await native.setPublicationEnabled(publication: association, enabled: settings.isEnabled)
             }
         } catch { throw LiveKitError.mappingNative(error) }
         _localState.mutate { $0.trackSettings = settings }

@@ -71,8 +71,7 @@ public class RemoteAudioTrack: Track, RemoteTrackProtocol, AudioTrackProtocol, @
 
     private let nativeFrames = StateSync<AnyTaskCancellable?>(nil)
 
-    func receiveNativeAudio(_ native: NativeRemoteAudioTrack) async throws {
-        let frames = try await native.frames(channels: 1, capacity: 8)
+    func receiveNativeAudio(_ frames: NativeAudioFrames) {
         let adapter = _adapter
         nativeFrames.mutate {
             $0 = Task {
