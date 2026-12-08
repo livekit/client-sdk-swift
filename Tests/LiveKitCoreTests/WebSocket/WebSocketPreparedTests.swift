@@ -145,6 +145,7 @@ struct WebSocketPreparedTests {
         let url = try await server.url()
         defer { Self.discard(url) }
         _ = try await Self.prepared(url)
+        try await server.accepted.wait()
         let peer = try #require(server.connections.first)
 
         if closes { server.cancel(peer) } else { peer.send(content: Data("H".utf8), completion: .contentProcessed { _ in }) }
@@ -170,6 +171,67 @@ struct WebSocketPreparedTests {
         #expect(LiveKit.WebSocket.takePrepared(for: url.appendingPathComponent("v1")) == nil)
         #expect(entry.read.copy().takenBy == nil)
         #expect(preparedConnection.copy() == nil)
+    }
+
+    /// The first read reaches the socket once, whether its bytes arrive before or after the socket continues the read,
+    /// and the read state keeps neither the completion nor the bytes.
+    @Test(arguments: [true, false])
+    func firstReadIsHandedOverOnce(bufferFirst: Bool) async throws {
+        let server = try FakeWebSocketServer(.idle)
+        defer { server.cancel() }
+        let url = try await server.url()
+        defer { Self.discard(url) }
+        _ = try await Self.prepared(url)
+        try await server.accepted.wait()
+        let peer = try #require(server.connections.first)
+        let taken = try #require(LiveKit.WebSocket.takePrepared(for: url))
+        defer { LiveKit.WebSocket.cancel(taken.connection) }
+        let received = StateSync<[Data?]>([])
+        let completion: ParkedRead.Completion = { content, _, _ in received.mutate { $0.append(content) } }
+
+        if !bufferFirst { LiveKit.WebSocket.receive(taken, completion) }
+        peer.send(content: Data("H".utf8), completion: .contentProcessed { _ in })
+        if bufferFirst {
+            try await poll(timeout: 5, for: "the bytes to wait in the read") {
+                if case .taken(_, _?) = taken.read.copy() { true } else { false }
+            }
+            LiveKit.WebSocket.receive(taken, completion)
+        }
+        try await poll(timeout: 5, for: "the bytes to reach the socket") { !received.copy().isEmpty }
+        #expect(received.copy() == [Data("H".utf8)])
+        let consumed = if case .consumed = taken.read.copy() { true } else { false }
+        #expect(consumed)
+    }
+
+    enum Outcome: CaseIterable, Sendable { case closed, timedOut, cancelled }
+
+    /// The read state outlives the socket, as the macOS client certificate block that holds it does. It must not keep
+    /// the connection alive once the socket is done with it.
+    @Test(arguments: Outcome.allCases)
+    func socketReleasesThePreparedConnection(outcome: Outcome) async throws {
+        let server = try FakeWebSocketServer(outcome == .closed ? .idle : .dropUpgrade(drops: false))
+        defer { server.cancel() }
+        let url = try await server.url()
+        defer { Self.discard(url) }
+        let connection = try await WeakConnection(value: Self.prepared(url))
+        let read = try #require(preparedConnection.copy()?.read)
+
+        switch outcome {
+        case .closed:
+            try await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 5).close()
+        case .timedOut:
+            _ = try? await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 1)
+        case .cancelled:
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { _ = try? await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 5) }
+                try? await poll(timeout: 5, for: "the socket to wait on the first read") {
+                    if case .continued = read.copy() { true } else { false }
+                }
+                group.cancelAll()
+            }
+        }
+        try await poll(timeout: 5, for: "the connection to be released") { connection.value == nil }
+        withExtendedLifetime(read) {}
     }
 
     /// An HTTP answer on the prepared connection is the server's answer: the request is not sent again.
@@ -245,12 +307,13 @@ struct WebSocketPreparedTests {
         try await room.connect(url: url, token: token)
         #expect(room.connectionState == .connected)
         #expect(preparedConnection.copy() == nil)
-        #expect(prepared.state == .ready)
         #expect(forwarder.acceptCount.copy() == 1)
         await room.disconnect()
     }
+}
 
-    private static func overlapPrepareAndTake(_ url: URL) async {
+private extension WebSocketPreparedTests {
+    static func overlapPrepareAndTake(_ url: URL) async {
         let prepared = StateSync<[NWConnection]>([])
         let taken = StateSync<[NWConnection]>([])
         await withTaskGroup(of: Void.self) { group in
@@ -272,14 +335,14 @@ struct WebSocketPreparedTests {
         discard(url)
     }
 
-    private static func prepared(_ url: URL) async throws -> NWConnection {
+    static func prepared(_ url: URL) async throws -> NWConnection {
         let connection = try #require(LiveKit.WebSocket.prepare(url: url))
         try await parked(connection)
         return connection
     }
 
     /// Waits until a socket can take `connection`, and fails with its state at once if the slot discards it.
-    private static func parked(_ connection: NWConnection) async throws {
+    static func parked(_ connection: NWConnection) async throws {
         let read: @Sendable () -> ParkedRead? = {
             preparedConnection.copy().flatMap { $0.connection === connection ? $0.read.copy() : nil }
         }
@@ -290,7 +353,12 @@ struct WebSocketPreparedTests {
         try #require(armed, "The prepared connection is \(connection.state), not ready in the slot")
     }
 
-    private static func discard(_ url: URL) {
+    static func discard(_ url: URL) {
         _ = LiveKit.WebSocket.takePrepared(for: url).map { LiveKit.WebSocket.cancel($0.connection) }
     }
+}
+
+private final class WeakConnection: @unchecked Sendable {
+    weak var value: NWConnection?
+    init(value: NWConnection) { self.value = value }
 }

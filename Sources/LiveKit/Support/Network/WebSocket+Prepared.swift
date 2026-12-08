@@ -38,10 +38,12 @@ enum ParkedRead {
     /// Taken by the socket for this URL, before it continued the read: replays what arrived meanwhile.
     case taken(by: URL, replay: (@Sendable (Completion) -> Void)?)
     case continued(by: URL, Completion)
+    /// The first read is delivered: nothing but the URL stays, as the client certificate block holds this state.
+    case consumed(by: URL)
 
     var takenBy: URL? {
         switch self {
-        case let .taken(url, _), let .continued(url, _): url
+        case let .taken(url, _), let .continued(url, _), let .consumed(url): url
         case .idle, .armed: nil
         }
     }
@@ -75,21 +77,27 @@ extension WebSocket {
             connection.stateUpdateHandler = { [weak connection] state in
                 switch state {
                 case .ready:
-                    read.mutate { if case .idle = $0 { $0 = .armed } }
-                    connection?.receive(minimumIncompleteLength: 1, maximumLength: upgradeResponseLimit) { content, _, isComplete, error in
-                        let next: @Sendable () -> Void = read.mutate { state in
-                            switch state {
-                            case .idle, .armed:
-                                state = .idle
-                                return { discardPrepared(id) }
-                            case let .taken(url, _):
-                                state = .taken(by: url, replay: { $0(content, isComplete, error) })
-                                return {}
-                            case let .continued(_, completion):
-                                return { completion(content, isComplete, error) }
+                    read.mutate { state in
+                        guard case .idle = state, let connection else { return }
+                        connection.receive(minimumIncompleteLength: 1, maximumLength: upgradeResponseLimit) { content, _, isComplete, error in
+                            let next: @Sendable () -> Void = read.mutate { state in
+                                switch state {
+                                case .idle, .armed:
+                                    state = .idle
+                                    return { discardPrepared(id) }
+                                case let .taken(url, _):
+                                    state = .taken(by: url, replay: { $0(content, isComplete, error) })
+                                    return {}
+                                case let .continued(url, completion):
+                                    state = .consumed(by: url)
+                                    return { completion(content, isComplete, error) }
+                                case .consumed:
+                                    return {}
+                                }
                             }
+                            next()
                         }
-                        next()
+                        state = .armed
                     }
                 case .failed, .waiting: discardPrepared(id)
                 default: break
@@ -131,7 +139,7 @@ extension WebSocket {
     static func receive(_ taken: PreparedConnection, _ completion: @escaping ParkedRead.Completion) {
         let replay = taken.read.mutate { state -> (@Sendable (ParkedRead.Completion) -> Void)? in
             guard case let .taken(url, replay) = state else { return nil }
-            if replay == nil { state = .continued(by: url, completion) }
+            state = replay == nil ? .continued(by: url, completion) : .consumed(by: url)
             return replay
         }
         replay?(completion)
