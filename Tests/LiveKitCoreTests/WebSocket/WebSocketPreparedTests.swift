@@ -156,19 +156,19 @@ struct WebSocketPreparedTests {
         #expect(server.requests.copy().count == 1)
     }
 
-    /// A take that rejects a connection still opening leaves no URL for its client certificate.
+    /// A take that rejects a connection still opening closes it and leaves no URL for its client certificate.
     @Test func rejectedTakeLeavesNoIdentityURL() async throws {
         let server = try FakeWebSocketServer(.tlsClientHello)
         defer { server.cancel() }
-        var components = try #require(try await URLComponents(url: server.url(), resolvingAgainstBaseURL: false))
-        components.scheme = "wss"
-        let url = try #require(components.url)
+        let url = try await #require(URL(string: server.url().absoluteString.replacingOccurrences(of: "ws:", with: "wss:")))
         defer { Self.discard(url) }
         _ = try #require(LiveKit.WebSocket.prepare(url: url))
-        try await server.accepted.wait()
+        let ended = try await Self.ended(server)
         let entry = try #require(preparedConnection.copy())
 
         #expect(LiveKit.WebSocket.takePrepared(for: url.appendingPathComponent("v1")) == nil)
+        try await ended.wait()
+        withExtendedLifetime(entry.connection) {}
         #expect(entry.read.copy().takenBy == nil)
         #expect(preparedConnection.copy() == nil)
     }
@@ -344,6 +344,20 @@ private extension WebSocketPreparedTests {
         }
         let armed = if case .armed? = read() { true } else { false }
         try #require(armed, "The prepared connection is \(connection.state), not ready in the slot")
+    }
+
+    /// Completes when the connection that sent `server` its ClientHello reads the end: a FIN or a reset.
+    static func ended(_ server: FakeWebSocketServer) async throws -> AsyncCompleter<Void> {
+        _ = try await server.clientHello.wait()
+        let peer = try #require(server.connections.first)
+        let ended = AsyncCompleter<Void>(label: "peer end", defaultTimeout: 5)
+        @Sendable func receive() {
+            peer.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, isComplete, error in
+                if isComplete || error != nil { ended.resume(returning: ()) } else { receive() }
+            }
+        }
+        receive()
+        return ended
     }
 
     static func discard(_ url: URL) {
