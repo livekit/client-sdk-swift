@@ -91,7 +91,7 @@ actor SignalClient: Loggable {
             try await webSocket.send(data: data)
 
         } catch {
-            log("Failed to send queued request \(request) with error: \(error)", .warning,
+            log("failed to send queued signal request: request=\(request.messageName): \(error)", .warning,
                 telemetryMessage: "Failed to send queued signaling request")
         }
     })
@@ -209,11 +209,8 @@ actor SignalClient: Loggable {
 
         let isReconnect = reconnectMode != nil
 
-        if isReconnect {
-            log("Reconnecting with url: \(url)")
-        } else {
-            log("Connecting with url: \(url)")
-        }
+        // The query carries the join request (its offer SDP), so only the host is logged.
+        log("\(isReconnect ? "reconnecting" : "connecting"): host=\(url.host ?? "unknown")")
 
         _state.mutate { $0.connectionState = (isReconnect ? .reconnecting : .connecting) }
 
@@ -259,7 +256,7 @@ actor SignalClient: Loggable {
 
             // Attempt to validate with server, deriving validate URL from the actual WS URL
             let validateUrl = try Utils.toValidateUrl(url)
-            log("Validating with url: \(validateUrl)...")
+            log("validating connection: host=\(validateUrl.host ?? "unknown")")
             do {
                 try await HTTP.requestValidation(from: validateUrl, token: token)
                 // Re-throw original error since validation passed
@@ -349,7 +346,7 @@ private extension SignalClient {
     // Send request or enqueue while reconnecting
     func _sendRequest(_ request: Livekit_SignalRequest) async throws {
         guard connectionState != .disconnected else {
-            log("connectionState is .disconnected", .error)
+            log("connectionState is .disconnected")
             throw LiveKitError(.invalidState, message: "connectionState is .disconnected")
         }
 
@@ -442,7 +439,7 @@ private extension SignalClient {
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     func _process(_ signalResponse: Livekit_SignalResponse, encoded: Data) async {
         guard connectionState != .disconnected else {
-            log("connectionState is .disconnected", .error)
+            log("connectionState is .disconnected")
             return
         }
 
@@ -587,7 +584,7 @@ private extension SignalClient {
             break
 
         default:
-            log("Unhandled signal message: \(message)", .warning)
+            log("ignoring unhandled signal message: message=\(signalResponse.messageName)", .debug)
         }
     }
 }
@@ -919,7 +916,7 @@ private extension SignalClient {
         _pingTimeoutTimer.setTimerInterval(TimeInterval(jr.pingTimeout))
         _pingTimeoutTimer.setTimerBlock { [weak self] in
             guard let self else { return }
-            log("ping/pong timed out", .error)
+            log("signal ping timed out; reconnecting", .warning)
             await cleanUp(withError: LiveKitError(.serverPingTimedOut))
         }
 
@@ -971,6 +968,11 @@ extension Livekit_SignalResponse {
 }
 
 extension Livekit_SignalRequest {
+    /// The oneof case name only; payloads can carry SDP, candidates and participant metadata.
+    var messageName: String {
+        message.flatMap { Mirror(reflecting: $0).children.first?.label } ?? "unknown"
+    }
+
     func canBeQueued() -> Bool {
         switch message {
         case .syncState, .trickle, .offer, .answer, .simulate, .leave: false
@@ -982,7 +984,7 @@ extension Livekit_SignalRequest {
 private extension SignalClient {
     func requireWebSocket() async throws -> WebSocket {
         guard let result = _state.socket else {
-            log("WebSocket is nil", .error)
+            log("WebSocket is nil")
             throw LiveKitError(.invalidState, message: "WebSocket is nil")
         }
 

@@ -43,6 +43,7 @@ public protocol VideoRenderer: Sendable {
 
 final class VideoRendererAdapter: NSObject, LKRTCVideoRenderer {
     weak var renderer: VideoRenderer?
+    private let mediaLogs = MediaLogSummary(type: VideoRendererAdapter.self)
 
     init(renderer: VideoRenderer) {
         self.renderer = renderer
@@ -53,7 +54,11 @@ final class VideoRendererAdapter: NSObject, LKRTCVideoRenderer {
     }
 
     func renderFrame(_ frame: LKRTCVideoFrame?) {
-        guard let frame = frame?.toLKType() else { return }
+        guard let frame else { return }
+        guard let frame = frame.toLKType() else {
+            mediaLogs.record(.renderFailed, "skipping video frame render: reason=unsupported_buffer_type buffer_type=\(type(of: frame.buffer))")
+            return
+        }
         renderer?.render?(frame: frame)
         renderer?.render?(frame: frame, captureDevice: nil, captureOptions: nil)
     }

@@ -60,7 +60,7 @@ actor QueueActor<T: Sendable>: Loggable {
 
     func clear() {
         if !queue.isEmpty {
-            log("Clearing queue which is not empty", .warning)
+            log("Clearing queue which is not empty")
         }
 
         queue.removeAll()

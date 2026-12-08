@@ -126,7 +126,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         let track: Track
 
         guard let publication = trackPublications[trackSid] as? RemoteTrackPublication else {
-            log("Could not subscribe to mediaTrack \(trackSid), unable to locate track publication. existing sids: (\(_state.trackPublications.keys.map { String(describing: $0) }.joined(separator: ", ")))", .error)
+            log("track publication not found; retrying: track_sid=\(trackSid)")
             throw notifyDidFailToSubscribe(trackSid: trackSid, room: room,
                                            message: "Could not find published track with sid: \(trackSid)")
         }

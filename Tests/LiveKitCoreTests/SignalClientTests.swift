@@ -228,9 +228,18 @@ struct SignalClientTests {
         #expect(candidate.sdpMLineIndex == QueueResumeDelegate.candidate.sdpMLineIndex)
     }
 
+    @Test func cancellationIsRecognizedWhenWrapped() {
+        #expect(CancellationError().isCancellation)
+        #expect(LiveKitError(.cancelled).isCancellation)
+        #expect(LiveKitError(.network, internalError: LiveKitError(.cancelled)).isCancellation)
+        #expect(!LiveKitError(.network, internalError: LiveKitError(.timedOut)).isCancellation)
+    }
+
     @Test func messageNameOmitsPayload() {
         let response = Livekit_SignalResponse.with { $0.refreshToken = "secret.jwt" }
         #expect(response.messageName == "refreshToken")
+        let request = Livekit_SignalRequest.with { $0.offer = .with { $0.sdp = "v=0 secret" } }
+        #expect(request.messageName == "offer")
     }
 }
 

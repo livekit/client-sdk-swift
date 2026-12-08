@@ -508,7 +508,7 @@ public class VideoView: NativeView, Loggable {
         }
 
         guard let track = state.track else {
-            log("track is nil, cannot layout without track", .warning)
+            log("track is nil, cannot layout without track")
             return
         }
 

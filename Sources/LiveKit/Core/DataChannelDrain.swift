@@ -364,7 +364,7 @@ final class DataChannelDrain<Stage: SendStage>: NSObject, LKRTCDataChannelDelega
                 // write reports success to its submitter, so without this line the only evidence
                 // of loss below a hundred packets is the missing data at the far end.
                 if state.dropped == 1 || state.dropped % Self.dropLogInterval == 0 {
-                    log("Dropped \(state.dropped) writes on '\(label)' under backpressure", .warning)
+                    log("dropped data channel writes under backpressure: channel=\(label) dropped_count=\(state.dropped)", .warning)
                 }
                 evicted.settle(with: .success(()))
             }

@@ -99,7 +99,10 @@ public final class PreConnectAudioBuffer: NSObject, Sendable, Loggable {
         agentCompleter.reset()
         agentCompleter.set(defaultTimeout: timeout)
 
-        state.mutate { state in
+        // The replaced stream and recorder are released after unlocking: ending them can log,
+        // and a logger may read `recorder`.
+        let displaced = state.mutate { state in
+            let displaced = (state.recorder, state.audioStream)
             state.recorder = newRecorder
             state.audioStream = stream
             state.timeoutTask = Task { [weak self] in
@@ -107,7 +110,9 @@ public final class PreConnectAudioBuffer: NSObject, Sendable, Loggable {
                 try Task.checkCancellation()
                 self?.stopRecording(flush: true)
             }.cancellable()
+            return displaced
         }
+        withExtendedLifetime(displaced) {}
 
         room?.add(delegate: self)
     }
@@ -210,7 +215,7 @@ public final class PreConnectAudioBuffer: NSObject, Sendable, Loggable {
         }
         try await writer.close()
 
-        log("Sent \(recorder.duration(sentSize))s = \(sentSize / 1024)KB of audio data to \(destinations.count) agent(s) \(destinations)", .info)
+        log("Sent \(recorder.duration(sentSize))s = \(sentSize / 1024)KB of audio data to \(destinations.count) agent(s)", .info)
     }
 }
 
@@ -244,7 +249,7 @@ extension PreConnectAudioBuffer: RoomDelegate {
         guard participant.kind == .agent,
               participant._state.agentAttributes?.lkPublishOnBehalf == nil, // exclude avatar workers
               state == .active, let agent = participant.identity else { return }
-        log("Detected active agent participant: \(agent)", .info)
+        log("Detected active agent participant", .info)
         agentCompleter.resume(returning: agent)
     }
 }

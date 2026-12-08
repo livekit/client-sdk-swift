@@ -110,7 +110,7 @@ extension Room {
         }
 
         if snapshot.region != nil, !isPreparedUrlMatching {
-            log("Discarding prepared region, URL changed to \(providedUrl)", .info)
+            log("Discarding prepared region, URL changed: host=\(providedUrl.host ?? "unknown")", .info)
         }
 
         return _state.mutate { state -> RegionInfo? in

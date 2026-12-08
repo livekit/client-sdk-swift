@@ -143,7 +143,7 @@ actor RegionManager: Loggable {
                 applyFetchedRegions(parsed.regions)
                 return parsed.regions
             } catch {
-                log("[Region] Failed to fetch region settings: \(error)", .error)
+                log("[Region] Failed to fetch region settings: \(error)")
                 throw error
             }
         }

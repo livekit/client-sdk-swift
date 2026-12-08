@@ -40,7 +40,7 @@ extension Task where Success == Void, Failure == Never {
             do {
                 _ = try await operation()
             } catch {
-                DiscardingTask.log("Task error: \(error)", .error,
+                DiscardingTask.log("discarded task failed: \(error)", error is CancellationError ? .debug : .error,
                                    file: file, function: function, line: line)
             }
         }
@@ -67,8 +67,8 @@ extension Task where Success == Void, Failure == Never {
             do {
                 _ = try await operation()
             } catch {
-                DiscardingTask.log("Task error: \(error)", .error, telemetryMessage: telemetryMessage,
-                                   file: file, function: function, line: line)
+                DiscardingTask.log("discarded task failed: \(error)", error is CancellationError ? .debug : .error,
+                                   telemetryMessage: telemetryMessage, file: file, function: function, line: line)
             }
         }
     }

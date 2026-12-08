@@ -450,7 +450,7 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
                         roomOptions: RoomOptions? = nil) async throws
     {
         guard let providedUrl = URL(string: urlString), providedUrl.isValidForConnect else {
-            log("URL parse failed", .error)
+            log("URL parse failed")
             throw LiveKitError(.failedToParseUrl)
         }
 

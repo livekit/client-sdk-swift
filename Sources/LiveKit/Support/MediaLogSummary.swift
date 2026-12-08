@@ -16,13 +16,14 @@
 
 import Foundation
 
-// ponytail: no timer, so a burst that ends mid-window is summarized at the owner's stop or release;
-// add a scheduled flush if a bounded summary delay is ever needed.
+// ponytail: no per-session tag, so a callback already in flight when the owner stops counts into the
+// next session (never lost or counted twice); tag each frame with an epoch if exact attribution matters.
 
 /// Counts repeated media diagnostics. Healthy frames never enter this helper.
 ///
-/// The first occurrence of an event is logged at once. Repeats are only counted, and summarized by
-/// the next occurrence after `interval`, by ``flush()`` (the owner's stop), or at deinit.
+/// The first occurrence of an event is logged at once and schedules one close of its episode after
+/// `interval`; nothing is scheduled per repeat. Repeats are only counted, and summarized by that close,
+/// by ``flush()`` (the owner's stop), or at deinit.
 final class MediaLogSummary: Sendable {
     enum Event: String, CaseIterable, Sendable {
         case processingBusy = "video.processing_busy"
@@ -34,15 +35,18 @@ final class MediaLogSummary: Sendable {
         case missingPixelBuffer = "video.missing_pixel_buffer"
         case conversionFailed = "video.conversion_failed"
         case renderUnsafeDimensions = "video.render_unsafe_dimensions"
+        case renderFailed = "video.render_failed"
         case converterUnavailable = "audio.converter_unavailable"
         case engineMissing = "audio.engine_missing"
         case recordConversionFailed = "audio.record_conversion_failed"
         case engineUnavailable = "audio.engine_unavailable"
+        case mixRenderFailed = "audio.mix_render_failed"
+        case mixWriteFailed = "audio.mix_write_failed"
 
         var level: LogLevel {
             switch self {
             case .processingBusy, .processorDrop, .bufferNotReady, .engineUnavailable: .debug
-            case .conversionFailed, .recordConversionFailed: .error
+            case .conversionFailed, .recordConversionFailed, .renderFailed, .mixRenderFailed, .mixWriteFailed: .error
             default: .warning
             }
         }
@@ -55,6 +59,8 @@ final class MediaLogSummary: Sendable {
         let line: UInt
         let started: UInt64
         var repeats: UInt64 = 0
+        /// Replaces the first occurrence's message in telemetry; summaries are fixed text.
+        var exported: String?
 
         func summary(now: UInt64) -> String {
             "media diagnostic repeated: event=\(event.rawValue) repeated_count=\(repeats) window_ms=\(now > started ? (now - started) / 1_000_000 : 0)"
@@ -62,61 +68,81 @@ final class MediaLogSummary: Sendable {
     }
 
     typealias Emit = @Sendable (Entry, String) -> Void
+    typealias Schedule = @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
 
     private let entries = StateSync<[Event: Entry]>([:])
-    private let interval: UInt64
+    private let interval: TimeInterval
     private let now: @Sendable () -> UInt64
+    private let schedule: Schedule
     private let emit: Emit
 
     /// Five seconds bounds diagnostic volume without storing frame data or interpolated messages.
     init(type: Any.Type,
          interval: TimeInterval = 5,
          now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
+         schedule: @escaping Schedule = { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + $0, execute: $1) },
          emit: Emit? = nil)
     {
-        self.interval = UInt64(interval * 1_000_000_000)
+        self.interval = interval
         self.now = now
+        self.schedule = schedule
         self.emit = emit ?? { entry, body in
-            LKLog.log(body, entry.event.level, type: type, file: entry.file, function: entry.function, line: entry.line)
+            LKLog.log(body, entry.event.level, telemetryMessage: entry.exported, type: type, file: entry.file, function: entry.function, line: entry.line)
         }
     }
 
     deinit { flush() }
 
     /// Formats the first occurrence only; repeats take the lock and count, nothing else.
+    /// - Parameter exported: Replaces `message` in telemetry, for a message that carries system text.
     func record(_ event: Event, _ message: @autoclosure () -> String,
+                exported: @autoclosure () -> String? = nil,
                 file: StaticString = #fileID, function: StaticString = #function, line: UInt = #line)
     {
         let time = now()
-        let (first, ended): (Entry?, Entry?) = entries.mutateWithoutObservation { entries in
-            guard var entry = entries[event] else {
-                let entry = Entry(event: event, file: file, function: function, line: line, started: time)
-                entries[event] = entry
-                return (entry, nil)
+        let first: Entry? = entries.mutateWithoutObservation { entries in
+            guard entries[event] == nil else {
+                entries[event]?.repeats += 1
+                return nil
             }
-            entry.repeats += 1
-            // Another thread may have read an earlier time before taking the lock: never subtract below zero.
-            guard time > entry.started, time - entry.started >= interval else {
-                entries[event] = entry
-                return (nil, nil)
-            }
-            entries[event] = Entry(event: event, file: entry.file, function: entry.function, line: entry.line, started: time)
-            return (nil, entry)
+            let entry = Entry(event: event, file: file, function: function, line: line, started: time)
+            entries[event] = entry
+            return entry
         }
-        if let first { emit(first, message()) }
-        if let ended { emit(ended, ended.summary(now: time)) }
+        guard let first else { return }
+        var reported = first
+        reported.exported = exported()
+        emit(reported, message())
+        schedule(interval) { [weak self] in self?.close(event, started: first.started) }
+    }
+
+    /// Ends the episode that started at `started`, unless a flush already ended it.
+    private func close(_ event: Event, started: UInt64) {
+        let ended: Entry? = entries.mutateWithoutObservation { entries in
+            guard let entry = entries[event], entry.started == started else { return nil }
+            entries[event] = nil
+            return entry.repeats > 0 ? entry : nil
+        }
+        if let ended { emit(ended, ended.summary(now: now())) }
     }
 
     /// Summarizes and forgets every event, so the next occurrence logs in full again.
-    func flush() {
+    func flush() { detach()() }
+
+    /// Ends the episode now and returns its summaries to emit later. An owner calls this under its
+    /// own lock, at the transition that ends a lifetime, and invokes the result after unlocking:
+    /// a lifetime started in between counts into fresh entries.
+    func detach() -> @Sendable () -> Void {
         let drained = entries.mutateWithoutObservation { entries in
             defer { entries.removeAll() }
             return entries.values.filter { $0.repeats > 0 }
         }
-        guard !drained.isEmpty else { return }
-        let time = now()
-        for entry in drained {
-            emit(entry, entry.summary(now: time))
+        guard !drained.isEmpty else { return {} }
+        return { [now, emit] in
+            let time = now()
+            for entry in drained {
+                emit(entry, entry.summary(now: time))
+            }
         }
     }
 }

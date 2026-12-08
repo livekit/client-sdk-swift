@@ -26,6 +26,7 @@ class SampleBufferVideoRenderer: NativeView, Loggable {
 
     private let _state = StateSync(State())
     private let _sampleBufferDisplayPixelBufferProvider = SampleBufferDisplayPixelBufferProvider()
+    private nonisolated let mediaLogs = MediaLogSummary(type: SampleBufferVideoRenderer.self)
 
     override init(frame: CGRect) {
         sampleBufferDisplayLayer = AVSampleBufferDisplayLayer()
@@ -65,12 +66,13 @@ extension SampleBufferVideoRenderer: LKRTCVideoRenderer {
         guard let frame else { return }
 
         guard let pixelBuffer = _sampleBufferDisplayPixelBufferProvider.makePixelBuffer(from: frame.buffer) else {
-            log("pixelBuffer is nil", .error)
+            // The provider logs the cause at debug; this counts the dropped frames.
+            mediaLogs.record(.renderFailed, "skipping video frame render: reason=pixel_buffer_unavailable")
             return
         }
 
         guard let sampleBuffer = CMSampleBuffer.from(pixelBuffer) else {
-            log("Failed to convert CVPixelBuffer to CMSampleBuffer", .error)
+            mediaLogs.record(.renderFailed, "skipping video frame render: reason=sample_buffer_conversion_failed")
             return
         }
 
@@ -129,7 +131,7 @@ private final class SampleBufferDisplayPixelBufferProvider: @unchecked Sendable,
             return rtcI420Buffer.toPixelBuffer()
         }
 
-        log("Unsupported video frame buffer type: \(type(of: buffer))", .error)
+        log("Unsupported video frame buffer type: \(type(of: buffer))")
         return nil
     }
 
@@ -153,14 +155,14 @@ private final class SampleBufferDisplayPixelBufferProvider: @unchecked Sendable,
         }
 
         guard let pixelBufferPool else {
-            log("Failed to create pixel buffer pool for sample-buffer rendering", .error)
+            log("Failed to create pixel buffer pool for sample-buffer rendering")
             return nil
         }
 
         // Materialize a new CVPixelBuffer because AVSampleBufferDisplayLayer
         // cannot interpret RTCCVPixelBuffer crop metadata on its own.
         guard let outputPixelBuffer = Self.makePixelBuffer(from: pixelBufferPool) else {
-            log("Failed to allocate pixel buffer for sample-buffer rendering", .error)
+            log("Failed to allocate pixel buffer for sample-buffer rendering")
             return nil
         }
 
@@ -180,7 +182,7 @@ private final class SampleBufferDisplayPixelBufferProvider: @unchecked Sendable,
         }
 
         guard didCropAndScale else {
-            log("Failed to crop and scale RTCCVPixelBuffer for sample-buffer rendering", .error)
+            log("Failed to crop and scale RTCCVPixelBuffer for sample-buffer rendering")
             return nil
         }
 

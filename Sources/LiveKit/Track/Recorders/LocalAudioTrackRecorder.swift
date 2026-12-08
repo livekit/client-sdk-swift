@@ -83,6 +83,8 @@ public final class LocalAudioTrackRecorder: NSObject, Sendable, AudioRenderer {
             self.state.mutate {
                 $0.continuation = nil
             }
+            // Also when the consumer ends the stream, not only stop().
+            self.mediaLogs.flush()
         }
 
         return stream
@@ -90,7 +92,6 @@ public final class LocalAudioTrackRecorder: NSObject, Sendable, AudioRenderer {
 
     /// Stops capturing audio from the local track.
     public func stop() {
-        mediaLogs.flush()
         state.continuation?.finish()
     }
 
@@ -105,12 +106,14 @@ public final class LocalAudioTrackRecorder: NSObject, Sendable, AudioRenderer {
 
 public extension LocalAudioTrackRecorder {
     func render(pcmBuffer: AVAudioPCMBuffer) {
+        // Stopped: a late buffer neither converts nor counts toward a finished recording.
+        guard let continuation = state.continuation else { return }
         if let data = pcmBuffer
             .resample(toSampleRate: Double(sampleRate))?
             .convert(toCommonFormat: format)?
             .toData()
         {
-            state.continuation?.yield(data)
+            continuation.yield(data)
         } else {
             mediaLogs.record(.recordConversionFailed, "dropping recorded audio buffer: reason=pcm_conversion_failed")
         }

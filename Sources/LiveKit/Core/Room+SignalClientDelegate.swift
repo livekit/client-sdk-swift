@@ -264,7 +264,7 @@ extension Room: SignalClientDelegate {
 
     @discardableResult
     func signalClient(_: SignalClient, didUpdateParticipants participants: [Livekit_ParticipantInfo]) async -> IndexSet {
-        log("participants: \(participants)")
+        log("received participant update: participant_count=\(participants.count)")
 
         var disconnectedParticipants = [(identity: Participant.Identity, participant: RemoteParticipant?)]()
         var newParticipants = [RemoteParticipant]()
@@ -339,7 +339,7 @@ extension Room: SignalClientDelegate {
             try await localParticipant.unpublish(publication: publication)
             log("Unpublished track(\(localTrack.trackSid)")
         } catch {
-            log("Failed to unpublish track(\(localTrack.trackSid), error: \(error)", .warning)
+            log("failed to unpublish track: track_sid=\(localTrack.trackSid): \(error)", .warning)
         }
     }
 
@@ -485,7 +485,8 @@ private extension Room {
             do {
                 try await _onParticipantDidDisconnect(identity: identity)
             } catch {
-                log("Failed to disconnect participant \(identity) with error: \(error)", .error)
+                // Only thrown when another clean-up already removed the participant.
+                log("skipping participant disconnect: already removed")
             }
         }
     }

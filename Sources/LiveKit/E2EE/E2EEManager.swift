@@ -219,7 +219,7 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
 
     func addRtpSender(publication: LocalTrackPublication, participantIdentity: Participant.Identity) async {
         guard publication.encryptionType != .none else {
-            log("encryptionType is .none, skipping creating frame cryptor...", .warning)
+            log("encryptionType is .none, skipping creating frame cryptor...")
             return
         }
 
@@ -247,7 +247,7 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
 
     func addRtpReceiver(publication: RemoteTrackPublication, participantIdentity: Participant.Identity) async {
         guard publication.encryptionType != .none else {
-            log("encryptionType is .none, skipping creating frame cryptor...", .warning)
+            log("encryptionType is .none, skipping creating frame cryptor...")
             return
         }
 
@@ -303,7 +303,7 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
 // MARK: - Frame encryption
 
 extension E2EEManager {
-    func frameCryptor(_ frameCryptor: LKRTCFrameCryptor, didStateChangeWithParticipantId participantId: String, with state: LKRTCFrameCryptorState) {
+    func frameCryptor(_ frameCryptor: LKRTCFrameCryptor, didStateChangeWithParticipantId _: String, with state: LKRTCFrameCryptorState) {
         guard let room = _room else {
             log("room is nil", .warning)
             return
@@ -314,7 +314,7 @@ extension E2EEManager {
             return
         }
 
-        log("frameCryptor didStateChangeWithParticipantId \(participantId) with state \(state.rawValue)")
+        log("frame cryptor state changed: state=\(state.rawValue)")
 
         room.delegates.notify { delegate in
             delegate.room?(room, trackPublication: publication, didUpdateE2EEState: state.toLKType())

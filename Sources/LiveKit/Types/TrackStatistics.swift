@@ -59,15 +59,15 @@ public class TrackStatistics: NSObject, @unchecked Sendable, Loggable {
         super.init()
 
         if transportStatistics.count > 1 {
-            log("More than 1 TransportStatistics exists", .warning)
+            log("More than 1 TransportStatistics exists")
         }
 
         if localIceCandidates.count > 1 {
-            log("More than 1 LocalIceCandidateStatistics exists", .warning)
+            log("More than 1 LocalIceCandidateStatistics exists")
         }
 
         if remoteIceCandidates.count > 1 {
-            log("More than 1 RemoteIceCandidateStatistics exists", .warning)
+            log("More than 1 RemoteIceCandidateStatistics exists")
         }
     }
 }

@@ -98,8 +98,8 @@ public final class MixerEngineObserver: AudioEngineObserver, Loggable {
     }
 
     /// Isolates producer diagnostics in tests without replacing the process logger.
-    init(mediaLogEmit: @escaping MediaLogSummary.Emit) {
-        mediaLogs = MediaLogSummary(type: Self.self, emit: mediaLogEmit)
+    init(mediaLogs: MediaLogSummary) {
+        self.mediaLogs = mediaLogs
     }
 
     public func setNext(_ handler: any AudioEngineObserver) {
@@ -276,6 +276,8 @@ public final class MixerEngineObserver: AudioEngineObserver, Loggable {
 
         micNode.stop()
         appNode.stop()
+        // The shared mixer lives for the whole process, so its repeats end with the engine.
+        mediaLogs.flush()
 
         return nextResult ?? 0
     }

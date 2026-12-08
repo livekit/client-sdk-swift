@@ -71,7 +71,7 @@ actor RpcServerManager: Loggable {
         do {
             try await publishAck(in: room, destinationIdentity: callerIdentity, requestId: requestId)
         } catch {
-            log("[Rpc] Failed to publish RPC ack for \(requestId)", .error)
+            log("[Rpc] Failed to publish RPC ack for \(requestId): \(error)", .error)
         }
 
         guard version == 1 else {
@@ -82,7 +82,7 @@ actor RpcServerManager: Loggable {
                                           payload: nil,
                                           error: RpcError.builtIn(.unsupportedVersion))
             } catch {
-                log("[Rpc] Failed to publish RPC error response for \(requestId)", .error)
+                log("[Rpc] Failed to publish RPC error response for \(requestId): \(error)", .error)
             }
             return
         }
@@ -98,7 +98,7 @@ actor RpcServerManager: Loggable {
                                     destinationIdentity: callerIdentity,
                                     requestId: requestId)
         } catch {
-            log("[Rpc] Failed to publish RPC response for \(requestId)", .error)
+            log("[Rpc] Failed to publish RPC response for \(requestId): \(error)", .error)
         }
     }
 
@@ -135,7 +135,7 @@ actor RpcServerManager: Loggable {
                                                           message: "RPC data stream malformed",
                                                           data: ""))
             } catch {
-                log("[Rpc] Failed to publish malformed-attrs error response for \(requestId)", .error)
+                log("[Rpc] Failed to publish malformed-attrs error response for \(requestId): \(error)", .error)
             }
             return
         }
@@ -144,7 +144,7 @@ actor RpcServerManager: Loggable {
         do {
             try await publishAck(in: room, destinationIdentity: callerIdentity, requestId: requestId)
         } catch {
-            log("[Rpc] Failed to publish RPC ack for \(requestId)", .error)
+            log("[Rpc] Failed to publish RPC ack for \(requestId): \(error)", .error)
         }
 
         guard version == RPC_STREAM_VERSION else {
@@ -155,7 +155,7 @@ actor RpcServerManager: Loggable {
                                           payload: nil,
                                           error: RpcError.builtIn(.unsupportedVersion))
             } catch {
-                log("[Rpc] Failed to publish RPC error response for \(requestId)", .error)
+                log("[Rpc] Failed to publish RPC error response for \(requestId): \(error)", .error)
             }
             return
         }
@@ -174,7 +174,7 @@ actor RpcServerManager: Loggable {
                                                           message: "Error reading RPC request payload",
                                                           data: ""))
             } catch {
-                log("[Rpc] Failed to publish read-failure error response for \(requestId)", .error)
+                log("[Rpc] Failed to publish read-failure error response for \(requestId): \(error)", .error)
             }
             return
         }
@@ -190,7 +190,7 @@ actor RpcServerManager: Loggable {
                                     destinationIdentity: callerIdentity,
                                     requestId: requestId)
         } catch {
-            log("[Rpc] Failed to publish RPC response for \(requestId)", .error)
+            log("[Rpc] Failed to publish RPC response for \(requestId): \(error)", .error)
         }
     }
 
@@ -225,7 +225,7 @@ actor RpcServerManager: Loggable {
         } catch let error as RpcError {
             return .failure(error)
         } catch {
-            log("[Rpc] Uncaught error returned by RPC handler for \(method): \(error). Returning APPLICATION_ERROR instead.", .warning,
+            log("RPC handler threw a non-RpcError; returning APPLICATION_ERROR: \(error)", .warning,
                 telemetryMessage: "RPC handler returned an unexpected error")
             return .failure(RpcError.builtIn(.applicationError))
         }

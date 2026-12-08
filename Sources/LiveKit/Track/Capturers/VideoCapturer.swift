@@ -131,8 +131,8 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
         _state.startStopCounter == 0 ? .stopped : .started
     }
 
-    init(delegate: LKRTCVideoCapturerDelegate, processor: VideoProcessor? = nil, mediaLogEmit: MediaLogSummary.Emit? = nil) {
-        mediaLogs = MediaLogSummary(type: Self.self, emit: mediaLogEmit)
+    init(delegate: LKRTCVideoCapturerDelegate, processor: VideoProcessor? = nil, mediaLogs: MediaLogSummary? = nil) {
+        self.mediaLogs = mediaLogs ?? MediaLogSummary(type: Self.self)
         self.delegate = delegate
         _state = StateSync(State(processor: processor))
         super.init()
@@ -189,16 +189,18 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
     @objc
     @discardableResult
     public func stopCapture() async throws -> Bool {
-        let didStop = _state.mutate {
+        let summaries: (@Sendable () -> Void)? = _state.mutate {
             // Counter was already 0, so did NOT stop capturing with this call
             if $0.startStopCounter <= 0 {
-                return false
+                return nil
             }
             $0.startStopCounter -= 1
-            return $0.startStopCounter <= 0
+            guard $0.startStopCounter <= 0 else { return nil }
+            $0.lastCapture = nil
+            return mediaLogs.detach()
         }
 
-        guard didStop else {
+        guard let summaries else {
             // Already stopped
             return false
         }
@@ -208,9 +210,8 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
         }
 
         idleRepeatTimer.cancel()
-        _state.mutate { $0.lastCapture = nil }
 
-        mediaLogs.flush()
+        summaries()
         set(dimensions: nil)
 
         return true
@@ -369,8 +370,7 @@ extension VideoCapturer {
                          options: VideoCaptureOptions)
     {
         var rtcFrame: LKRTCVideoFrame = frame
-        // This producer owns the counted diagnostic; do not also log each failure in the converter.
-        guard var lkFrame: VideoFrame = frame.toLKType(reportFailure: false) else {
+        guard var lkFrame: VideoFrame = frame.toLKType() else {
             mediaLogs.record(.conversionFailed, "dropping video frame: reason=unsupported_buffer_type buffer_type=\(type(of: frame.buffer))")
             return
         }

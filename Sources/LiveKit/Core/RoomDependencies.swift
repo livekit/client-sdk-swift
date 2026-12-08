@@ -271,7 +271,7 @@ final class JoinDependencies: Sendable {
 
         await publisher.set { [weak room] offer, offerId in
             guard let room else { return }
-            room.log("Publisher onOffer with offerId: \(offerId), sdp: \(offer.sdp)")
+            room.log("sending publisher offer: offer_id=\(offerId) sdp_bytes=\(offer.sdp.utf8.count)")
             try await room.signalClient.send(offer: offer, offerId: offerId)
             room.connectSpan?.record("offer_sent")
         }

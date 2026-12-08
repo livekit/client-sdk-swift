@@ -213,7 +213,7 @@ private extension RemoteTrackPublication {
 
     var engineConnectionState: ConnectionState {
         guard let participant, let room = participant._room else {
-            log("Participant is nil", .warning)
+            log("Participant is nil")
             return .disconnected
         }
 

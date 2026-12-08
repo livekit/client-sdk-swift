@@ -344,7 +344,7 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
                 do {
                     try await handler(reader, participantIdentity)
                 } catch {
-                    self?.log("Ordered text stream handler for topic '\(topic)' threw: \(error)", .warning,
+                    self?.log("text stream handler threw; continuing with the next stream: \(error)", .warning,
                               telemetryMessage: "Ordered text stream handler failed")
                 }
                 self?.handlerCompleted(topic: topic, streamID: streamID, token: token)
@@ -375,8 +375,8 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
         }
     }
 
-    private func logMissingHandler(topic: String, id: String, identity: String) {
-        log("Unable to find handler for incoming stream: \(id), topic: \(topic), opened by: \(identity)")
+    private func logMissingHandler(topic _: String, id: String, identity _: String) {
+        log("no handler for incoming stream; dropping it: stream_id=\(id)")
     }
 
     /// Runs `call` on the connection's outgoing manager. A cancel ends the wait at once, since the

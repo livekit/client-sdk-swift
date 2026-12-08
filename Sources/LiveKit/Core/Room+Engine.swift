@@ -503,7 +503,7 @@ extension Room {
                 try await primaryTransportConnectedCompleter.wait(timeout: _state.connectOptions.primaryTransportConnectTimeout)
                 log("[Connect] Subscriber transport connected")
             } catch {
-                log("[Connect] Subscriber transport failed to connect, error: \(error)", .error)
+                log("[Connect] Subscriber transport failed to connect, error: \(error)")
                 throw error
             }
             try Task.checkCancellation()
@@ -521,7 +521,7 @@ extension Room {
                     try await publisherTransportConnectedCompleter.wait(timeout: _state.connectOptions.publisherTransportConnectTimeout)
                     log("[Connect] Publisher transport connected")
                 } catch {
-                    log("[Connect] Publisher transport failed to connect, error: \(error)", .error)
+                    log("[Connect] Publisher transport failed to connect, error: \(error)")
                     throw error
                 }
             }
@@ -612,9 +612,11 @@ extension Room {
                             self.log("[Connect] Full reconnect succeeded for attempt \(currentAttempt)")
                         }
                     } catch {
+                        // The last attempt's failure is the outer terminal error, logged once there.
+                        let isRetrying = currentAttempt < totalAttempts && !error.isCancellation
                         // A connect error can quote the server's response body: telemetry gets its category.
-                        self.log("[Connect] Reconnect mode: \(mode) failed with error: \(error)", .error,
-                                 telemetryMessage: "[Connect] Reconnect mode: \(mode) failed with error: \(error.logCategory)")
+                        self.log("reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error)", isRetrying ? .warning : .debug,
+                                 telemetryMessage: "reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error.logCategory)")
                         // Re-throw
                         throw error
                     }
@@ -641,7 +643,9 @@ extension Room {
                     await regionManager.resetAttempts()
                 }
             } catch {
-                log("[Connect] Sequence failed with error: \(error)")
+                // A disconnect cancels the retry task, not this one: classify by the error.
+                log("failed to reconnect; disconnecting: \(error)", error.isCancellation ? .debug : .error,
+                    telemetryMessage: "failed to reconnect; disconnecting: \(error.logCategory)")
                 if Task.isCancelled { reconnectSpan?.cancel() } else { reconnectSpan?.end(with: error) }
 
                 // Only clean up if the reconnect task wasn't cancelled — when cancelled,
@@ -706,7 +710,7 @@ extension Room {
 extension Room {
     func requirePublisher() throws -> Transport {
         guard let publisher = _state.transport?.publisher else {
-            log("Publisher is nil", .error)
+            log("Publisher is nil")
             throw LiveKitError(.invalidState, message: "Publisher is nil")
         }
 

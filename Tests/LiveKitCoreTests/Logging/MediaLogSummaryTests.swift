@@ -22,11 +22,22 @@ struct MediaLogSummaryTests {
     private final class Output: Sendable {
         let time = StateSync<UInt64>(0)
         let records = StateSync<[(MediaLogSummary.Entry, String)]>([])
+        let scheduled = StateSync<[@Sendable () -> Void]>([])
 
         func make() -> MediaLogSummary {
             MediaLogSummary(type: Self.self, interval: 5,
                             now: { [time] in time.copy() },
+                            schedule: { [scheduled] _, close in scheduled.mutate { $0.append(close) } },
                             emit: { [records] entry, body in records.mutate { $0.append((entry, body)) } })
+        }
+
+        /// Runs the scheduled closes, in the order their episodes started.
+        func fireScheduled() {
+            let closes = scheduled.mutate { closes in
+                defer { closes.removeAll() }
+                return closes
+            }
+            for close in closes { close() }
         }
 
         func advance(seconds: UInt64) { time.mutate { $0 += seconds * 1_000_000_000 } }
@@ -59,12 +70,30 @@ struct MediaLogSummaryTests {
         summary.record(.conversionFailed, "unused")
         output.advance(seconds: 4)
         summary.record(.conversionFailed, "unused")
+        #expect(output.scheduled.copy().count == 1)
+        output.fireScheduled()
         #expect(output.repeats == [0, 2])
         #expect(output.records.copy().last?.1.hasSuffix("repeated_count=2 window_ms=5000") == true)
-        // The next window counts from zero and is not formatted again.
-        summary.record(.conversionFailed, "unused")
+        // The next occurrence opens a new episode, logged in full.
+        summary.record(.conversionFailed, "again")
+        output.fireScheduled()
+        #expect(output.records.copy().map(\.1).last == "again")
+        #expect(output.repeats == [0, 2, 0])
+    }
+
+    @Test func aStaleCloseLeavesTheNextEpisodeOpen() {
+        let output = Output()
+        let summary = output.make()
+        summary.record(.processorDrop, "old")
         summary.flush()
-        #expect(output.repeats == [0, 2, 1])
+        output.advance(seconds: 1)
+        summary.record(.processorDrop, "new")
+        summary.record(.processorDrop, "unused")
+        let closes = output.scheduled.copy()
+        closes[0]()
+        #expect(output.repeats == [0, 0])
+        closes[1]()
+        #expect(output.repeats == [0, 0, 1])
     }
 
     @Test func flushStartsAnEpisodeOverPerEvent() {
@@ -85,6 +114,19 @@ struct MediaLogSummaryTests {
         #expect(output.repeats == [0, 0, 0, 2, 2, 0, 2])
     }
 
+    @Test func detachSeparatesTheEndedEpisodeFromTheNextOne() {
+        let output = Output()
+        let summary = output.make()
+        for _ in 0 ..< 3 { summary.record(.unsupportedFormat, "old") }
+        let ended = summary.detach()
+        #expect(output.records.copy().count == 1)
+        for _ in 0 ..< 2 { summary.record(.unsupportedFormat, "new") }
+        ended()
+        summary.flush()
+        #expect(output.records.copy().map(\.1).filter { !$0.contains("repeated") } == ["old", "new"])
+        #expect(output.repeats == [0, 0, 2, 1])
+    }
+
     @Test func toleratesAnEarlierTimeReadBeforeTheLock() {
         let output = Output()
         let summary = output.make()
@@ -101,7 +143,7 @@ struct MediaLogSummaryTests {
     func severity(_ event: MediaLogSummary.Event) {
         switch event {
         case .processingBusy, .processorDrop, .bufferNotReady, .engineUnavailable: #expect(event.level == .debug)
-        case .conversionFailed, .recordConversionFailed: #expect(event.level == .error)
+        case .conversionFailed, .recordConversionFailed, .renderFailed, .mixRenderFailed, .mixWriteFailed: #expect(event.level == .error)
         default: #expect(event.level == .warning)
         }
     }

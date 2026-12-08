@@ -86,6 +86,7 @@ public class AudioMixRecorder: Loggable, @unchecked Sendable {
     }
 
     private let _state = StateSync(State())
+    private let mediaLogs = MediaLogSummary(type: AudioMixRecorder.self)
 
     private let maxFrameCount: Int
 
@@ -151,7 +152,7 @@ public class AudioMixRecorder: Loggable, @unchecked Sendable {
 
     public func stop() {
         guard audioEngine.isRunning else {
-            log("Already stopped", .warning)
+            log("Already stopped")
             return
         }
         log()
@@ -165,6 +166,8 @@ public class AudioMixRecorder: Loggable, @unchecked Sendable {
         writeQueue.sync {
             audioFile = nil
         }
+        // After the write queue drains: its failures belong to this recording.
+        mediaLogs.flush()
     }
 
     // MARK: - Source
@@ -225,7 +228,9 @@ public class AudioMixRecorder: Loggable, @unchecked Sendable {
                                  nil)
 
         guard status == .success else {
-            log("Failed to render audio", .error)
+            // Expected while the engine reconfigures; the next tick retries.
+            guard status != .cannotDoInCurrentContext else { return }
+            mediaLogs.record(.mixRenderFailed, "dropping mixed audio buffer: reason=render_failed status=\(status.rawValue)")
             return
         }
 
@@ -233,7 +238,7 @@ public class AudioMixRecorder: Loggable, @unchecked Sendable {
         writeQueue.async { [weak self, renderBuffer, audioFile = self.audioFile] in
             guard let self else { return }
             guard let audioFile else {
-                log("Audio file is already closed", .error)
+                log("Audio file is already closed")
                 return
             }
 
@@ -241,8 +246,8 @@ public class AudioMixRecorder: Loggable, @unchecked Sendable {
                 try audioFile.write(from: renderBuffer)
             } catch {
                 // The write error can name the file: the app's logger gets it, telemetry its category.
-                log("Failed to write to audio file: \(error)", .error,
-                    telemetryMessage: "Failed to write to audio file: \(error.logCategory)")
+                mediaLogs.record(.mixWriteFailed, "failed to write mixed audio buffer: \(error)",
+                                 exported: "failed to write mixed audio buffer: \(error.logCategory)")
             }
         }
     }

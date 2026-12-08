@@ -205,9 +205,9 @@ public class VideoFrame: NSObject, @unchecked Sendable {
     }
 }
 
-extension LKRTCVideoFrame: Loggable {
-    /// Lets a producer that aggregates failures own its diagnostic instead of logging twice.
-    func toLKType(reportFailure: Bool = true) -> VideoFrame? {
+extension LKRTCVideoFrame {
+    /// Returns nil for an unknown buffer type. Callers run per frame, so each owns its diagnostic.
+    func toLKType() -> VideoFrame? {
         let lkBuffer: VideoBuffer
 
         if let rtcBuffer = buffer as? LKRTCCVPixelBuffer {
@@ -215,9 +215,6 @@ extension LKRTCVideoFrame: Loggable {
         } else if let rtcI420Buffer = buffer as? any LKRTCI420BufferProtocol {
             lkBuffer = I420VideoBuffer(rtcI420Buffer: rtcI420Buffer)
         } else {
-            if reportFailure {
-                log("video frame conversion returned no frame: reason=unsupported_buffer_type buffer_type=\(type(of: buffer))", .error)
-            }
             return nil
         }
 

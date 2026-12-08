@@ -25,7 +25,7 @@ struct SocketPath: Loggable {
     /// Creates a socket path or returns nil if the given path string is not valid.
     init?(_ path: String) {
         guard Self.isValid(path) else {
-            Self.log("Invalid socket path: \(path)", .error)
+            Self.log("invalid broadcast socket path: path_length=\(path.utf8.count)", .error)
             return nil
         }
         self.path = path

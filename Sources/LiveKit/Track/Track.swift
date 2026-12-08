@@ -246,7 +246,7 @@ public class Track: NSObject, @unchecked Sendable, Loggable {
         try await _startStopSerialRunner.run { [weak self] in
             guard let self else { return }
             guard _state.trackState != .stopped else {
-                log("Already stopped", .warning)
+                log("Already stopped")
                 return
             }
             try await stopCapture()
@@ -459,7 +459,7 @@ extension Track {
         }
 
         guard let statisticsReport else {
-            log("statisticsReport is nil", .error)
+            log("statisticsReport is nil")
             return
         }
 

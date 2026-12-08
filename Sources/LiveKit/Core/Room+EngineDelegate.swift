@@ -172,7 +172,7 @@ extension Room {
         }
 
         guard let participant else {
-            log("RemoteParticipant not found for sid: \(parseResult.participantSid), remoteParticipants: \(remoteParticipants)", .warning)
+            log("dropping remote track: participant not found: participant_sid=\(parseResult.participantSid)", .warning)
             return
         }
 
@@ -217,17 +217,17 @@ extension Room {
     func room(didReceiveTranscriptionPacket packet: Livekit_Transcription) {
         // Try to find matching Participant.
         guard let participant = allParticipants[Participant.Identity(from: packet.transcribedParticipantIdentity)] else {
-            log("[Transcription] Could not find participant: \(packet.transcribedParticipantIdentity)", .warning)
+            log("dropping transcription: participant not found")
             return
         }
 
         guard let publication = participant._state.read({ $0.trackPublications[Track.Sid(from: packet.trackID)] }) else {
-            log("[Transcription] Could not find publication: \(packet.trackID)", .warning)
+            log("dropping transcription: publication not found: track_sid=\(packet.trackID)")
             return
         }
 
         guard !packet.segments.isEmpty else {
-            log("[Transcription] Received segments are empty", .warning)
+            log("dropping transcription: no segments")
             return
         }
 

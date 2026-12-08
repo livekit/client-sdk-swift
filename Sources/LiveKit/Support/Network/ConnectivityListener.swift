@@ -83,7 +83,7 @@ extension ConnectivityListener {
 
 private extension ConnectivityListener {
     func set(path newValue: NWPath, notify _: Bool = false) {
-        log("status: \(newValue.status), interfaces: \(newValue.availableInterfaces.map { "\(String(describing: $0.type))-\(String(describing: $0.index))" }), gateways: \(newValue.gateways), activeIp: \(String(describing: newValue.availableInterfaces.first?.ipv4))")
+        log("status: \(newValue.status), interfaces: \(newValue.availableInterfaces.map { "\(String(describing: $0.type))-\(String(describing: $0.index))" })")
 
         // check if different path
         guard newValue != path else { return }

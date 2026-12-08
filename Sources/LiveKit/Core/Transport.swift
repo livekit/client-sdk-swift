@@ -246,7 +246,7 @@ final class Transport: NSObject, Loggable {
         // the connection to `.haveLocalOffer`, so an answer we are about to reject must not get
         // that far.
         if offerId == 0 {
-            log("Skipping validation for legacy server (missing offerId), latestOfferId: \(_latestOfferId)", .warning)
+            log("Skipping validation for legacy server (missing offerId), latestOfferId: \(_latestOfferId)")
         } else if offerId != _latestOfferId {
             throw LiveKitError(.invalidState, message: "OfferId mismatch, expected \(_latestOfferId) but got \(offerId)")
         }

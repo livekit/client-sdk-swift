@@ -217,7 +217,7 @@ class DataChannelPair: NSObject, @unchecked Sendable, Loggable {
                 return false
             }
             if isDuplicate {
-                log("Ignoring duplicate/out-of-order reliable data message", .warning)
+                log("Ignoring duplicate/out-of-order reliable data message")
                 return
             }
         }
@@ -245,7 +245,8 @@ class DataChannelPair: NSObject, @unchecked Sendable, Loggable {
                 $0.dataChannel(self, didReceiveDataPacket: decrypted, serialized: nil, encryptionType: encryptionType)
             }
         } catch {
-            log("Failed to decrypt data packet: \(error)", .error)
+            // The delegate reports each failure; a wrong key fails every packet.
+            log("failed to decrypt data packet; dropping it: \(error)")
             delegates.notify {
                 $0.dataChannel(self, didFailToDecryptDataPacket: dataPacket, error: LiveKitError(.decryptionFailed, internalError: error))
             }

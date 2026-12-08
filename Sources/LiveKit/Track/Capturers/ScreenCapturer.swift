@@ -149,7 +149,7 @@ public class ScreenCapturer: VideoCapturer, @unchecked Sendable {
 @available(macOS 12.3, iOS 27.0, *)
 extension ScreenCapturer: SCStreamDelegate {
     public func stream(_: SCStream, didStopWithError error: any Error) {
-        log("Stream stopped with error: \(error)", .error)
+        log("screen capture stream stopped; stopping capture: \(error)", (error as? SCStreamError)?.code == .userStopped ? .debug : .error)
         Task.discarding { [weak self] in
             try await self?.stopCapture()
         }

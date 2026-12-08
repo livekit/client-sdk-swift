@@ -238,6 +238,12 @@ extension LiveKitError {
 }
 
 extension Error {
+    /// Returns `true` for a task's cancellation, in its Swift or SDK form, also when wrapped in a ``LiveKitError``.
+    var isCancellation: Bool {
+        guard let error = self as? LiveKitError else { return self is CancellationError }
+        return error.type == .cancelled || error.internalError?.isCancellation == true
+    }
+
     /// Returns `true` for URLError, CFNetwork, and POSIX socket errors.
     var isNetworkError: Bool {
         if self is URLError { return true }
