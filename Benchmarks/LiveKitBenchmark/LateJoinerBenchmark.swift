@@ -131,7 +131,7 @@ let lateJoinerBenchmarks: @Sendable () -> Void = {
 }
 
 /// The participants publishing into a seeded room, and the tasks feeding their tracks.
-private struct SeededRoom {
+struct SeededRoom {
     var publishers: [Room] = []
     var feeders: [Task<Void, Never>] = []
 
@@ -155,11 +155,14 @@ private struct SeededRoom {
 ///
 /// Sequential so each publication is established before the next participant joins, and so a
 /// failure is attributable to one of them.
-private func seedRoom(named roomName: String,
-                      publisherCount: Int,
-                      roomOptions: RoomOptions,
-                      config: BenchmarkConfig,
-                      tokenGen: TokenGenerator) async throws -> SeededRoom
+func seedRoom(named roomName: String,
+              publisherCount: Int,
+              roomOptions: RoomOptions,
+              config: BenchmarkConfig,
+              tokenGen: TokenGenerator,
+              dimensions: Dimensions = Dimensions(width: 640, height: 360),
+              publishOptions: VideoPublishOptions? = nil,
+              connectOptions: ConnectOptions? = nil) async throws -> SeededRoom
 {
     var seeded = SeededRoom()
     do {
@@ -167,14 +170,15 @@ private func seedRoom(named roomName: String,
             let publisher = Room(roomOptions: roomOptions)
             seeded.publishers.append(publisher)
             try await publisher.connect(url: config.url,
-                                        token: tokenGen.generate(roomName: roomName, identity: "bench-pub-\(index)"))
+                                        token: tokenGen.generate(roomName: roomName, identity: "bench-pub-\(index)"),
+                                        connectOptions: connectOptions)
 
             // Camera source: see the note in BM-SESSION — the default is screen share.
             let track = await LocalVideoTrack.createBufferTrack(name: "camera",
                                                                 source: .camera,
                                                                 options: BufferCaptureOptions())
-            seeded.feeders.append(startFeedingFrames(into: track))
-            try await publisher.localParticipant.publish(videoTrack: track)
+            seeded.feeders.append(startFeedingFrames(into: track, dimensions: dimensions))
+            try await publisher.localParticipant.publish(videoTrack: track, options: publishOptions)
         }
 
         // Not just so the publications are announced: a publisher that has only just started is
