@@ -655,23 +655,14 @@ extension LocalParticipant {
         }
         log("[Publish] Added transceiver...")
 
-        do {
-            // Request a new track to the server
-            let trackInfo = try await room.signalClient.sendAddTrack(cid: sender.senderId,
-                                                                     name: track.name,
-                                                                     type: track.kind.toPBType(),
-                                                                     source: track.source.toPBType())
-            {
-                $0.sid = localTrackPublication.sid.stringValue
-                $0.simulcastCodecs = [
-                    Livekit_SimulcastCodec.with { sc in
-                        sc.cid = sender.senderId
-                        sc.codec = videoCodec.name
-                    },
-                ]
+        // Request a new track to the server. The backup codec always negotiates after its
+        // acknowledgement, so this is the sequential order spelled out.
+        let request = Self.backupCodecRequest(senderId: sender.senderId, track: track, videoCodec: videoCodec,
+                                              publicationSid: localTrackPublication.sid, layers: layers)
 
-                $0.layers = layers
-            }
+        do {
+            try await room.signalClient.sendAddTrack(request)
+            let trackInfo = try await room.signalClient.waitForTrack(cid: request.cid)
 
             log("[Publish] server responded trackInfo: \(trackInfo)")
 
@@ -685,9 +676,32 @@ extension LocalParticipant {
 
             try await room.publisherShouldNegotiate()
         } catch {
+            // No-op once the acknowledgement was consumed; releases the registration when the
+            // attempt died between the send and the wait.
+            await room.signalClient.cancelTrackPublication(cid: request.cid)
             setAdditionalVideoSender(nil, qualities: nil, for: videoCodec, on: track)
             await rollback(sender: sender, publisher: publisher, room: room)
             throw error
+        }
+    }
+
+    /// The AddTrack a backup codec registers for an already-published track.
+    private static func backupCodecRequest(senderId: String, track: LocalVideoTrack, videoCodec: VideoCodec,
+                                           publicationSid: Track.Sid, layers: [Livekit_VideoLayer]) -> Livekit_AddTrackRequest
+    {
+        Livekit_AddTrackRequest.with {
+            $0.cid = senderId
+            $0.name = track.name
+            $0.type = track.kind.toPBType()
+            $0.source = track.source.toPBType()
+            $0.sid = publicationSid.stringValue
+            $0.simulcastCodecs = [
+                Livekit_SimulcastCodec.with { sc in
+                    sc.cid = senderId
+                    sc.codec = videoCodec.name
+                },
+            ]
+            $0.layers = layers
         }
     }
 

@@ -92,7 +92,7 @@ struct SignalClientTests {
         let published = AsyncCompleter<Void>(label: "addTrack", defaultTimeout: 5)
         await client._delegate.notifyDetached { _ in
             do {
-                _ = try await client.sendAddTrack(cid: "TR_pending", name: "camera", type: .video) { _ in }
+                _ = try await client.addTrackAndWait(cid: "TR_pending")
                 published.resume(returning: ())
             } catch {
                 published.resume(throwing: error)
@@ -125,7 +125,7 @@ struct SignalClientTests {
         }
         await client.resumeQueues()
 
-        async let published = client.sendAddTrack(cid: "TR_pending", name: "camera", type: .video) { _ in }
+        async let published = client.addTrackAndWait(cid: "TR_pending")
         try await requested.wait()
         let responses: [Livekit_SignalResponse] = [
             .with { $0.leave = .with {
@@ -346,4 +346,17 @@ extension SignalClientTestDelegate {
     func signalClient(_: SignalClient, didReceiveMediaSectionsRequirement _: Livekit_MediaSectionsRequirement) async {}
     func signalClient(_: SignalClient, didReceiveDataTrackResponse _: Data) async {}
     func signalClient(_: SignalClient, didReceiveLeave _: Livekit_LeaveRequest_Action, reason _: Livekit_DisconnectReason, regions _: Livekit_RegionSettings?) async {}
+}
+
+extension SignalClient {
+    /// Register, send and await one acknowledgement — the shape the removed labelled
+    /// `sendAddTrack` overload used to provide, kept here for the tests that need it.
+    func addTrackAndWait(cid: String, name: String = "camera", type: Livekit_TrackType = .video) async throws -> Livekit_TrackInfo {
+        try await sendAddTrack(.with {
+            $0.cid = cid
+            $0.name = name
+            $0.type = type
+        })
+        return try await waitForTrack(cid: cid)
+    }
 }

@@ -33,7 +33,7 @@ extension SignalClientTests {
         let fixture = try await LeaveFixture(socket: socket)
         let client = fixture.client
 
-        let pending = Task { try await client.sendAddTrack(cid: "TR_pending", name: "camera", type: .video) { _ in } }
+        let pending = Task { try await client.addTrackAndWait(cid: "TR_pending") }
         try await fixture.requested.completer(for: "TR_pending").wait()
 
         let proceed = AsyncCompleter<Void>(label: "callback proceeds", defaultTimeout: 5)
@@ -64,7 +64,7 @@ extension SignalClientTests {
         let fixture = try await LeaveFixture(socket: socket, holding: "TR_sending", until: release)
         let client = fixture.client
 
-        let pending = Task { try await client.sendAddTrack(cid: "TR_pending", name: "camera", type: .video) { _ in } }
+        let pending = Task { try await client.addTrackAndWait(cid: "TR_pending") }
         try await fixture.requested.completer(for: "TR_pending").wait()
 
         try await fixture.publishFromDelegate(cid: "TR_sending") {}
@@ -90,7 +90,7 @@ extension SignalClientTests {
         }
         await client.resumeQueues()
         try await client.onWebSocketMessage(.data(Livekit_SignalResponse.with { $0.reconnect = .with { _ in } }.serializedData()), from: socket)
-        async let published = client.sendAddTrack(cid: "TR_next", name: "camera", type: .video) { _ in }
+        async let published = client.addTrackAndWait(cid: "TR_next")
         try await requested.completer(for: "TR_next").wait()
         try await client.onWebSocketMessage(.data(Livekit_SignalResponse.with { $0.trackPublished = .with {
             $0.cid = "TR_next"
@@ -141,7 +141,7 @@ private struct LeaveFixture {
             entered.resume(returning: ())
             do {
                 try await before()
-                _ = try await client.sendAddTrack(cid: cid, name: "camera", type: .video) { _ in }
+                _ = try await client.addTrackAndWait(cid: cid)
                 delegate.events.mutate { $0.append(.latePublication(nil)) }
             } catch {
                 delegate.events.mutate { $0.append(.latePublication((error as? LiveKitError)?.type)) }

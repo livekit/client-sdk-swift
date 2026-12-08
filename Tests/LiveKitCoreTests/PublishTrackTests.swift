@@ -119,6 +119,26 @@ struct PublishTrackTests {
         }
     }
 
+    /// Unpublishing and republishing the same track without waiting for the server to retire the
+    /// first one: the second AddTrack queues behind a track the server is still removing and is
+    /// never acknowledged, so the publish waits out its timeout.
+    ///
+    /// Before acknowledgements were scoped to one attempt this returned the retired publication's
+    /// SID straight from the cache — wrong rather than slow. Tracked for a real fix; the sequence
+    /// that waits for the removal is covered by ``republishingSameTrackUsesRemotePublicationSID``.
+    @Test func rapidRepublishOfTheSameTrackIsNotAcknowledged() async throws {
+        try await withKnownIssue("the server does not acknowledge an AddTrack that races its own unpublish") {
+            try await TestEnvironment.withRooms([RoomTestingOptions(canPublish: true), RoomTestingOptions(canSubscribe: true)]) { rooms in
+                let publisher = rooms[0].localParticipant
+                let track = TestAudioTrack()
+                let first = try await publisher.publish(audioTrack: track)
+                try await publisher.unpublish(publication: first)
+                let second = try await publisher.publish(audioTrack: track)
+                #expect(second.sid != first.sid)
+            }
+        }
+    }
+
     @Test func publishWithoutPermissions() async throws {
         try await TestEnvironment.withRoom(RoomTestingOptions(canPublish: false)) { room in
             let audioTrack = await LocalAudioTrack.createTrack()

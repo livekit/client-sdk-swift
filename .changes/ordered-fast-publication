@@ -1,2 +1,0 @@
-patch type="fixed" "Publishing a track now registers it with the server before negotiating"
-patch type="fixed" "Republishing a track after unpublishing it no longer reports the removed publication's SID"

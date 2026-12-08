@@ -703,27 +703,6 @@ extension SignalClient {
         try await _sendRequest(r)
     }
 
-    /// Send a track registration and await its acknowledgement.
-    func sendAddTrack(cid: String,
-                      name: String,
-                      type: Livekit_TrackType,
-                      source: Livekit_TrackSource = .unknown,
-                      encryption: Livekit_Encryption.TypeEnum = .none,
-                      _ populator: AddTrackRequestPopulator) async throws -> Livekit_TrackInfo
-    {
-        let addTrackRequest = try Livekit_AddTrackRequest.with {
-            $0.cid = cid
-            $0.name = name
-            $0.type = type
-            $0.source = source
-            $0.encryption = encryption
-            try populator(&$0)
-        }
-
-        try await sendAddTrack(addTrackRequest)
-        return try await waitForTrack(cid: cid)
-    }
-
     /// Register before sending; the caller must consume waitForTrack or cancelTrackPublication on failure.
     func sendAddTrack(_ request: Livekit_AddTrackRequest) async throws {
         try await _addTrackCompleters.register(for: request.cid)
