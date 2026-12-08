@@ -58,6 +58,7 @@ extension FakeWebSocketServer {
         frame(0x8, Data([UInt8(code >> 8), UInt8(code & 0xFF)]) + Data(reason.utf8))
     }
 
+    // ponytail: passes the request on as written, loopback Host included; rewrite Host and target for a server that routes by host.
     /// Opens the outbound leg only while the listener is open, and pumps bytes both ways once it is ready.
     func forward(_ inbound: NWConnection, to host: String, port: UInt16, tls: Bool) {
         let outbound = NWConnection(host: .init(host), port: .init(rawValue: port) ?? .any, using: tls ? .tls : .tcp)

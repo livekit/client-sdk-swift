@@ -107,7 +107,7 @@ actor WebSocket: Loggable, AsyncSequence {
         // Rejects a header with a line break before any socket opens.
         _ = try Self.upgradeRequest(url: url, key: key, headers: headers)
         let prepared = takePrepared(for: url)
-        let connection = prepared ?? NWConnection(to: .url(url), using: Self.makeParameters(url: url, timeoutInterval: timeoutInterval))
+        let connection = prepared?.connection ?? NWConnection(to: .url(url), using: Self.makeParameters(url: url, timeoutInterval: timeoutInterval))
         let core = Core(connection: connection, closeWait: closing.wait, onEvent: closing.onEvent)
 
         let opening = AsyncCompleter<UpgradeResponse>(label: "WebSocket.open", defaultTimeout: timeoutInterval)
@@ -119,7 +119,7 @@ actor WebSocket: Loggable, AsyncSequence {
                     let request = try Self.upgradeRequest(url: url, key: key, headers: headers)
                     let compressionOffers = WebSocketCompression.offers(in: headers)
                     connection.send(content: request, completion: .contentProcessed { _ in })
-                    Self.readUpgradeResponse(connection, url: url, key: key, options: (compressionOffers, triedRealms), into: opening)
+                    Self.readUpgradeResponse(connection, url: url, key: key, options: (compressionOffers, triedRealms), into: opening, prepared: prepared)
                 } catch {
                     opening.resume(with: .failure(error))
                 }

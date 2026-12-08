@@ -24,39 +24,73 @@ struct PreparedConnection {
     let connection: NWConnection
     /// `CLOCK_MONOTONIC` nanoseconds, which count while the device sleeps, after which no socket takes it.
     var expiry: UInt64
-    /// The URL of the socket that took it, set as it leaves the slot.
-    let takenBy: StateSync<URL?>
+    let read: StateSync<ParkedRead>
+}
+
+/// The read that a prepared connection keeps pending from `.ready` on. Anything it reads before a socket takes the
+/// connection, a close or an error included, discards the connection. After the take it is the socket's first read of
+/// the upgrade response.
+enum ParkedRead {
+    typealias Completion = @Sendable (Data?, Bool, NWError?) -> Void
+    /// Not takeable: not ready yet, or discarded.
+    case idle
+    case armed
+    /// Taken by the socket for this URL, before it continued the read: replays what arrived meanwhile.
+    case taken(by: URL, replay: (@Sendable (Completion) -> Void)?)
+    case continued(by: URL, Completion)
+
+    var takenBy: URL? {
+        switch self {
+        case let .taken(url, _), let .continued(url, _): url
+        case .idle, .armed: nil
+        }
+    }
 }
 
 // ponytail: one slot for the whole process, the latest prepare wins; key it by endpoint if apps prepare several hosts at once.
 let preparedConnection = StateSync<PreparedConnection?>(nil)
 
 extension WebSocket {
-    /// How long a prepared connection waits for a socket. LiveKit Cloud and `livekit-server` keep an idle connection
-    /// open for longer.
-    static let preparedLifetime: TimeInterval = 30
-
     /// Opens the TCP (and TLS) connection that the next socket to `url`'s scheme, host and port takes, so that its
     /// open skips those handshakes. Replaces, and cancels, an earlier one. Cancelled when it fails, when the server
-    /// asks for a client certificate before a socket takes it, or after `lifetime` if no socket takes it. Does not
-    /// block.
+    /// closes it, sends on it or asks for a client certificate before a socket takes it, or after `lifetime` if no
+    /// socket takes it. Does not block.
     ///
-    /// - Parameter url: The URL the socket opens, its scheme included: `ws` or `wss`.
+    /// - Parameters:
+    ///   - url: The URL the socket opens, its scheme included: `ws` or `wss`.
+    ///   - lifetime: Shorter than the idle time LiveKit Cloud and `livekit-server` allow.
     @discardableResult
-    static func prepare(url: URL, lifetime: TimeInterval = preparedLifetime) -> NWConnection? {
+    static func prepare(url: URL, lifetime: TimeInterval = 30) -> NWConnection? {
         guard let endpoint = endpoint(of: url) else { return nil }
         let id = UUID()
-        let takenBy = StateSync<URL?>(nil)
+        let read = StateSync(ParkedRead.idle)
         // The client identity depends on the socket's whole URL: untaken, there is none to pick by.
         let parameters = makeParameters(url: url, timeoutInterval: .defaultSocketConnect,
-                                        clientIdentityURL: { discardPrepared(id) ? nil : takenBy.copy() })
+                                        clientIdentityURL: { discardPrepared(id) ? nil : read.copy().takenBy })
         let connection = NWConnection(to: .url(url), using: parameters)
         let entry = PreparedConnection(id: id, endpoint: endpoint, connection: connection,
-                                       expiry: monotonicNow() + UInt64(lifetime * 1_000_000_000), takenBy: takenBy)
+                                       expiry: clock_gettime_nsec_np(CLOCK_MONOTONIC) + UInt64(lifetime * 1_000_000_000), read: read)
         let replaced = preparedConnection.mutate { prepared in
             defer { prepared = entry }
-            connection.stateUpdateHandler = { state in
+            connection.stateUpdateHandler = { [weak connection] state in
                 switch state {
+                case .ready:
+                    read.mutate { if case .idle = $0 { $0 = .armed } }
+                    connection?.receive(minimumIncompleteLength: 1, maximumLength: upgradeResponseLimit) { content, _, isComplete, error in
+                        let next: @Sendable () -> Void = read.mutate { state in
+                            switch state {
+                            case .idle, .armed:
+                                state = .idle
+                                return { discardPrepared(id) }
+                            case let .taken(url, _):
+                                state = .taken(by: url, replay: { $0(content, isComplete, error) })
+                                return {}
+                            case let .continued(_, completion):
+                                return { completion(content, isComplete, error) }
+                            }
+                        }
+                        next()
+                    }
                 case .failed, .waiting: discardPrepared(id)
                 default: break
                 }
@@ -65,28 +99,42 @@ extension WebSocket {
             return prepared?.connection
         }
         if let replaced { cancel(replaced) }
+        // Dispatch has no timer on a clock that counts sleep: the wall clock does, and uptime bounds a clock set back.
         queue.asyncAfter(deadline: .now() + lifetime) { discardPrepared(id) }
+        queue.asyncAfter(wallDeadline: .now() + lifetime) { discardPrepared(id) }
         return connection
     }
 
-    /// Takes the prepared connection when it goes where `url` does: a ready, unexpired one is the caller's to use and
-    /// cancel; one still opening, failed or expired is cancelled.
-    static func takePrepared(for url: URL) -> NWConnection? {
-        guard let endpoint = endpoint(of: url),
-              let taken = preparedConnection.mutate({ prepared -> PreparedConnection? in
-                  guard let entry = prepared, entry.endpoint == endpoint else { return nil }
-                  entry.takenBy.mutate { $0 = url }
-                  prepared = nil
-                  return entry
-              })
-        else { return nil }
-        guard monotonicNow() < taken.expiry, taken.connection.state == .ready,
-              taken.connection.currentPath?.status == .satisfied
-        else {
-            cancel(taken.connection)
-            return nil
+    /// Takes the prepared connection when it goes where `url` does and is of use: ready, with nothing read, unexpired,
+    /// and on a usable path. The caller sends the upgrade request on it, reads the response with ``receive(_:_:)``,
+    /// and cancels it. One that goes where `url` does but is of no use is cancelled.
+    static func takePrepared(for url: URL) -> PreparedConnection? {
+        guard let endpoint = endpoint(of: url) else { return nil }
+        let (taken, rejected) = preparedConnection.mutate { prepared -> (PreparedConnection?, NWConnection?) in
+            guard let entry = prepared, entry.endpoint == endpoint else { return (nil, nil) }
+            prepared = nil
+            // ponytail: a close still in flight passes these checks; the request then fails as on a fresh connection.
+            // `.armed` stands for `.ready`: under load `state` reads `.preparing` after the handler saw `.ready`.
+            let usable = clock_gettime_nsec_np(CLOCK_MONOTONIC) < entry.expiry && entry.connection.currentPath?.status == .satisfied
+                && entry.read.mutate { state in
+                    guard case .armed = state else { return false }
+                    state = .taken(by: url, replay: nil)
+                    return true
+                }
+            return usable ? (entry, nil) : (nil, entry.connection)
         }
-        return taken.connection
+        if let rejected { cancel(rejected) }
+        return taken
+    }
+
+    /// Continues the read of a taken connection: `completion` gets what it reads, once.
+    static func receive(_ taken: PreparedConnection, _ completion: @escaping ParkedRead.Completion) {
+        let replay = taken.read.mutate { state -> (@Sendable (ParkedRead.Completion) -> Void)? in
+            guard case let .taken(url, replay) = state else { return nil }
+            if replay == nil { state = .continued(by: url, completion) }
+            return replay
+        }
+        replay?(completion)
     }
 
     /// Whether the connection was still the prepared one, untaken: it is then cancelled.
@@ -99,10 +147,6 @@ extension WebSocket {
         }
         if let discarded { cancel(discarded) }
         return discarded != nil
-    }
-
-    private static func monotonicNow() -> UInt64 {
-        clock_gettime_nsec_np(CLOCK_MONOTONIC)
     }
 
     /// The scheme as the socket uses it, the host, and the port the scheme implies when the URL names none.

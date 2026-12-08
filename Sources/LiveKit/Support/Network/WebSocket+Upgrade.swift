@@ -129,9 +129,10 @@ extension WebSocket {
     /// Reads the answer to the upgrade request, at most ``upgradeResponseLimit`` bytes for all the heads together, and
     /// resumes `opening` once ``upgradeOutcome(_:key:url:compressionOffers:)`` settles it.
     static func readUpgradeResponse(_ connection: NWConnection, url: URL, key: String,
-                                    options: (compressionOffers: [WebSocketCompression.Offer], triedRealms: Set<String>), into opening: AsyncCompleter<UpgradeResponse>, read: Data = Data())
+                                    options: (compressionOffers: [WebSocketCompression.Offer], triedRealms: Set<String>), into opening: AsyncCompleter<UpgradeResponse>,
+                                    read: Data = Data(), prepared: PreparedConnection? = nil)
     {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: upgradeResponseLimit - read.count) { content, _, isComplete, error in
+        let handle: ParkedRead.Completion = { content, isComplete, error in
             let read = read + (content ?? Data())
             switch upgradeOutcome(read, key: key, url: url, compressionOffers: options.compressionOffers) {
             case let .opened(rest):
@@ -150,6 +151,10 @@ extension WebSocket {
                 }
                 readUpgradeResponse(connection, url: url, key: key, options: options, into: opening, read: read)
             }
+        }
+        if let prepared { return receive(prepared, handle) }
+        connection.receive(minimumIncompleteLength: 1, maximumLength: upgradeResponseLimit - read.count) { content, _, isComplete, error in
+            handle(content, isComplete, error)
         }
     }
 
