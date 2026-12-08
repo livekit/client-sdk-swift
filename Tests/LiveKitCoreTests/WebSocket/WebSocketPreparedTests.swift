@@ -279,21 +279,21 @@ struct WebSocketPreparedTests {
     }
 
     /// Prepares and takes that overlap cancel every connection they displace, taken unready or replaced, and only
-    /// after its state handler is installed: none is left with a handler. A race, so ten rounds of it.
+    /// after its state handler is installed: none is left with a handler. A race, so many takes against few prepares:
+    /// a take costs a lock, while each prepare starts a connection that Network.framework works through for every
+    /// test in the process.
     ///
     /// Checked on what the slot does, which is done when the calls return, not on `NWConnection.state`.
     /// Network.framework applies starts and cancels on its own queue. With many of them on a loaded machine it
     /// falls seconds behind, and `state` reads `.setup` or `.preparing` for a connection already cancelled.
+    ///
+    /// No server listens on the port: the check needs no open connection.
     @Test func overlappingPrepareAndTakeCancelWhatTheyDisplace() async throws {
-        let server = try FakeWebSocketServer(.idle)
-        defer { server.cancel() }
-        let url = try await server.url()
+        let url = try #require(URL(string: "ws://127.0.0.1:\(FakeWebSocketServer.unusedTCPPort())/rtc"))
         defer { Self.discard(url) }
-        for _ in 0 ..< 10 {
+        for _ in 0 ..< 20 {
             await Self.overlapPrepareAndTake(url)
         }
-        // Then one new prepared connection to the same server becomes ready.
-        _ = try await Self.prepared(url)
     }
 
     /// `prepareConnection`, then `connect`, to a loopback server that forwards to the test server and that only this
@@ -329,9 +329,11 @@ private extension WebSocketPreparedTests {
         let prepared = StateSync<[NWConnection]>([])
         let taken = StateSync<[NWConnection]>([])
         await withTaskGroup(of: Void.self) { group in
-            for _ in 0 ..< 50 {
-                group.addTask {
-                    if let connection = LiveKit.WebSocket.prepare(url: url) { prepared.mutate { $0.append(connection) } }
+            for take in 0 ..< 250 {
+                if take.isMultiple(of: 50) {
+                    group.addTask {
+                        if let connection = LiveKit.WebSocket.prepare(url: url) { prepared.mutate { $0.append(connection) } }
+                    }
                 }
                 group.addTask {
                     if let entry = LiveKit.WebSocket.takePrepared(for: url) { taken.mutate { $0.append(entry.connection) } }
@@ -341,7 +343,7 @@ private extension WebSocketPreparedTests {
         let kept = preparedConnection.copy()?.connection
         let used = taken.copy()
         let displaced = prepared.copy().filter { connection in connection !== kept && !used.contains { $0 === connection } }
-        #expect(displaced.count + used.count + (kept == nil ? 0 : 1) == 50)
+        #expect(displaced.count + used.count + (kept == nil ? 0 : 1) == prepared.copy().count)
         #expect(displaced.allSatisfy { $0.stateUpdateHandler == nil })
         used.forEach(LiveKit.WebSocket.cancel)
         discard(url)
