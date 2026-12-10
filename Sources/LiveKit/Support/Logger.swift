@@ -208,35 +208,38 @@ open class OSLogger: Logger, @unchecked Sendable {
 public protocol Loggable {}
 
 extension Loggable {
-    func log(_ message: CustomStringConvertible? = nil,
+    func log(_ message: @autoclosure () -> CustomStringConvertible? = nil,
              _ level: LogLevel = .debug,
+             telemetryMessage: String? = nil,
              file: StaticString = #fileID,
              function: StaticString = #function,
              line: UInt = #line)
     {
-        Self.log(message ?? "",
+        Self.log(message(),
                  level,
+                 telemetryMessage: telemetryMessage,
                  file: file,
                  function: function,
                  line: line,
                  scope: level >= .telemetry ? (self as? TelemetryScoped)?.telemetryScope : nil)
     }
 
-    static func log(_ message: CustomStringConvertible? = nil,
+    static func log(_ message: @autoclosure () -> CustomStringConvertible? = nil,
                     _ level: LogLevel = .debug,
+                    telemetryMessage: String? = nil,
                     file: StaticString = #fileID,
                     function: StaticString = #function,
                     line: UInt = #line,
                     scope: TelemetryScope? = nil)
     {
         guard level >= .telemetry else {
-            sharedLogger.log(message ?? "", level, file: file, type: Self.self, function: function, line: line)
+            sharedLogger.log(message() ?? "", level, file: file, type: Self.self, function: function, line: line)
             return
         }
-        // Described once for the app's logger and the core: a description can be costly or have effects.
-        let body = message?.description ?? ""
+        // Share one description. With a telemetry-only message, only the app logger can demand the full diagnostic.
+        lazy var body = message()?.description ?? ""
         sharedLogger.log(body, level, file: file, type: Self.self, function: function, line: line)
-        Telemetry.log(LogRecord(severity: level.severity, source: .sdk, body: body,
+        Telemetry.log(LogRecord(severity: level.severity, source: .sdk, body: telemetryMessage ?? body,
                                 logger: String(describing: Self.self), function: "\(function)", file: "\(file)",
                                 line: UInt32(clamping: line)),
                       scope: scope)

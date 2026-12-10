@@ -91,7 +91,8 @@ actor SignalClient: Loggable {
             try await webSocket.send(data: data)
 
         } catch {
-            log("Failed to send queued request \(request) with error: \(error)", .warning)
+            log("Failed to send queued request \(request) with error: \(error)", .warning,
+                telemetryMessage: "Failed to send queued signaling request")
         }
     })
 

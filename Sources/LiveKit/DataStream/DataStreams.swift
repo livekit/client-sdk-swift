@@ -312,7 +312,7 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
             return
         }
         let participantIdentity = Participant.Identity(from: identity)
-        Task.detachedDiscarding { try await handler(reader, participantIdentity) }
+        Task.detachedDiscarding(telemetryMessage: "Byte stream handler failed") { try await handler(reader, participantIdentity) }
     }
 
     func handleTextStreamOpened(_ ffiReader: LiveKitFFI.TextStreamReader, identity: String) {
@@ -326,7 +326,7 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
         let participantIdentity = Participant.Identity(from: identity)
         let topic = info.topic
         guard entry.isOrdered else {
-            Task.detachedDiscarding { try await handler(reader, participantIdentity) }
+            Task.detachedDiscarding(telemetryMessage: "Text stream handler failed") { try await handler(reader, participantIdentity) }
             return
         }
         // Ordered topic. Wait only on handlers whose streams have already closed: this stream opened
@@ -344,7 +344,8 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
                 do {
                     try await handler(reader, participantIdentity)
                 } catch {
-                    self?.log("Ordered text stream handler for topic '\(topic)' threw: \(error)", .warning)
+                    self?.log("Ordered text stream handler for topic '\(topic)' threw: \(error)", .warning,
+                              telemetryMessage: "Ordered text stream handler failed")
                 }
                 self?.handlerCompleted(topic: topic, streamID: streamID, token: token)
             }

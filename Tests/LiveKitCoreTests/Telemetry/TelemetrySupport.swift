@@ -135,6 +135,7 @@ extension BufferCapturer {
 /// What the collector wrote: OTLP/JSON, one export request per line.
 struct OTLPFile {
     struct Log {
+        let time: UInt64
         let eventName: String
         let body: String?
         let traceId: String
@@ -165,7 +166,8 @@ struct OTLPFile {
             guard let request = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
             for scope in Self.children(request, "resourceLogs", "scopeLogs") {
                 for record in scope["logRecords"] as? [[String: Any]] ?? [] where Self.nanos(record["timeUnixNano"]) >= since {
-                    logs.append(Log(eventName: record["eventName"] as? String ?? "",
+                    logs.append(Log(time: Self.nanos(record["timeUnixNano"]),
+                                    eventName: record["eventName"] as? String ?? "",
                                     body: (record["body"] as? [String: Any])?["stringValue"] as? String,
                                     traceId: record["traceId"] as? String ?? "",
                                     spanId: record["spanId"] as? String ?? "",

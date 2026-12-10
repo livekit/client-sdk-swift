@@ -57,6 +57,7 @@ extension Task where Success == Void, Failure == Never {
     /// fire-and-forget and the work cannot be cancelled by the caller.
     static func detachedDiscarding(
         priority: TaskPriority? = nil,
+        telemetryMessage: String? = nil,
         function: StaticString = #function,
         file: StaticString = #fileID,
         line: UInt = #line,
@@ -66,7 +67,7 @@ extension Task where Success == Void, Failure == Never {
             do {
                 _ = try await operation()
             } catch {
-                DiscardingTask.log("Task error: \(error)", .error,
+                DiscardingTask.log("Task error: \(error)", .error, telemetryMessage: telemetryMessage,
                                    file: file, function: function, line: line)
             }
         }

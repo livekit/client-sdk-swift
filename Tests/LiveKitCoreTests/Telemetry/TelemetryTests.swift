@@ -285,6 +285,9 @@ struct TelemetryTests {
         let start = UInt64(Date().timeIntervalSince1970 * 1e9)
         let marker = UUID().uuidString
 
+        let canary = "LK-P2-HANDLER-\(UUID().uuidString)"
+        try await exerciseHandlerDiagnostics(canary: canary)
+        let diagnosticsEnd = UInt64(Date().timeIntervalSince1970 * 1e9)
         let resubscribe = try await attachedSubscriptionEnds(networkDetach: false)
         let networkDetach = try await attachedSubscriptionEnds(networkDetach: true)
         let overlap = try await overlappingSubscription()
@@ -304,6 +307,7 @@ struct TelemetryTests {
         try expectSpans(otlp, of: call)
         try expectRejoin(otlp, of: call)
         try expectRecords(otlp, of: call, marker: marker)
+        try expectHandlerDiagnostics(otlp.logs.filter { $0.time <= diagnosticsEnd }, canary: canary)
         try expectSubscriptionSpans(otlp, resubscribe: resubscribe, networkDetach: networkDetach, overlap: overlap)
         try await expectOptOut(marker: marker, since: start)
     }

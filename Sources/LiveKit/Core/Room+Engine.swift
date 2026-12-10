@@ -612,7 +612,9 @@ extension Room {
                             self.log("[Connect] Full reconnect succeeded for attempt \(currentAttempt)")
                         }
                     } catch {
-                        self.log("[Connect] Reconnect mode: \(mode) failed with error: \(error)", .error)
+                        // A connect error can quote the server's response body: telemetry gets its category.
+                        self.log("[Connect] Reconnect mode: \(mode) failed with error: \(error)", .error,
+                                 telemetryMessage: "[Connect] Reconnect mode: \(mode) failed with error: \(error.logCategory)")
                         // Re-throw
                         throw error
                     }

@@ -240,7 +240,9 @@ public class AudioMixRecorder: Loggable, @unchecked Sendable {
             do {
                 try audioFile.write(from: renderBuffer)
             } catch {
-                log("Failed to write to audio file: \(error)", .error)
+                // The write error can name the file: the app's logger gets it, telemetry its category.
+                log("Failed to write to audio file: \(error)", .error,
+                    telemetryMessage: "Failed to write to audio file: \(error.logCategory)")
             }
         }
     }

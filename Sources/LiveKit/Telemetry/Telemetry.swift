@@ -203,6 +203,14 @@ extension TelemetrySpan {
     }
 }
 
+extension Error {
+    /// The error's type and code, never its text: telemetry's stand-in for an error whose
+    /// description can carry a URL, a response body or a peer's reason.
+    var logCategory: String {
+        "error_type=\(TelemetrySpan.errorType(self)) code=\((self as NSError).code)"
+    }
+}
+
 // MARK: - Log capture
 
 /// WebRTC's own errors: one sink of its own, next to (never instead of) the app's console logger.

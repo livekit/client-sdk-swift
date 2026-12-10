@@ -225,7 +225,8 @@ actor RpcServerManager: Loggable {
         } catch let error as RpcError {
             return .failure(error)
         } catch {
-            log("[Rpc] Uncaught error returned by RPC handler for \(method): \(error). Returning APPLICATION_ERROR instead.", .warning)
+            log("[Rpc] Uncaught error returned by RPC handler for \(method): \(error). Returning APPLICATION_ERROR instead.", .warning,
+                telemetryMessage: "RPC handler returned an unexpected error")
             return .failure(RpcError.builtIn(.applicationError))
         }
     }
