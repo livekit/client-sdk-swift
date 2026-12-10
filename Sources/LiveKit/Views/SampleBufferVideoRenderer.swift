@@ -25,11 +25,17 @@ class SampleBufferVideoRenderer: NativeView, Loggable {
     }
 
     private let _state = StateSync(State())
-    private let _sampleBufferDisplayPixelBufferProvider = SampleBufferDisplayPixelBufferProvider()
-    private nonisolated let mediaLogs = MediaLogSummary(type: SampleBufferVideoRenderer.self)
+    private let _sampleBufferDisplayPixelBufferProvider: SampleBufferDisplayPixelBufferProvider
+    private nonisolated let mediaLogs: MediaLogSummary
 
-    override init(frame: CGRect) {
+    override convenience init(frame: CGRect) {
+        self.init(frame: frame, mediaLogs: MediaLogSummary(type: SampleBufferVideoRenderer.self))
+    }
+
+    init(frame: CGRect, mediaLogs: MediaLogSummary) {
         sampleBufferDisplayLayer = AVSampleBufferDisplayLayer()
+        self.mediaLogs = mediaLogs
+        _sampleBufferDisplayPixelBufferProvider = SampleBufferDisplayPixelBufferProvider(mediaLogs: mediaLogs)
         super.init(frame: frame)
         sampleBufferDisplayLayer.videoGravity = .resizeAspectFill
         #if os(macOS)
@@ -65,14 +71,13 @@ extension SampleBufferVideoRenderer: LKRTCVideoRenderer {
     nonisolated func renderFrame(_ frame: LKRTCVideoFrame?) {
         guard let frame else { return }
 
-        guard let pixelBuffer = _sampleBufferDisplayPixelBufferProvider.makePixelBuffer(from: frame.buffer) else {
-            // The provider logs the cause at debug; this counts the dropped frames.
-            mediaLogs.record(.renderFailed, "skipping video frame render: reason=pixel_buffer_unavailable")
-            return
-        }
+        // The provider records why it failed.
+        guard let pixelBuffer = _sampleBufferDisplayPixelBufferProvider.makePixelBuffer(from: frame.buffer) else { return }
 
-        guard let sampleBuffer = CMSampleBuffer.from(pixelBuffer) else {
-            mediaLogs.record(.renderFailed, "skipping video frame render: reason=sample_buffer_conversion_failed")
+        // The helper's reason goes into the counted record, not to stdout once per frame.
+        var detail: String?
+        guard let sampleBuffer = CMSampleBuffer.from(pixelBuffer, failure: { detail = detail ?? $0 }) else {
+            mediaLogs.record(.renderFailed, "skipping video frame render: reason=sample_buffer_conversion_failed detail=\(detail ?? "unknown")")
             return
         }
 
@@ -108,7 +113,7 @@ extension SampleBufferVideoRenderer: Mirrorable {
 
 /// Produces `CVPixelBuffer`s that match the logical frame geometry expected by
 /// `AVSampleBufferDisplayLayer`, including any WebRTC crop/scale metadata.
-private final class SampleBufferDisplayPixelBufferProvider: @unchecked Sendable, Loggable {
+private final class SampleBufferDisplayPixelBufferProvider: @unchecked Sendable {
     private struct PoolConfiguration: Equatable {
         let width: Int
         let height: Int
@@ -121,6 +126,11 @@ private final class SampleBufferDisplayPixelBufferProvider: @unchecked Sendable,
     }
 
     private let _state = StateSync(State())
+    private let mediaLogs: MediaLogSummary
+
+    init(mediaLogs: MediaLogSummary) {
+        self.mediaLogs = mediaLogs
+    }
 
     func makePixelBuffer(from buffer: LKRTCVideoFrameBuffer) -> CVPixelBuffer? {
         if let rtcPixelBuffer = buffer as? LKRTCCVPixelBuffer {
@@ -128,10 +138,14 @@ private final class SampleBufferDisplayPixelBufferProvider: @unchecked Sendable,
         }
 
         if let rtcI420Buffer = buffer as? any LKRTCI420BufferProtocol {
-            return rtcI420Buffer.toPixelBuffer()
+            guard let pixelBuffer = rtcI420Buffer.toPixelBuffer() else {
+                mediaLogs.record(.renderFailed, "skipping video frame render: reason=i420_conversion_failed")
+                return nil
+            }
+            return pixelBuffer
         }
 
-        log("Unsupported video frame buffer type: \(type(of: buffer))")
+        mediaLogs.record(.renderFailed, "skipping video frame render: reason=unsupported_buffer_type buffer_type=\(type(of: buffer))")
         return nil
     }
 
@@ -155,14 +169,14 @@ private final class SampleBufferDisplayPixelBufferProvider: @unchecked Sendable,
         }
 
         guard let pixelBufferPool else {
-            log("Failed to create pixel buffer pool for sample-buffer rendering")
+            mediaLogs.record(.renderFailed, "skipping video frame render: reason=pixel_buffer_pool_unavailable")
             return nil
         }
 
         // Materialize a new CVPixelBuffer because AVSampleBufferDisplayLayer
         // cannot interpret RTCCVPixelBuffer crop metadata on its own.
         guard let outputPixelBuffer = Self.makePixelBuffer(from: pixelBufferPool) else {
-            log("Failed to allocate pixel buffer for sample-buffer rendering")
+            mediaLogs.record(.renderFailed, "skipping video frame render: reason=pixel_buffer_allocation_failed")
             return nil
         }
 
@@ -182,7 +196,7 @@ private final class SampleBufferDisplayPixelBufferProvider: @unchecked Sendable,
         }
 
         guard didCropAndScale else {
-            log("Failed to crop and scale RTCCVPixelBuffer for sample-buffer rendering")
+            mediaLogs.record(.renderFailed, "skipping video frame render: reason=crop_and_scale_failed")
             return nil
         }
 

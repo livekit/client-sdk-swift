@@ -68,7 +68,8 @@ public extension LocalParticipant {
         } catch {
             guard let error = error as? LiveKitError,
                   let message = error.message else { return }
-            log("\(message)", .error)
+            // The message names the app's method.
+            log("\(message)", .error, exported: "RPC method registration failed: \(error.logCategory)")
         }
     }
 

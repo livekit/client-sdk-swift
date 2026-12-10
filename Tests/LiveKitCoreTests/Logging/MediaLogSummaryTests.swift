@@ -96,6 +96,21 @@ struct MediaLogSummaryTests {
         #expect(output.repeats == [0, 0, 1])
     }
 
+    /// A clock that does not move between a flush and the next first occurrence still tells the episodes apart.
+    @Test func aStaleCloseLeavesTheNextEpisodeOpenOnAFrozenClock() {
+        let output = Output()
+        let summary = output.make()
+        summary.record(.processorDrop, "old")
+        summary.flush()
+        summary.record(.processorDrop, "new")
+        summary.record(.processorDrop, "unused")
+        let closes = output.scheduled.copy()
+        closes[0]()
+        #expect(output.repeats == [0, 0])
+        closes[1]()
+        #expect(output.repeats == [0, 0, 1])
+    }
+
     @Test func flushStartsAnEpisodeOverPerEvent() {
         let output = Output()
         let first = output.make()
@@ -142,7 +157,7 @@ struct MediaLogSummaryTests {
     @Test(arguments: MediaLogSummary.Event.allCases)
     func severity(_ event: MediaLogSummary.Event) {
         switch event {
-        case .processingBusy, .processorDrop, .bufferNotReady, .engineUnavailable: #expect(event.level == .debug)
+        case .processingBusy, .processorDrop, .bufferNotReady, .engineUnavailable, .encoderFallback: #expect(event.level == .debug)
         case .conversionFailed, .recordConversionFailed, .renderFailed, .mixRenderFailed, .mixWriteFailed: #expect(event.level == .error)
         default: #expect(event.level == .warning)
         }

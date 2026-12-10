@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+internal import LiveKitFFI
 import Foundation
 
 /// Caller-side RPC.
@@ -31,6 +32,8 @@ actor RpcClientManager: Loggable {
     static let defaultResponseTimeout: TimeInterval = 15
 
     private weak var room: Room?
+    /// Files this manager's records under its Room's trace, not the process.
+    private let scope = StateSync(WeakScope())
 
     private(set) var pendingAcks: Set<String> = Set()
     private(set) var pendingResponses: [String: PendingRpcResponse] = [:]
@@ -44,6 +47,7 @@ actor RpcClientManager: Loggable {
 
     func attach(to room: Room) {
         self.room = room
+        scope.mutate { $0.scope = room.telemetryScope }
     }
 
     func setAfterPublish(_ hook: (@Sendable (String) async -> Void)?) {
@@ -168,7 +172,7 @@ actor RpcClientManager: Loggable {
                                 error: RpcError?)
     {
         guard let pending = pendingResponses.removeValue(forKey: requestId) else {
-            log("[Rpc] Response received for unexpected RPC request, id = \(requestId)")
+            log("[Rpc] Response received for unexpected RPC request")
             return
         }
         if let error {
@@ -194,11 +198,11 @@ actor RpcClientManager: Loggable {
         // payload. After this check passes, both the success and read-failure
         // paths trust the sender and resume the pending call directly.
         guard let expected = pendingResponses[requestId] else {
-            log("[Rpc] Response stream received for unexpected RPC request, id = \(requestId)")
+            log("[Rpc] Response stream received for unexpected RPC request")
             return
         }
         guard expected.participantIdentity == senderIdentity else {
-            log("ignoring RPC response stream from an unexpected sender: request_id=\(requestId)", .warning)
+            log("ignoring RPC response stream from an unexpected sender", .warning)
             return
         }
 
@@ -208,10 +212,12 @@ actor RpcClientManager: Loggable {
         } catch {
             // The call can end while the stream is read, for example when its task is cancelled.
             guard let pending = pendingResponses.removeValue(forKey: requestId) else {
-                log("[Rpc] Failed to read v2 RPC response payload for \(requestId), which is no longer pending: \(error)")
+                log("[Rpc] Failed to read v2 RPC response payload, which is no longer pending: \(error)")
                 return
             }
-            log("[Rpc] Failed to read v2 RPC response payload for \(requestId): \(error)", .error)
+            // A stream's abnormal end carries the peer's reason.
+            log("[Rpc] Failed to read v2 RPC response payload: \(error)", .error,
+                exported: "[Rpc] Failed to read v2 RPC response payload: \(error.logCategory)")
             // Fail the pending call fast instead of letting it hang to responseTimeout.
             pending.completer.resume(throwing: RpcError(code: RpcError.BuiltInError.applicationError.code,
                                                         message: "Error reading RPC response payload",
@@ -220,7 +226,7 @@ actor RpcClientManager: Loggable {
         }
 
         guard let pending = pendingResponses.removeValue(forKey: requestId) else {
-            log("[Rpc] Response stream received for unexpected RPC request, id = \(requestId)")
+            log("[Rpc] Response stream received for unexpected RPC request")
             return
         }
         pending.completer.resume(returning: payload)
@@ -329,4 +335,8 @@ actor RpcClientManager: Loggable {
         guard let room else { throw LiveKitError(.invalidState, message: "Room is nil") }
         return room
     }
+}
+
+extension RpcClientManager: TelemetryScoped {
+    nonisolated var telemetryScope: TelemetryScope? { scope.read { $0.scope } }
 }

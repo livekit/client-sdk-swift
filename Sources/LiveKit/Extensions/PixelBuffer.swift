@@ -60,8 +60,13 @@ public extension CVPixelBuffer {
 }
 
 public extension CMSampleBuffer {
-    // swiftlint:disable:next cyclomatic_complexity function_body_length
     static func from(_ pixelBuffer: CVPixelBuffer) -> CMSampleBuffer? {
+        from(pixelBuffer) { print($0) }
+    }
+
+    // Reports why a conversion failed to `failure` instead of printing it.
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    internal static func from(_ pixelBuffer: CVPixelBuffer, failure: (String) -> Void) -> CMSampleBuffer? {
         var sampleBuffer: CMSampleBuffer?
 
         var timimgInfo = CMSampleTimingInfo()
@@ -80,59 +85,59 @@ public extension CMSampleBuffer {
 
         // Print out errors
         if osStatus == kCMSampleBufferError_AllocationFailed {
-            print("osStatus == kCMSampleBufferError_AllocationFailed")
+            failure("osStatus == kCMSampleBufferError_AllocationFailed")
         }
         if osStatus == kCMSampleBufferError_RequiredParameterMissing {
-            print("osStatus == kCMSampleBufferError_RequiredParameterMissing")
+            failure("osStatus == kCMSampleBufferError_RequiredParameterMissing")
         }
         if osStatus == kCMSampleBufferError_AlreadyHasDataBuffer {
-            print("osStatus == kCMSampleBufferError_AlreadyHasDataBuffer")
+            failure("osStatus == kCMSampleBufferError_AlreadyHasDataBuffer")
         }
         if osStatus == kCMSampleBufferError_BufferNotReady {
-            print("osStatus == kCMSampleBufferError_BufferNotReady")
+            failure("osStatus == kCMSampleBufferError_BufferNotReady")
         }
         if osStatus == kCMSampleBufferError_SampleIndexOutOfRange {
-            print("osStatus == kCMSampleBufferError_SampleIndexOutOfRange")
+            failure("osStatus == kCMSampleBufferError_SampleIndexOutOfRange")
         }
         if osStatus == kCMSampleBufferError_BufferHasNoSampleSizes {
-            print("osStatus == kCMSampleBufferError_BufferHasNoSampleSizes")
+            failure("osStatus == kCMSampleBufferError_BufferHasNoSampleSizes")
         }
         if osStatus == kCMSampleBufferError_BufferHasNoSampleTimingInfo {
-            print("osStatus == kCMSampleBufferError_BufferHasNoSampleTimingInfo")
+            failure("osStatus == kCMSampleBufferError_BufferHasNoSampleTimingInfo")
         }
         if osStatus == kCMSampleBufferError_ArrayTooSmall {
-            print("osStatus == kCMSampleBufferError_ArrayTooSmall")
+            failure("osStatus == kCMSampleBufferError_ArrayTooSmall")
         }
         if osStatus == kCMSampleBufferError_InvalidEntryCount {
-            print("osStatus == kCMSampleBufferError_InvalidEntryCount")
+            failure("osStatus == kCMSampleBufferError_InvalidEntryCount")
         }
         if osStatus == kCMSampleBufferError_CannotSubdivide {
-            print("osStatus == kCMSampleBufferError_CannotSubdivide")
+            failure("osStatus == kCMSampleBufferError_CannotSubdivide")
         }
         if osStatus == kCMSampleBufferError_SampleTimingInfoInvalid {
-            print("osStatus == kCMSampleBufferError_SampleTimingInfoInvalid")
+            failure("osStatus == kCMSampleBufferError_SampleTimingInfoInvalid")
         }
         if osStatus == kCMSampleBufferError_InvalidMediaTypeForOperation {
-            print("osStatus == kCMSampleBufferError_InvalidMediaTypeForOperation")
+            failure("osStatus == kCMSampleBufferError_InvalidMediaTypeForOperation")
         }
         if osStatus == kCMSampleBufferError_InvalidSampleData {
-            print("osStatus == kCMSampleBufferError_InvalidSampleData")
+            failure("osStatus == kCMSampleBufferError_InvalidSampleData")
         }
         if osStatus == kCMSampleBufferError_InvalidMediaFormat {
-            print("osStatus == kCMSampleBufferError_InvalidMediaFormat")
+            failure("osStatus == kCMSampleBufferError_InvalidMediaFormat")
         }
         if osStatus == kCMSampleBufferError_Invalidated {
-            print("osStatus == kCMSampleBufferError_Invalidated")
+            failure("osStatus == kCMSampleBufferError_Invalidated")
         }
         if osStatus == kCMSampleBufferError_DataFailed {
-            print("osStatus == kCMSampleBufferError_DataFailed")
+            failure("osStatus == kCMSampleBufferError_DataFailed")
         }
         if osStatus == kCMSampleBufferError_DataCanceled {
-            print("osStatus == kCMSampleBufferError_DataCanceled")
+            failure("osStatus == kCMSampleBufferError_DataCanceled")
         }
 
         guard let buffer = sampleBuffer else {
-            print("Cannot create sample buffer")
+            failure("Cannot create sample buffer")
             return nil
         }
 

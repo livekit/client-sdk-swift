@@ -40,8 +40,8 @@ extension Task where Success == Void, Failure == Never {
             do {
                 _ = try await operation()
             } catch {
-                DiscardingTask.log("discarded task failed: \(error)", error is CancellationError ? .debug : .error,
-                                   file: file, function: function, line: line)
+                DiscardingTask.log("discarded task failed: \(error)", error.isCancellation ? .debug : .error,
+                                   exported: "discarded task failed: \(error.logCategory)", file: file, function: function, line: line)
             }
         }
     }
@@ -57,7 +57,6 @@ extension Task where Success == Void, Failure == Never {
     /// fire-and-forget and the work cannot be cancelled by the caller.
     static func detachedDiscarding(
         priority: TaskPriority? = nil,
-        telemetryMessage: String? = nil,
         function: StaticString = #function,
         file: StaticString = #fileID,
         line: UInt = #line,
@@ -67,8 +66,8 @@ extension Task where Success == Void, Failure == Never {
             do {
                 _ = try await operation()
             } catch {
-                DiscardingTask.log("discarded task failed: \(error)", error is CancellationError ? .debug : .error,
-                                   telemetryMessage: telemetryMessage, file: file, function: function, line: line)
+                DiscardingTask.log("discarded task failed: \(error)", error.isCancellation ? .debug : .error,
+                                   exported: "discarded task failed: \(error.logCategory)", file: file, function: function, line: line)
             }
         }
     }

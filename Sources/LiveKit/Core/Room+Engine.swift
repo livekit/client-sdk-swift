@@ -616,7 +616,7 @@ extension Room {
                         let isRetrying = currentAttempt < totalAttempts && !error.isCancellation
                         // A connect error can quote the server's response body: telemetry gets its category.
                         self.log("reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error)", isRetrying ? .warning : .debug,
-                                 telemetryMessage: "reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error.logCategory)")
+                                 exported: "reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error.logCategory)")
                         // Re-throw
                         throw error
                     }
@@ -645,7 +645,7 @@ extension Room {
             } catch {
                 // A disconnect cancels the retry task, not this one: classify by the error.
                 log("failed to reconnect; disconnecting: \(error)", error.isCancellation ? .debug : .error,
-                    telemetryMessage: "failed to reconnect; disconnecting: \(error.logCategory)")
+                    exported: "failed to reconnect; disconnecting: \(error.logCategory)")
                 if Task.isCancelled { reconnectSpan?.cancel() } else { reconnectSpan?.end(with: error) }
 
                 // Only clean up if the reconnect task wasn't cancelled — when cancelled,

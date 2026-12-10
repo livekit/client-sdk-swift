@@ -22,26 +22,26 @@ import LiveKitTestSupport
 #endif
 
 extension TelemetryTests {
-    /// Exercise the SDK catch sites with a description that the app's logger must consume once.
+    /// Exercise the SDK catch sites with errors whose description carries the canary.
     func exerciseHandlerDiagnostics(canary: String) async throws {
         struct HandlerError: Error, CustomStringConvertible {
             let path: String
             let canary: String
-            let descriptions: StateSync<[String: Int]>
 
-            var description: String {
-                descriptions.mutate { $0[path, default: 0] += 1 }
-                return "\(path) diagnostic \(canary)"
-            }
+            var description: String { "\(path) diagnostic \(canary)" }
         }
 
-        let descriptions = StateSync<[String: Int]>([:])
+        let thrown = StateSync<[String: Int]>([:])
+        @Sendable func fail(_ path: String) -> HandlerError {
+            thrown.mutate { $0[path, default: 0] += 1 }
+            return HandlerError(path: path, canary: canary)
+        }
         try await TestEnvironment.withRooms([RoomTestingOptions(canPublishData: true), RoomTestingOptions(canPublishData: true)]) { rooms in
             let sender = rooms[0].localParticipant, receiver = rooms[1]
             let destination = try #require(receiver.localParticipant.identity)
             let method = "method-\(canary)"
             try await receiver.registerRpcMethod(method) { _ in
-                throw HandlerError(path: "rpc", canary: canary, descriptions: descriptions)
+                throw fail("rpc")
             }
             let error = await #expect(throws: RpcError.self) {
                 try await sender.performRpc(destinationIdentity: destination, method: method, payload: "test")
@@ -50,17 +50,17 @@ extension TelemetryTests {
             for ordered in [false, true] {
                 let topic = "\(ordered ? "ordered" : "text")-\(canary)"
                 try receiver.dataStreams.registerTextStreamHandler(for: topic, ordered: ordered) { _, _ in
-                    throw HandlerError(path: ordered ? "ordered" : "text", canary: canary, descriptions: descriptions)
+                    throw fail(ordered ? "ordered" : "text")
                 }
                 try await sender.sendText("test", for: topic)
             }
             let topic = "bytes-\(canary)"
             try await receiver.registerByteStreamHandler(for: topic) { _, _ in
-                throw HandlerError(path: "bytes", canary: canary, descriptions: descriptions)
+                throw fail("bytes")
             }
             try await sender.sendBytes(Data([1]), for: topic)
-            try await poll(timeout: 10, for: "all four handler errors were described") { descriptions.copy().count == 4 }
-            #expect(descriptions.copy() == ["rpc": 1, "ordered": 1, "text": 1, "bytes": 1])
+            try await poll(timeout: 10, for: "all four handlers threw") { thrown.copy().count == 4 }
+            #expect(thrown.copy() == ["rpc": 1, "ordered": 1, "text": 1, "bytes": 1])
         }
 
         // A queued request with no WebSocket takes the production send-failure path on resume.
@@ -71,14 +71,15 @@ extension TelemetryTests {
     }
 
     func expectHandlerDiagnostics(_ logs: [OTLPFile.Log], canary: String) throws {
+        // The export keeps the error's type and drops its description.
         for (body, severity, logger, file) in [
-            ("RPC handler returned an unexpected error", 13, "RpcServerManager", "RpcServerManager.swift"),
-            ("Ordered text stream handler failed", 13, "DataStreams", "DataStreams.swift"),
-            ("Text stream handler failed", 17, "DiscardingTask", "DataStreams.swift"),
-            ("Byte stream handler failed", 17, "DiscardingTask", "DataStreams.swift"),
-            ("Failed to send queued signaling request", 13, "SignalClient", "SignalClient.swift"),
+            ("RPC handler threw a non-RpcError; returning APPLICATION_ERROR: error_type=HandlerError", 13, "RpcServerManager", "RpcServerManager.swift"),
+            ("stream handler threw: stream=ordered_text error_type=HandlerError", 13, "DataStreams", "DataStreams.swift"),
+            ("stream handler threw: stream=text error_type=HandlerError", 13, "DataStreams", "DataStreams.swift"),
+            ("stream handler threw: stream=byte error_type=HandlerError", 13, "DataStreams", "DataStreams.swift"),
+            ("failed to send queued signal request: request=updateMetadata: error_type=LiveKitError.", 13, "SignalClient", "SignalClient.swift"),
         ] {
-            let records = logs.filter { $0.body == body }
+            let records = logs.filter { $0.body?.hasPrefix(body) == true }
             #expect(records.count == 1, "\(body): \(records)")
             for record in records {
                 #expect(record.severity == severity && record.attributes["lk.log.source"] == "sdk")
@@ -91,6 +92,6 @@ extension TelemetryTests {
         // Check the whole wire payload, including resources, attributes, events and spans.
         let exports = try String(contentsOf: Self.collectorOutput, encoding: .utf8)
         let leaked = exports.contains(canary)
-        #expect(!leaked, "handler diagnostics must stay with the app logger")
+        #expect(!leaked, "handler error text must stay out of the export")
     }
 }

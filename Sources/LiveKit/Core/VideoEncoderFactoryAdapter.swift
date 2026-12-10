@@ -101,10 +101,12 @@ final class VideoEncoderAdapter: NSObject, LKRTCVideoEncoder, @unchecked Sendabl
     private let encoder: any VideoEncoder
     private let codec: VideoCodecInfo
     private let callbackBox = CallbackBox()
+    private let mediaLogs: MediaLogSummary
 
-    init(encoder: any VideoEncoder, codec: VideoCodecInfo) {
+    init(encoder: any VideoEncoder, codec: VideoCodecInfo, mediaLogs: MediaLogSummary = MediaLogSummary(type: VideoEncoderAdapter.self)) {
         self.encoder = encoder
         self.codec = codec
+        self.mediaLogs = mediaLogs
         super.init()
     }
 
@@ -138,7 +140,7 @@ final class VideoEncoderAdapter: NSObject, LKRTCVideoEncoder, @unchecked Sendabl
                 frameTypes: [NSNumber]) -> Int
     {
         guard let lkFrame = frame.toLKType() else {
-            LKLog.log("unsupported video buffer; falling back to software encoder: buffer_type=\(type(of: frame.buffer))", .debug, type: Self.self)
+            mediaLogs.record(.encoderFallback, "unsupported video buffer; falling back to software encoder: buffer_type=\(type(of: frame.buffer))")
             // Lets the simulcast adapter switch to the built in encoder instead of
             // dropping every frame with a buffer the SDK cannot map.
             return VideoEncoderStatus.fallbackSoftware.rawValue

@@ -991,7 +991,9 @@ extension LocalParticipant {
 
             return publication
         } catch {
-            log("[publish] failed \(track), error: \(error)", .error)
+            // The track's description carries its app-given name.
+            log("[publish] failed \(track), error: \(error)", .error,
+                exported: "[publish] failed: source=\(track.source) \(error.logCategory)")
             if let sender = track._state.read({ $0.transport === publisher ? $0.rtpSender : nil }) {
                 await rollback(sender: sender, publisher: publisher, room: room)
                 await track.set(transport: nil, rtpSender: nil)

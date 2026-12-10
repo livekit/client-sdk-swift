@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+// swiftlint:disable file_length
+
 internal import LiveKitFFI
 import Foundation
 
@@ -32,7 +34,7 @@ import Foundation
 /// back-references ``attach(room:)`` fills in before the room can be shared; the managers and
 /// delegates are immutable after init. Not an actor — the UniFFI delegate callbacks are synchronous
 /// and can't `await`.
-final class DataStreams: NSObject, @unchecked Sendable, Loggable {
+final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScoped {
     // Neither FFI manager is held here: both are owned by ``ConnectionDependencies`` and live
     // exactly as long as one connection. The incoming one because its payload cap is fixed at
     // construction (the FFI exposes no setter) from the options passed to `connect`; the outgoing
@@ -54,8 +56,10 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
     }
 
     // Held weakly: the Room owns this coordinator, so the back-reference must not retain it. Used
-    // for the room-level encryption type stamped onto stream info, and for logging.
+    // for the room-level encryption type stamped onto stream info, and for logging: handlers run
+    // detached, with no span to inherit, so their records go to the Room's trace.
     private weak var room: Room?
+    var telemetryScope: TelemetryScope? { room?.telemetryScope }
 
     // The Swift-side handler registry. The FFI reports every opened stream regardless of topic
     // (`onByteStreamOpened`/`onTextStreamOpened`); we route by `info.topic` to these handlers.
@@ -308,25 +312,29 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
         let reader = ByteStreamReader(ffiReader)
         let info = reader.info
         guard let handler = byteStreamHandlers.copy()[info.topic] else {
-            logMissingHandler(topic: info.topic, id: info.id, identity: identity)
+            logMissingHandler()
             return
         }
         let participantIdentity = Participant.Identity(from: identity)
-        Task.detachedDiscarding(telemetryMessage: "Byte stream handler failed") { try await handler(reader, participantIdentity) }
+        Task.detached { [weak self] in
+            do { try await handler(reader, participantIdentity) } catch { self?.logHandlerError(error, stream: "byte") }
+        }
     }
 
     func handleTextStreamOpened(_ ffiReader: LiveKitFFI.TextStreamReader, identity: String) {
         let reader = TextStreamReader(ffiReader)
         let info = reader.info
         guard let entry = textStreamHandlers.copy()[info.topic] else {
-            logMissingHandler(topic: info.topic, id: info.id, identity: identity)
+            logMissingHandler()
             return
         }
         let handler = entry.handler
         let participantIdentity = Participant.Identity(from: identity)
         let topic = info.topic
         guard entry.isOrdered else {
-            Task.detachedDiscarding(telemetryMessage: "Text stream handler failed") { try await handler(reader, participantIdentity) }
+            Task.detached { [weak self] in
+                do { try await handler(reader, participantIdentity) } catch { self?.logHandlerError(error, stream: "text") }
+            }
             return
         }
         // Ordered topic. Wait only on handlers whose streams have already closed: this stream opened
@@ -344,8 +352,7 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
                 do {
                     try await handler(reader, participantIdentity)
                 } catch {
-                    self?.log("text stream handler threw; continuing with the next stream: \(error)", .warning,
-                              telemetryMessage: "Ordered text stream handler failed")
+                    self?.logHandlerError(error, stream: "ordered_text")
                 }
                 self?.handlerCompleted(topic: topic, streamID: streamID, token: token)
             }
@@ -375,8 +382,13 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
         }
     }
 
-    private func logMissingHandler(topic _: String, id: String, identity _: String) {
-        log("no handler for incoming stream; dropping it: stream_id=\(id)")
+    private func logMissingHandler() {
+        log("no handler for incoming stream; dropping it")
+    }
+
+    /// A handler's error, a stream's ID and its topic are app or sender text: none is logged.
+    private func logHandlerError(_ error: Error, stream: String) {
+        log("stream handler threw: stream=\(stream) error_type=\(type(of: error))", error.isCancellation ? .debug : .warning)
     }
 
     /// Runs `call` on the connection's outgoing manager. A cancel ends the wait at once, since the

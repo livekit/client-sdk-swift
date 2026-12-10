@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+// swiftlint:disable file_length
+
 import Foundation
 import Network
 
@@ -166,6 +168,11 @@ actor WebSocket: Loggable, AsyncSequence {
     fileprivate static func cancel(_ connection: NWConnection) {
         connection.stateUpdateHandler = nil
         connection.cancel()
+    }
+
+    /// Whether the server's close frame ended the stream. Set before any send fails for it.
+    nonisolated var isClosedByPeer: Bool {
+        core.inbox.read(\.closedByPeer)
     }
 
     // MARK: - AsyncSequence

@@ -108,14 +108,19 @@ public extension LocalAudioTrackRecorder {
     func render(pcmBuffer: AVAudioPCMBuffer) {
         // Stopped: a late buffer neither converts nor counts toward a finished recording.
         guard let continuation = state.continuation else { return }
+        // The helpers' reason goes into the counted record, not to stdout once per buffer.
+        var failure: (message: String, error: NSError?)?
         if let data = pcmBuffer
-            .resample(toSampleRate: Double(sampleRate))?
-            .convert(toCommonFormat: format)?
+            .resample(toSampleRate: Double(sampleRate), failure: { failure = failure ?? ($0, $1) })?
+            .convert(toCommonFormat: format, failure: { failure = failure ?? ($0, $1) })?
             .toData()
         {
             continuation.yield(data)
         } else {
-            mediaLogs.record(.recordConversionFailed, "dropping recorded audio buffer: reason=pcm_conversion_failed")
+            let prefix = "dropping recorded audio buffer: reason=pcm_conversion_failed detail="
+            // The converter's text is the system's: the app's logger gets it, telemetry its code.
+            mediaLogs.record(.recordConversionFailed, prefix + (failure?.message ?? "no_data"),
+                             exported: failure?.error.map { prefix + "converter_error \($0.logCategory)" })
         }
     }
 }

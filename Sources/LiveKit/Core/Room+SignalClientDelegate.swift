@@ -304,11 +304,7 @@ extension Room: SignalClientDelegate {
         await withTaskGroup { group in
             for (identity, participant) in disconnectedParticipants {
                 group.addTask {
-                    do {
-                        try await self._onParticipantDidDisconnect(identity: identity, removed: participant)
-                    } catch {
-                        self.log("Failed to process participant disconnection, error: \(error)", .error)
-                    }
+                    await self._onParticipantDidDisconnect(identity: identity, removed: participant)
                 }
             }
 
@@ -482,12 +478,7 @@ private extension Room {
         // Disconnect all remote participants
         let participantsToDisconnect = _state.read { Array($0.remoteParticipants.keys) }
         for identity in participantsToDisconnect {
-            do {
-                try await _onParticipantDidDisconnect(identity: identity)
-            } catch {
-                // Only thrown when another clean-up already removed the participant.
-                log("skipping participant disconnect: already removed")
-            }
+            await _onParticipantDidDisconnect(identity: identity)
         }
     }
 

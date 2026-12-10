@@ -224,16 +224,18 @@ enum NativeLogBootstrap {
 public protocol Loggable {}
 
 extension Loggable {
+    /// - Parameter exported: Replaces `message` in telemetry, for a message whose detail (an error
+    ///   carrying a URL, a response body or peer text) is for the app's logger only.
     func log(_ message: @autoclosure () -> CustomStringConvertible? = nil,
              _ level: LogLevel = .debug,
-             telemetryMessage: String? = nil,
+             exported: String? = nil,
              file: StaticString = #fileID,
              function: StaticString = #function,
              line: UInt = #line)
     {
         Self.log(message(),
                  level,
-                 telemetryMessage: telemetryMessage,
+                 exported: exported,
                  file: file,
                  function: function,
                  line: line,
@@ -242,14 +244,13 @@ extension Loggable {
 
     static func log(_ message: @autoclosure () -> CustomStringConvertible? = nil,
                     _ level: LogLevel = .debug,
-                    telemetryMessage: String? = nil,
+                    exported: String? = nil,
                     file: StaticString = #fileID,
                     function: StaticString = #function,
                     line: UInt = #line,
                     scope: TelemetryScope? = nil)
     {
-        LKLog.log(message() ?? "", level, telemetryMessage: telemetryMessage, type: Self.self,
-                  file: file, function: function, line: line, scope: scope)
+        LKLog.log(message() ?? "", level, exported: exported, type: Self.self, file: file, function: function, line: line, scope: scope)
     }
 }
 
@@ -258,7 +259,7 @@ extension Loggable {
 enum LKLog {
     static func log(_ message: @autoclosure () -> CustomStringConvertible,
                     _ level: LogLevel,
-                    telemetryMessage: String? = nil,
+                    exported: String? = nil,
                     type: Any.Type,
                     file: StaticString = #fileID,
                     function: StaticString = #function,
@@ -269,10 +270,10 @@ enum LKLog {
             sharedLogger.log(message(), level, file: file, type: type, function: function, line: line)
             return
         }
-        // Share one description. With a telemetry-only message, only the app logger can demand the full diagnostic.
+        // Share one description. With an exported message, only the app logger can demand the full diagnostic.
         lazy var body = message().description
         sharedLogger.log(body, level, file: file, type: type, function: function, line: line)
-        Telemetry.log(LogRecord(severity: level.severity, source: .sdk, body: telemetryMessage ?? body,
+        Telemetry.log(LogRecord(severity: level.severity, source: .sdk, body: exported ?? body,
                                 logger: String(describing: type), function: "\(function)", file: "\(file)",
                                 line: UInt32(clamping: line)),
                       scope: scope)

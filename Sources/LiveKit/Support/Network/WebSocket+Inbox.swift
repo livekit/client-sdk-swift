@@ -56,6 +56,8 @@ extension WebSocket {
         private var streamEnd: LiveKitError?
         /// Our own close, or the frame that ended the stream, was read: every later read ends the sequence.
         var ended = false
+        /// The server's close frame ended the stream, rather than a failure.
+        private(set) var closedByPeer = false
 
         var unread: Int { frames.count - taken }
 
@@ -169,6 +171,7 @@ extension WebSocket {
             case let .close(code):
                 // An error, not the end of the stream, which only our own close is.
                 reply.closeCode = code
+                closedByPeer = true
                 end(LiveKitError(.network, message: "Closed by the peer (\(code))", internalError: WebSocketClosedByPeer(code: code)))
             case let .failure(error, closeCode):
                 reply.closeCode = closeCode

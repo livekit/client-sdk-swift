@@ -36,16 +36,18 @@ final class MediaLogSummary: Sendable {
         case conversionFailed = "video.conversion_failed"
         case renderUnsafeDimensions = "video.render_unsafe_dimensions"
         case renderFailed = "video.render_failed"
+        case encoderFallback = "video.encoder_fallback"
         case converterUnavailable = "audio.converter_unavailable"
         case engineMissing = "audio.engine_missing"
         case recordConversionFailed = "audio.record_conversion_failed"
         case engineUnavailable = "audio.engine_unavailable"
         case mixRenderFailed = "audio.mix_render_failed"
         case mixWriteFailed = "audio.mix_write_failed"
+        case malformedIceCandidate = "signal.malformed_ice_candidate"
 
         var level: LogLevel {
             switch self {
-            case .processingBusy, .processorDrop, .bufferNotReady, .engineUnavailable: .debug
+            case .processingBusy, .processorDrop, .bufferNotReady, .engineUnavailable, .encoderFallback: .debug
             case .conversionFailed, .recordConversionFailed, .renderFailed, .mixRenderFailed, .mixWriteFailed: .error
             default: .warning
             }
@@ -57,6 +59,8 @@ final class MediaLogSummary: Sendable {
         let file: StaticString
         let function: StaticString
         let line: UInt
+        /// Distinct per episode, unlike `started`, which a coarse or frozen clock can repeat.
+        let episode: UInt64
         let started: UInt64
         var repeats: UInt64 = 0
         /// Replaces the first occurrence's message in telemetry; summaries are fixed text.
@@ -70,7 +74,12 @@ final class MediaLogSummary: Sendable {
     typealias Emit = @Sendable (Entry, String) -> Void
     typealias Schedule = @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
 
-    private let entries = StateSync<[Event: Entry]>([:])
+    private struct State {
+        var entries: [Event: Entry] = [:]
+        var episodes: UInt64 = 0
+    }
+
+    private let state = StateSync(State())
     private let interval: TimeInterval
     private let now: @Sendable () -> UInt64
     private let schedule: Schedule
@@ -87,7 +96,7 @@ final class MediaLogSummary: Sendable {
         self.now = now
         self.schedule = schedule
         self.emit = emit ?? { entry, body in
-            LKLog.log(body, entry.event.level, telemetryMessage: entry.exported, type: type, file: entry.file, function: entry.function, line: entry.line)
+            LKLog.log(body, entry.event.level, exported: entry.exported, type: type, file: entry.file, function: entry.function, line: entry.line)
         }
     }
 
@@ -100,27 +109,28 @@ final class MediaLogSummary: Sendable {
                 file: StaticString = #fileID, function: StaticString = #function, line: UInt = #line)
     {
         let time = now()
-        let first: Entry? = entries.mutateWithoutObservation { entries in
-            guard entries[event] == nil else {
-                entries[event]?.repeats += 1
+        let first: Entry? = state.mutateWithoutObservation { state in
+            guard state.entries[event] == nil else {
+                state.entries[event]?.repeats += 1
                 return nil
             }
-            let entry = Entry(event: event, file: file, function: function, line: line, started: time)
-            entries[event] = entry
+            state.episodes += 1
+            let entry = Entry(event: event, file: file, function: function, line: line, episode: state.episodes, started: time)
+            state.entries[event] = entry
             return entry
         }
         guard let first else { return }
         var reported = first
         reported.exported = exported()
         emit(reported, message())
-        schedule(interval) { [weak self] in self?.close(event, started: first.started) }
+        schedule(interval) { [weak self] in self?.close(event, episode: first.episode) }
     }
 
-    /// Ends the episode that started at `started`, unless a flush already ended it.
-    private func close(_ event: Event, started: UInt64) {
-        let ended: Entry? = entries.mutateWithoutObservation { entries in
-            guard let entry = entries[event], entry.started == started else { return nil }
-            entries[event] = nil
+    /// Ends `episode`, unless a flush already ended it.
+    private func close(_ event: Event, episode: UInt64) {
+        let ended: Entry? = state.mutateWithoutObservation { state in
+            guard let entry = state.entries[event], entry.episode == episode else { return nil }
+            state.entries[event] = nil
             return entry.repeats > 0 ? entry : nil
         }
         if let ended { emit(ended, ended.summary(now: now())) }
@@ -133,9 +143,9 @@ final class MediaLogSummary: Sendable {
     /// own lock, at the transition that ends a lifetime, and invokes the result after unlocking:
     /// a lifetime started in between counts into fresh entries.
     func detach() -> @Sendable () -> Void {
-        let drained = entries.mutateWithoutObservation { entries in
-            defer { entries.removeAll() }
-            return entries.values.filter { $0.repeats > 0 }
+        let drained = state.mutateWithoutObservation { state in
+            defer { state.entries.removeAll() }
+            return state.entries.values.filter { $0.repeats > 0 }
         }
         guard !drained.isEmpty else { return {} }
         return { [now, emit] in

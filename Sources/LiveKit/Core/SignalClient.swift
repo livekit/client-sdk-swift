@@ -76,23 +76,37 @@ actor SignalClient: Loggable {
     let _delegate = AsyncSerialDelegate<SignalClientDelegate>()
     private let _queue = DispatchQueue(label: "LiveKitSDK.signalClient", qos: .default)
 
+    /// Read on the actor, as the queued send always did.
+    private var socketForQueuedSend: WebSocket? { _state.socket }
+
     // Queue to store requests while reconnecting
     private lazy var _requestQueue = QueueActor<Livekit_SignalRequest>(onProcess: { [weak self] request in
         guard let self else { return }
 
+        guard let data = try? request.serializedData() else {
+            // Logged here, not thrown into the catch below: one report per request.
+            log("Could not serialize request data: request=\(request.messageName)", .error)
+            return
+        }
+
+        let webSocket = await socketForQueuedSend
         do {
-            // Prepare request data...
-            guard let data = try? request.serializedData() else {
-                log("Could not serialize request data", .error)
-                throw LiveKitError(.failedToConvertData, message: "Failed to convert data")
-            }
-
-            let webSocket = try await requireWebSocket()
+            guard let webSocket else { throw LiveKitError(.invalidState, message: "WebSocket is nil") }
             try await webSocket.send(data: data)
-
         } catch {
-            log("failed to send queued signal request: request=\(request.messageName): \(error)", .warning,
-                telemetryMessage: "Failed to send queued signaling request")
+            // A socket error can name the server's URL.
+            if case let .trickle(trickle) = request.message {
+                // The candidate's sender never sees this failure: it is the one report of a lost candidate.
+                // Expected, at debug: the session is ending (`cleanUp()` clears the socket and sets this flag
+                // in one step), a reconnect replaced the socket, or the server closed it and the read loop
+                // reports that. A failed socket, or a send that fails on an open one, loses it unexpectedly.
+                let isExpected = _state.isAwaitingConnectResponse || _state.socket !== webSocket || webSocket?.isClosedByPeer == true
+                log("Failed to send iceCandidate: target=\(trickle.target.logName), error: \(error)", isExpected ? .debug : .error,
+                    exported: "Failed to send iceCandidate: target=\(trickle.target.logName) \(error.logCategory)")
+            } else {
+                log("failed to send queued signal request: request=\(request.messageName): \(error)", .warning,
+                    exported: "failed to send queued signal request: request=\(request.messageName): \(error.logCategory)")
+            }
         }
     })
 
@@ -110,6 +124,8 @@ actor SignalClient: Loggable {
     private let _addTrackCompleters = CompleterMapActor<Livekit_TrackInfo>(label: "Completers for add track", defaultTimeout: .defaultPublish)
     private let _pingIntervalTimer = AsyncTimer(interval: 1)
     private let _pingTimeoutTimer = AsyncTimer(interval: 1)
+    /// Counts candidates the server sent that do not decode, so a flood logs once per window.
+    private let _diagnostics: MediaLogSummary
 
     struct State {
         var connectionState: ConnectionState = .disconnected
@@ -144,7 +160,8 @@ actor SignalClient: Loggable {
     private var _nextRequestId: UInt32 = 0
     private var _dataBlobCompleters: [UInt32: AsyncCompleter<Data>] = [:]
 
-    init() {
+    init(diagnostics: MediaLogSummary = MediaLogSummary(type: SignalClient.self)) {
+        _diagnostics = diagnostics
         log()
         _state.onDidMutate = { [weak self] newState, oldState in
             guard let self else { return }
@@ -158,10 +175,11 @@ actor SignalClient: Loggable {
 
     /// Creates a signaling client with injected request capture and response synchronization for tests.
     init(testingResponse: Livekit_SignalResponse,
+         diagnostics: MediaLogSummary = MediaLogSummary(type: SignalClient.self),
          requestProcessor: @escaping QueueActor<Livekit_SignalRequest>.OnProcess,
          responseProcessed: @escaping @Sendable () async -> Void) async throws
     {
-        self.init()
+        self.init(diagnostics: diagnostics)
         _requestQueue = QueueActor(onProcess: requestProcessor)
         _responseQueue = QueueActor { [weak self] element in
             guard let self else { return }
@@ -478,7 +496,13 @@ private extension SignalClient {
             _delegate.notifyDetached { await $0.signalClient(self, didReceiveOffer: rtcDescription, offerId: offerId) }
 
         case let .trickle(trickle):
-            guard let rtcCandidate = try? RTC.createIceCandidate(fromJsonString: trickle.candidateInit) else {
+            let rtcCandidate: LKRTCIceCandidate
+            do {
+                rtcCandidate = try RTC.createIceCandidate(fromJsonString: trickle.candidateInit)
+            } catch {
+                // The candidate text stays out: it names the peer's addresses.
+                _diagnostics.record(.malformedIceCandidate,
+                                    "dropping malformed ICE candidate from server: target=\(trickle.target.logName) \(error.logCategory)")
                 return
             }
 
@@ -981,13 +1005,7 @@ extension Livekit_SignalRequest {
     }
 }
 
-private extension SignalClient {
-    func requireWebSocket() async throws -> WebSocket {
-        guard let result = _state.socket else {
-            log("WebSocket is nil")
-            throw LiveKitError(.invalidState, message: "WebSocket is nil")
-        }
-
-        return result
-    }
+extension Livekit_SignalTarget {
+    /// The peer connection's role, for logs.
+    var logName: String { self == .publisher ? "publisher" : "subscriber" }
 }

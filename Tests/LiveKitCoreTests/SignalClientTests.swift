@@ -235,6 +235,34 @@ struct SignalClientTests {
         #expect(!LiveKitError(.network, internalError: LiveKitError(.timedOut)).isCancellation)
     }
 
+    /// A candidate that does not decode is dropped with a counted warning that names its target and
+    /// error type, never its text (the peer's addresses).
+    @Test func aMalformedCandidateIsDroppedWithAScalarWarning() async throws {
+        let canary = "candidate-canary-\(UUID().uuidString)"
+        let records = StateSync<[(MediaLogSummary.Entry, String)]>([])
+        let diagnostics = MediaLogSummary(type: SignalClient.self, schedule: { _, _ in },
+                                          emit: { entry, body in records.mutate { $0.append((entry, body)) } })
+        let processed = AsyncCompleter<Void>(label: "Malformed trickle processed", defaultTimeout: 5)
+        let delegate = CandidateRecorder()
+        let client = try await SignalClient(testingResponse: .with { $0.trickle = .with {
+            $0.candidateInit = "{\"candidate\": \"\(canary)"
+            $0.target = .subscriber
+        } }, diagnostics: diagnostics, requestProcessor: { _ in }, responseProcessed: { processed.resume(returning: ()) })
+        await client._state.mutate { $0.connectionState = .connected }
+        await client._delegate.set(delegate: delegate)
+
+        await client.resumeQueues()
+        try await processed.wait()
+
+        let logged = records.copy()
+        try #require(logged.count == 1)
+        #expect(logged[0].0.event == .malformedIceCandidate && logged[0].0.event.level == .warning)
+        #expect(logged[0].1.hasPrefix("dropping malformed ICE candidate from server: target=subscriber error_type=DecodingError"), "\(logged[0].1)")
+        #expect(!logged[0].1.contains(canary))
+        #expect(delegate.candidates.copy() == 0)
+        await client.cleanUp()
+    }
+
     @Test func messageNameOmitsPayload() {
         let response = Livekit_SignalResponse.with { $0.refreshToken = "secret.jwt" }
         #expect(response.messageName == "refreshToken")
@@ -330,6 +358,13 @@ private final class QueueResumeDelegate: SignalClientTestDelegate {
 }
 
 private final class IgnoringDelegate: SignalClientTestDelegate {}
+
+private final class CandidateRecorder: SignalClientTestDelegate {
+    let candidates = StateSync(0)
+    func signalClient(_: SignalClient, didReceiveIceCandidate _: IceCandidate, target _: Livekit_SignalTarget) async {
+        candidates.mutate { $0 += 1 }
+    }
+}
 
 protocol SignalClientTestDelegate: SignalClientDelegate {}
 

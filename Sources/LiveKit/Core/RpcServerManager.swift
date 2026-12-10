@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+internal import LiveKitFFI
 import Foundation
 
 /// Handler-side RPC.
@@ -21,8 +22,10 @@ import Foundation
 /// Owns the registered method-handler table and the wire-level handling of incoming
 /// RPC requests (both v1 packets and v2 streams). `Room.registerRpcMethod` and
 /// `Room.unregisterRpcMethod` are one-line proxies that forward into this actor.
-actor RpcServerManager: Loggable {
+actor RpcServerManager: Loggable { // swiftlint:disable:this type_body_length
     private weak var room: Room?
+    /// Files this manager's records under its Room's trace, not the process.
+    private let scope = StateSync(WeakScope())
 
     /// Method-name → handler map. Persists across `Room.cleanUp` and reconnects so callers
     /// don't have to re-register on every transient disconnect; cleared only when this
@@ -31,6 +34,7 @@ actor RpcServerManager: Loggable {
 
     func attach(to room: Room) {
         self.room = room
+        scope.mutate { $0.scope = room.telemetryScope }
     }
 
     // MARK: - Public handler registration
@@ -44,7 +48,7 @@ actor RpcServerManager: Loggable {
 
     func unregisterHandler(_ method: String) {
         if handlers.removeValue(forKey: method) == nil {
-            log("No handler registered for RPC method '\(method)'", .warning)
+            log("[Rpc] No handler registered for the RPC method to unregister", .warning)
         }
     }
 
@@ -71,7 +75,7 @@ actor RpcServerManager: Loggable {
         do {
             try await publishAck(in: room, destinationIdentity: callerIdentity, requestId: requestId)
         } catch {
-            log("[Rpc] Failed to publish RPC ack for \(requestId): \(error)", .error)
+            log("[Rpc] Failed to publish RPC ack: \(error)", .error)
         }
 
         guard version == 1 else {
@@ -82,7 +86,7 @@ actor RpcServerManager: Loggable {
                                           payload: nil,
                                           error: RpcError.builtIn(.unsupportedVersion))
             } catch {
-                log("[Rpc] Failed to publish RPC error response for \(requestId): \(error)", .error)
+                log("[Rpc] Failed to publish RPC error response: \(error)", .error)
             }
             return
         }
@@ -98,7 +102,7 @@ actor RpcServerManager: Loggable {
                                     destinationIdentity: callerIdentity,
                                     requestId: requestId)
         } catch {
-            log("[Rpc] Failed to publish RPC response for \(requestId): \(error)", .error)
+            log("[Rpc] Failed to publish RPC response: \(error)", .error)
         }
     }
 
@@ -125,7 +129,7 @@ actor RpcServerManager: Loggable {
               let timeoutMs = UInt32(timeoutMsString),
               let version = attrs[RpcStreamAttribute.version]
         else {
-            log("[Rpc] Incoming v2 RPC request stream for \(requestId) is missing required attributes", .error)
+            log("[Rpc] Incoming v2 RPC request stream is missing required attributes", .error)
             do {
                 try await publishResponse(in: room,
                                           destinationIdentity: callerIdentity,
@@ -135,7 +139,7 @@ actor RpcServerManager: Loggable {
                                                           message: "RPC data stream malformed",
                                                           data: ""))
             } catch {
-                log("[Rpc] Failed to publish malformed-attrs error response for \(requestId): \(error)", .error)
+                log("[Rpc] Failed to publish malformed-attrs error response: \(error)", .error)
             }
             return
         }
@@ -144,7 +148,7 @@ actor RpcServerManager: Loggable {
         do {
             try await publishAck(in: room, destinationIdentity: callerIdentity, requestId: requestId)
         } catch {
-            log("[Rpc] Failed to publish RPC ack for \(requestId): \(error)", .error)
+            log("[Rpc] Failed to publish RPC ack: \(error)", .error)
         }
 
         guard version == RPC_STREAM_VERSION else {
@@ -155,7 +159,7 @@ actor RpcServerManager: Loggable {
                                           payload: nil,
                                           error: RpcError.builtIn(.unsupportedVersion))
             } catch {
-                log("[Rpc] Failed to publish RPC error response for \(requestId): \(error)", .error)
+                log("[Rpc] Failed to publish RPC error response: \(error)", .error)
             }
             return
         }
@@ -164,7 +168,9 @@ actor RpcServerManager: Loggable {
         do {
             payload = try await reader.readAll()
         } catch {
-            log("[Rpc] Failed to read v2 RPC request payload for \(requestId): \(error)", .error)
+            // A stream's abnormal end carries the peer's reason.
+            log("[Rpc] Failed to read v2 RPC request payload: \(error)", .error,
+                exported: "[Rpc] Failed to read v2 RPC request payload: \(error.logCategory)")
             do {
                 try await publishResponse(in: room,
                                           destinationIdentity: callerIdentity,
@@ -174,7 +180,7 @@ actor RpcServerManager: Loggable {
                                                           message: "Error reading RPC request payload",
                                                           data: ""))
             } catch {
-                log("[Rpc] Failed to publish read-failure error response for \(requestId): \(error)", .error)
+                log("[Rpc] Failed to publish read-failure error response: \(error)", .error)
             }
             return
         }
@@ -190,7 +196,7 @@ actor RpcServerManager: Loggable {
                                     destinationIdentity: callerIdentity,
                                     requestId: requestId)
         } catch {
-            log("[Rpc] Failed to publish RPC response for \(requestId): \(error)", .error)
+            log("[Rpc] Failed to publish RPC response: \(error)", .error)
         }
     }
 
@@ -225,8 +231,7 @@ actor RpcServerManager: Loggable {
         } catch let error as RpcError {
             return .failure(error)
         } catch {
-            log("RPC handler threw a non-RpcError; returning APPLICATION_ERROR: \(error)", .warning,
-                telemetryMessage: "RPC handler returned an unexpected error")
+            log("RPC handler threw a non-RpcError; returning APPLICATION_ERROR: error_type=\(type(of: error))", .warning)
             return .failure(RpcError.builtIn(.applicationError))
         }
     }
@@ -279,7 +284,7 @@ actor RpcServerManager: Loggable {
         var outgoingPayload = payload
         var outgoingError = error
         if let p = payload, p.byteLength > MAX_RPC_PAYLOAD_BYTES {
-            log("[Rpc] Response payload too large for v1 packet (requestId=\(requestId))", .warning)
+            log("[Rpc] Response payload too large for v1 packet", .warning)
             outgoingPayload = nil
             outgoingError = RpcError.builtIn(.responsePayloadTooLarge)
         }
@@ -336,4 +341,8 @@ actor RpcServerManager: Loggable {
         guard let room else { throw LiveKitError(.invalidState, message: "Room is nil") }
         return room
     }
+}
+
+extension RpcServerManager: TelemetryScoped {
+    nonisolated var telemetryScope: TelemetryScope? { scope.read { $0.scope } }
 }

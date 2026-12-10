@@ -19,6 +19,12 @@ import Accelerate
 
 public extension AVAudioPCMBuffer {
     func resample(toSampleRate targetSampleRate: Double) -> AVAudioPCMBuffer? {
+        resample(toSampleRate: targetSampleRate) { message, _ in print(message) }
+    }
+
+    /// Reports why a conversion failed to `failure` instead of printing it, with the converter's
+    /// error when there is one: its text is the system's, for the app's logger only.
+    internal func resample(toSampleRate targetSampleRate: Double, failure: (String, NSError?) -> Void) -> AVAudioPCMBuffer? {
         let sourceFormat = format
 
         if sourceFormat.sampleRate == targetSampleRate {
@@ -32,19 +38,19 @@ public extension AVAudioPCMBuffer {
                                                channels: sourceFormat.channelCount,
                                                interleaved: sourceFormat.isInterleaved)
         else {
-            print("Failed to create target format.")
+            failure("Failed to create target format.", nil)
             return nil
         }
 
         guard let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
-            print("Failed to create audio converter.")
+            failure("Failed to create audio converter.", nil)
             return nil
         }
 
         let capacity = targetFormat.sampleRate * Double(frameLength) / sourceFormat.sampleRate
 
         guard let convertedBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: AVAudioFrameCount(capacity)) else {
-            print("Failed to create converted buffer.")
+            failure("Failed to create converted buffer.", nil)
             return nil
         }
 
@@ -64,7 +70,7 @@ public extension AVAudioPCMBuffer {
         let status = converter.convert(to: convertedBuffer, error: &error, withInputFrom: inputBlock)
 
         if status == .error {
-            print("Conversion failed: \(error?.localizedDescription ?? "Unknown error")")
+            failure("Conversion failed: \(error?.localizedDescription ?? "Unknown error")", error)
             return nil
         }
 
@@ -77,6 +83,11 @@ public extension AVAudioPCMBuffer {
     /// Convert PCM buffer to specified common format.
     /// Currently supports conversion from Int16 to Float32.
     func convert(toCommonFormat commonFormat: AVAudioCommonFormat) -> AVAudioPCMBuffer? {
+        convert(toCommonFormat: commonFormat) { message, _ in print(message) }
+    }
+
+    /// Reports why a conversion failed to `failure` instead of printing it.
+    internal func convert(toCommonFormat commonFormat: AVAudioCommonFormat, failure: (String, NSError?) -> Void) -> AVAudioPCMBuffer? {
         // Check if conversion is needed
         guard format.commonFormat != commonFormat else {
             return self
@@ -84,7 +95,7 @@ public extension AVAudioPCMBuffer {
 
         // Check if the conversion is supported
         guard format.commonFormat == .pcmFormatInt16, commonFormat == .pcmFormatFloat32 else {
-            print("Unsupported conversion: only Int16 to Float32 is supported")
+            failure("Unsupported conversion: only Int16 to Float32 is supported", nil)
             return nil
         }
 
@@ -94,7 +105,7 @@ public extension AVAudioPCMBuffer {
                                                channels: format.channelCount,
                                                interleaved: false)
         else {
-            print("Failed to create output audio format")
+            failure("Failed to create output audio format", nil)
             return nil
         }
 
@@ -102,7 +113,7 @@ public extension AVAudioPCMBuffer {
         guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat,
                                                   frameCapacity: frameCapacity)
         else {
-            print("Failed to create output PCM buffer")
+            failure("Failed to create output PCM buffer", nil)
             return nil
         }
 
@@ -113,13 +124,13 @@ public extension AVAudioPCMBuffer {
 
         // Ensure the source buffer has Int16 data
         guard let int16Data = int16ChannelData else {
-            print("Source buffer doesn't contain Int16 data")
+            failure("Source buffer doesn't contain Int16 data", nil)
             return nil
         }
 
         // Ensure the output buffer has Float32 data
         guard let floatData = outputBuffer.floatChannelData else {
-            print("Failed to get float channel data from output buffer")
+            failure("Failed to get float channel data from output buffer", nil)
             return nil
         }
 

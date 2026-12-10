@@ -64,7 +64,7 @@ extension Room {
             throw LiveKitError(.failedToParseUrl, message: "Invalid URL: \(providedUrlString)")
         }
 
-        log("Preparing connection to \(providedUrlString)")
+        log("Preparing connection: host=\(providedUrl.host ?? "unknown")")
 
         if providedUrl.isCloud, let token {
             _state.mutate {
@@ -76,7 +76,7 @@ extension Room {
             guard let regionManager = await regionManager(for: providedUrl) else {
                 Task {
                     await HTTP.prewarmConnection(url: providedUrl)
-                    log("Prepared connection to \(providedUrl)")
+                    log("Prepared connection: host=\(providedUrl.host ?? "unknown")")
                 }
                 return
             }
@@ -87,14 +87,14 @@ extension Room {
                 _state.mutate { $0.preparedRegion = bestRegion }
                 Task {
                     await HTTP.prewarmConnection(url: bestRegion.url)
-                    log("Prepared connection to \(bestRegion.url)")
+                    log("Prepared connection: host=\(bestRegion.url.host ?? "unknown")")
                 }
             }
         } else {
             // Not cloud or no token, just warm the provided URL
             Task {
                 await HTTP.prewarmConnection(url: providedUrl)
-                log("Prepared connection to \(providedUrl)")
+                log("Prepared connection: host=\(providedUrl.host ?? "unknown")")
             }
         }
     }
@@ -200,7 +200,9 @@ extension Room {
                     // loop's own guard above rethrows it rather than reporting a connect error.
                     throw CancellationError()
                 } catch let lookupError {
-                    log("Failed to resolve next region: \(lookupError); surfacing the connection error", .warning)
+                    // The lookup error can name the settings host and quote its response body.
+                    log("Failed to resolve next region: \(lookupError); surfacing the connection error", .warning,
+                        exported: "Failed to resolve next region: \(lookupError.logCategory); surfacing the connection error")
                     nextCandidate = nil
                 }
 

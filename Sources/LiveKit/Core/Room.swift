@@ -812,12 +812,12 @@ extension Room {
         }
     }
 
-    func _onParticipantDidDisconnect(identity: Participant.Identity) async throws {
+    func _onParticipantDidDisconnect(identity: Participant.Identity) async {
         let participant = _state.mutate { $0.remoteParticipants.removeValue(forKey: identity) }
-        try await _onParticipantDidDisconnect(identity: identity, removed: participant)
+        await _onParticipantDidDisconnect(identity: identity, removed: participant)
     }
 
-    func _onParticipantDidDisconnect(identity: Participant.Identity, removed participant: RemoteParticipant?) async throws {
+    func _onParticipantDidDisconnect(identity: Participant.Identity, removed participant: RemoteParticipant?) async {
         // Reap any in-flight RPCs targeting this participant before tearing them down,
         // so the caller sees `recipientDisconnected` (1503) immediately instead of
         // hanging until the user-supplied `responseTimeout`.
@@ -825,7 +825,9 @@ extension Room {
         dataStreams.closeStreams(from: identity)
 
         guard let participant else {
-            throw LiveKitError(.invalidState, message: "Participant not found for \(identity)")
+            // Another clean-up already removed it: expected, and the identity stays out of the log.
+            log("skipping participant disconnect: already removed")
+            return
         }
 
         await participant.cleanUp(notify: true)

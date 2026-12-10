@@ -376,6 +376,11 @@ protocol TelemetryScoped {
 
 extension Room: TelemetryScoped {}
 
+/// A Room's scope as seen by a helper the Room owns: weak, so the helper never keeps it alive.
+struct WeakScope: Sendable {
+    weak var scope: TelemetryScope?
+}
+
 extension Participant: TelemetryScoped {
     var telemetryScope: TelemetryScope? { _room?.telemetryScope }
 }
