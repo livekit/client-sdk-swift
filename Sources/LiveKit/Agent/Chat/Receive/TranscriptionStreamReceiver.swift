@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+internal import LiveKitFFI
 import Foundation
 
 /// An actor that converts raw text streams from the LiveKit `Room` into `Message` objects.
@@ -125,7 +126,7 @@ actor TranscriptionStreamReceiver: MessageReceiver, Loggable {
     private func processIncoming(partialMessage message: String, reader: TextStreamReader, participantIdentity: Participant.Identity) -> ReceivedMessage {
         let attributes = reader.info.attributes.mapped(to: TranscriptionAttributes.self)
         if attributes == nil {
-            log("failed to parse transcription attributes: attribute_count=\(reader.info.attributes.count)")
+            log("failed to parse transcription attributes: attribute_count=\(reader.info.attributes.count)", .error)
         }
 
         let segmentID = attributes?.lkSegmentID ?? reader.info.id
@@ -183,4 +184,8 @@ actor TranscriptionStreamReceiver: MessageReceiver, Loggable {
             partialMessages[key] = nil
         }
     }
+}
+
+extension TranscriptionStreamReceiver: TelemetryScoped {
+    nonisolated var telemetryScope: TelemetryScope? { room.telemetryScope }
 }

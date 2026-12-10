@@ -23,9 +23,9 @@ import LiveKitTestSupport
 #endif
 
 #if os(macOS) // exit tests run only there
-/// Text an app or a remote peer controls stays out of the app's logger and the exported records.
-/// One process of its own: the SDK keeps the first logger it logs with, so only a fresh process
-/// can install the capturing one.
+/// Text a remote peer controls stays out of the app's logger and the exported records. An app
+/// handler's own error reaches the app's logger, never the export. One process of its own: the
+/// SDK keeps the first logger it logs with, so only a fresh process can install the capturing one.
 @Suite(.serialized, .tags(.e2e), TestLimits.e2e)
 struct LogPrivacyTests {
     @Test(.enabled(if: TelemetryTests.collectorAvailable, "no LK_TELEMETRY_ENDPOINT and no collector on 127.0.0.1:4319"))
@@ -90,14 +90,15 @@ private enum LogPrivacyProbe {
         let start = UInt64(Date().timeIntervalSince1970 * 1e9)
         let sentinel = "lksentinel\(UUID().uuidString.prefix(8))"
         let control = "lkcontrol\(UUID().uuidString.prefix(8))"
+        let appText = "lkapperror\(UUID().uuidString.prefix(8))"
 
-        try await driveRoomPaths(logger: logger, sentinel: sentinel)
+        try await driveRoomPaths(logger: logger, sentinel: sentinel, appText: appText)
         try? await Room().prepareConnection(url: "ws://127.0.0.1:9/\(sentinel)?token=\(sentinel)")
         try await logger.waitFor("Prepared connection")
         Room().log("privacy control \(control)", .warning)
 
-        var failures = loggerFailures(logger, sentinel: sentinel, control: control)
-        failures += try await exportFailures(since: start, sentinel: sentinel, control: control)
+        var failures = loggerFailures(logger, sentinel: sentinel, control: control, appText: appText)
+        failures += try await exportFailures(since: start, sentinels: [sentinel, appText], control: control)
         failures += try await optOutFailures(logger, since: start)
         guard failures.isEmpty else {
             throw ProbeError(description: failures.joined(separator: "\n"))
@@ -105,12 +106,12 @@ private enum LogPrivacyProbe {
     }
 
     /// Every path under test, each with sentinel text where an app or a remote peer puts its own.
-    private static func driveRoomPaths(logger: CapturingLogger, sentinel: String) async throws {
+    private static func driveRoomPaths(logger: CapturingLogger, sentinel: String, appText: String) async throws {
         try await TestEnvironment.withRooms([RoomTestingOptions(canSubscribe: true), RoomTestingOptions(canPublishData: true)]) { rooms in
             let (receiver, sender) = (rooms[0], rooms[1])
             // App handlers whose errors carry the app's own text.
-            try await receiver.registerByteStreamHandler(for: "privacy.bytes") { _, _ in throw ProbeError(description: sentinel) }
-            try await receiver.registerTextStreamHandler(for: "privacy.text") { _, _ in throw ProbeError(description: sentinel) }
+            try await receiver.registerByteStreamHandler(for: "privacy.bytes") { _, _ in throw ProbeError(description: appText) }
+            try await receiver.registerTextStreamHandler(for: "privacy.text") { _, _ in throw ProbeError(description: appText) }
             let transcriptions = TranscriptionStreamReceiver(room: receiver)
             // Both kept until the end: the handler holds the receiver weakly, and dropping the stream unregisters it.
             let messages = try await transcriptions.messages()
@@ -131,8 +132,8 @@ private enum LogPrivacyProbe {
             }])
             await receiver._onParticipantDidDisconnect(identity: Participant.Identity(from: sentinel))
 
-            try await logger.waitFor("error_type=ProbeError")
-            for _ in 0 ..< 150 where logger.lines.copy().count(where: { $0.message.contains("error_type=ProbeError") }) < 2 {
+            try await logger.waitFor(appText)
+            for _ in 0 ..< 150 where logger.lines.copy().count(where: { $0.message.contains(appText) }) < 2 {
                 try await Task.sleep(nanoseconds: 100_000_000)
             }
             // The transcription receiver processed the stream with sentinel keys. Its parse-failure
@@ -149,25 +150,28 @@ private enum LogPrivacyProbe {
         }
     }
 
-    private static func loggerFailures(_ logger: CapturingLogger, sentinel: String, control: String) -> [String] {
+    private static func loggerFailures(_ logger: CapturingLogger, sentinel: String, control: String, appText: String) -> [String] {
         var failures: [String] = []
-        let handlerErrors = logger.lines.copy().count { $0.message.contains("error_type=ProbeError") }
-        if handlerErrors < 2 { failures.append("expected the byte and the text handler error, got \(handlerErrors)") }
+        // The app's own handler errors, each in full and at error, as before telemetry.
+        let handlerErrors = logger.lines.copy().filter { $0.message.contains(appText) }
+        if handlerErrors.count < 2 || !handlerErrors.allSatisfy({ $0.level == .error && $0.message.hasPrefix("stream handler threw") }) {
+            failures.append("expected the byte and the text handler error at error: \(handlerErrors.map { "\($0.level) \($0.message)" })")
+        }
         failures += logger.lines.copy().filter { $0.message.contains(sentinel) }.map { "logger \($0.level) \($0.type): \($0.message)" }
         if !logger.contains(control) { failures.append("logger missed the control warning") }
         return failures
     }
 
-    private static func exportFailures(since start: UInt64, sentinel: String, control: String) async throws -> [String] {
+    private static func exportFailures(since start: UInt64, sentinels: [String], control: String) async throws -> [String] {
         let exported = try await exportedRecords(since: start, containing: control)
         var failures = exported.filter { record in
-            record.body?.contains(sentinel) == true || record.attributes.values.contains { $0.contains(sentinel) }
+            sentinels.contains { sentinel in record.body?.contains(sentinel) == true || record.attributes.values.contains { $0.contains(sentinel) } }
         }.map { "export: \($0.body ?? "") \($0.attributes)" }
         let controls = exported.filter { $0.body?.contains(control) == true }
         if controls.count != 1 { failures.append("export has \(controls.count) control records") }
-        // Debug lines stay on the device: the participant disconnect logged one.
-        if exported.contains(where: { $0.body?.contains("skipping participant disconnect") == true }) {
-            failures.append("a debug line was exported")
+        // The participant disconnect is an error again, exported without the identity.
+        if !exported.contains(where: { $0.body?.contains("skipping participant disconnect") == true && $0.severity == 17 }) {
+            failures.append("the participant disconnect error was not exported")
         }
         // Each exported record keeps its source location: the control's, and a production warning's.
         let source = ["lk.log.source": "sdk", "lk.log.logger": "Room", "code.function.name": "run()", "code.file.path": "LiveKitCoreTests/LogPrivacyTests.swift"]

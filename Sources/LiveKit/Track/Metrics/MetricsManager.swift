@@ -98,7 +98,7 @@ actor MetricsManager: Loggable {
             try await props.transport(dataPacket)
             trackProperties[sid]?.lastSentHash = hash
         } catch {
-            log("Failed to send metrics: \(error)")
+            log("Failed to send metrics: \(error)", .warning, exported: "Failed to send metrics: \(error.logCategory)")
         }
     }
 }

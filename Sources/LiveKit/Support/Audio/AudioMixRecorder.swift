@@ -152,7 +152,7 @@ public class AudioMixRecorder: Loggable, @unchecked Sendable {
 
     public func stop() {
         guard audioEngine.isRunning else {
-            log("Already stopped")
+            log("Already stopped", .warning)
             return
         }
         log()
@@ -228,8 +228,6 @@ public class AudioMixRecorder: Loggable, @unchecked Sendable {
                                  nil)
 
         guard status == .success else {
-            // Expected while the engine reconfigures; the next tick retries.
-            guard status != .cannotDoInCurrentContext else { return }
             mediaLogs.record(.mixRenderFailed, "dropping mixed audio buffer: reason=render_failed status=\(status.rawValue)")
             return
         }
@@ -238,7 +236,7 @@ public class AudioMixRecorder: Loggable, @unchecked Sendable {
         writeQueue.async { [weak self, renderBuffer, audioFile = self.audioFile] in
             guard let self else { return }
             guard let audioFile else {
-                log("Audio file is already closed")
+                log("Audio file is already closed", .error)
                 return
             }
 

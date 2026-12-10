@@ -503,7 +503,8 @@ extension Room {
                 try await primaryTransportConnectedCompleter.wait(timeout: _state.connectOptions.primaryTransportConnectTimeout)
                 log("[Connect] Subscriber transport connected")
             } catch {
-                log("[Connect] Subscriber transport failed to connect, error: \(error)")
+                log("[Connect] Subscriber transport failed to connect, error: \(error)", .error,
+                    exported: "[Connect] Subscriber transport failed to connect: \(error.logCategory)")
                 throw error
             }
             try Task.checkCancellation()
@@ -521,7 +522,8 @@ extension Room {
                     try await publisherTransportConnectedCompleter.wait(timeout: _state.connectOptions.publisherTransportConnectTimeout)
                     log("[Connect] Publisher transport connected")
                 } catch {
-                    log("[Connect] Publisher transport failed to connect, error: \(error)")
+                    log("[Connect] Publisher transport failed to connect, error: \(error)", .error,
+                        exported: "[Connect] Publisher transport failed to connect: \(error.logCategory)")
                     throw error
                 }
             }
@@ -612,10 +614,8 @@ extension Room {
                             self.log("[Connect] Full reconnect succeeded for attempt \(currentAttempt)")
                         }
                     } catch {
-                        // The last attempt's failure is the outer terminal error, logged once there.
-                        let isRetrying = currentAttempt < totalAttempts && !error.isCancellation
                         // A connect error can quote the server's response body: telemetry gets its category.
-                        self.log("reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error)", isRetrying ? .warning : .debug,
+                        self.log("reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error)", .error,
                                  exported: "reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error.logCategory)")
                         // Re-throw
                         throw error

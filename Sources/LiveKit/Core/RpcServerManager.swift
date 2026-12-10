@@ -231,7 +231,9 @@ actor RpcServerManager: Loggable { // swiftlint:disable:this type_body_length
         } catch let error as RpcError {
             return .failure(error)
         } catch {
-            log("RPC handler threw a non-RpcError; returning APPLICATION_ERROR: error_type=\(type(of: error))", .warning)
+            // The method and the error are the app's: its logger gets them, telemetry the error's type.
+            log("RPC handler for \(method) threw a non-RpcError; returning APPLICATION_ERROR: \(error)", .warning,
+                exported: "RPC handler threw a non-RpcError; returning APPLICATION_ERROR: error_type=\(type(of: error))")
             return .failure(RpcError.builtIn(.applicationError))
         }
     }

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+internal import LiveKitFFI
 import Foundation
 
 // MARK: - RegionManager
@@ -28,12 +29,15 @@ actor RegionManager: Loggable {
     static let cacheInterval: TimeInterval = 30
 
     nonisolated let providedUrl: URL
+    /// The owning Room's scope: a failed settings fetch outside its connect span still lands in its trace.
+    private nonisolated let scope: WeakScope
     private var state = State()
     private var settingsFetchTask: Task<[RegionInfo], Error>?
     private var settingsFetchTaskId: UUID?
 
-    init(providedUrl: URL) {
+    init(providedUrl: URL, scope: TelemetryScope? = nil) {
         self.providedUrl = providedUrl
+        self.scope = WeakScope(scope: scope)
     }
 
     func cancel() {
@@ -143,7 +147,9 @@ actor RegionManager: Loggable {
                 applyFetchedRegions(parsed.regions)
                 return parsed.regions
             } catch {
-                log("[Region] Failed to fetch region settings: \(error)")
+                // The error can name the settings host and quote its response body: telemetry gets its category.
+                log("[Region] Failed to fetch region settings: \(error)", .error,
+                    exported: "[Region] Failed to fetch region settings: \(error.logCategory)")
                 throw error
             }
         }
@@ -270,4 +276,8 @@ actor RegionManager: Loggable {
             throw LiveKitError(.regionManager, message: "Failed to parse region settings with error: \(error)")
         }
     }
+}
+
+extension RegionManager: TelemetryScoped {
+    nonisolated var telemetryScope: TelemetryScope? { scope.scope }
 }

@@ -93,7 +93,7 @@ struct MediaProducerTests {
             owner?.capture(appAudio: buffer)
         }
         #expect(output.records.copy().count == 2)
-        #expect(output.records.copy().last?.0.event.level == .debug)
+        #expect(output.records.copy().last?.0.event.level == .warning)
         #expect(output.records.copy().last?.1 == "dropping audio buffer: reason=input_disconnected")
         #expect(owner?.appAudioNode.isPlaying == false)
         _ = owner?.engineDidStop(engine, isPlayoutEnabled: false, isRecordingEnabled: false)
@@ -151,7 +151,7 @@ struct MediaProducerTests {
         recordBusyFrames(capturer, count: 1)
         _ = try await capturer.stopCapture()
         #expect(output.records.copy().map { $0.0.repeats } == [0, 2, 0, 1, 0])
-        #expect(output.records.copy().allSatisfy { $0.0.event == .processingBusy && $0.0.event.level == .debug })
+        #expect(output.records.copy().allSatisfy { $0.0.event == .processingBusy && $0.0.event.level == .warning })
     }
 
     /// Every renderer failure reason goes through one counted diagnostic; healthy frames add nothing.
@@ -184,7 +184,7 @@ struct MediaProducerTests {
         #expect(output.records.copy().map(\.1) == ["unsupported video buffer; falling back to software encoder: buffer_type=UnknownBuffer"])
         output.fireScheduled()
         #expect(output.records.copy().map(\.0.repeats) == [0, 19])
-        #expect(output.records.copy().allSatisfy { $0.0.event == .encoderFallback && $0.0.event.level == .debug })
+        #expect(output.records.copy().allSatisfy { $0.0.event == .encoderFallback && $0.0.event.level == .error })
     }
 
     /// A start that lands while the previous stop is still running keeps its own timer and

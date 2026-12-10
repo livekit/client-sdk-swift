@@ -172,9 +172,9 @@ struct LogSinkProcessTests {
         #expect(try await window.app("[Connect] Must be called with connected state").map(\.level) == [.error])
     }
 
-    /// Two attempts that fail: the first warns since another follows, the last is the cycle's one
-    /// error. Telemetry gets the error's category: a connect error can name the host.
-    @Test func failedReconnectAttemptsWarnThenEndInOneError() async throws {
+    /// Two attempts that fail: each is an error, as before telemetry, and the cycle ends in one more.
+    /// Telemetry gets the error's category: a connect error can name the host.
+    @Test func failedReconnectAttemptsAreErrors() async throws {
         try await TestEnvironment.withRoom { room in
             let window = Window()
             let trace = try #require(room.telemetryScope?.traceId())
@@ -187,17 +187,17 @@ struct LogSinkProcessTests {
             try await room.startReconnect(reason: .debug)
             #expect(room.connectionState == .disconnected)
 
-            #expect(try await window.app("reconnect attempt failed: attempt=1").map(\.level) == [.notice])
+            #expect(try await window.app("reconnect attempt failed: attempt=1").map(\.level) == [.error])
+            #expect(try await window.app("reconnect attempt failed: attempt=2").map(\.level) == [.error])
             let failed = try await window.app("failed to reconnect; disconnecting")
-            // The last attempt is debug, below the default logger's level: the terminal error stands for it.
-            #expect(try await window.app("reconnect attempt failed: attempt=2", count: 0).isEmpty)
             #expect(failed.map(\.level) == [.error])
             #expect(failed.allSatisfy { !$0.message.contains("error_type=") }, "the app's logger keeps the error itself")
 
             let logs = try await window.exported(["reconnect attempt failed", "failed to reconnect"]).filter { $0.traceId == trace }
             let attempts = Self.records(logs, "reconnect attempt failed:")
-            #expect(attempts.map(\.severity) == [Self.warn])
-            #expect(attempts.allSatisfy { $0.body?.contains("attempt=1") == true && $0.body?.contains("error_type=") == true })
+            #expect(attempts.map(\.severity) == [Self.error, Self.error])
+            #expect(["attempt=1 ", "attempt=2 "].allSatisfy { number in attempts.contains { $0.body?.contains(number) == true } })
+            #expect(attempts.allSatisfy { $0.body?.contains("error_type=") == true })
             let terminal = Self.records(logs, "failed to reconnect; disconnecting: error_type=")
             #expect(terminal.map(\.severity) == [Self.error])
             #expect(terminal.allSatisfy { $0.attributes["lk.log.logger"] == "Room" })
@@ -252,6 +252,18 @@ struct LogSinkProcessTests {
             let logs = try await Self.records(window.exported(["Failed to resolve next region"], count: 2), "Failed to resolve next region: error_type=")
             #expect(logs.map(\.severity) == [Self.warn, Self.warn])
             #expect(logs.allSatisfy { $0.attributes["lk.log.logger"] == "Room" && $0.spanId.isEmpty == false })
+
+            // The settings fetch itself is an error, as before telemetry. Outside any span, the manager's
+            // own Room is where its record lands.
+            let trace = try #require(room.telemetryScope?.traceId())
+            let scoped = RegionManager(providedUrl: provided, scope: room.telemetryScope)
+            await #expect(throws: (any Error).self) { _ = try await scoped.resolveBest(token: "token") }
+            let fetch = "[Region] Failed to fetch region settings"
+            let fetchApp = try await window.app(fetch, count: 3)
+            #expect(fetchApp.map(\.level) == [.error, .error, .error] && fetchApp.first?.message.contains(body) == true, "\(fetchApp.map(\.message))")
+            let fetches = try await Self.records(window.exported([fetch], count: 3), fetch + ": error_type=")
+            #expect(fetches.map(\.severity) == [Self.error, Self.error, Self.error])
+            #expect(fetches.filter { $0.spanId.isEmpty }.map(\.traceId) == [trace], "the unscoped fetch is filed under its Room")
             let raw = try window.raw()
             #expect(!raw.contains(host) && !raw.contains(body), "the lookup error reached the export")
         }
@@ -261,8 +273,8 @@ struct LogSinkProcessTests {
 
     /// A connected Room whose signal socket is gone gathers a candidate: the queue's catch is the
     /// one report, an error with the target and the category. The same loss while the session ends
-    /// (the socket cleared by `cleanUp()`) stays at debug. Another request failing the same way
-    /// still warns. Each send has a phase of its own, checked in both sinks, and its candidate's
+    /// (the socket cleared by `cleanUp()`) warns, as every failed queued send did before telemetry.
+    /// Another request failing the same way still warns. Each send has a phase of its own, checked in both sinks, and its candidate's
     /// text reaches neither.
     ///
     /// The Room's own peer connection gathers on after connect (a STUN server's late answer, a
@@ -297,18 +309,20 @@ struct LogSinkProcessTests {
             // Waits out the export for a second record of this case's candidates.
             let logs = try await teardown.exported([own, mute], count: 2)
             // Each phase between the window it opened and the next: this case's candidate reports only in the active one.
-            for ((phase, next), reports) in zip([(teardown, active), (active, unrelated), (unrelated, end)], [false, true, false]) {
+            let phases: [(OSLogEntryLog.Level, Int)?] = [(.notice, Self.warn), (.error, Self.error), nil]
+            for ((phase, next), reports) in zip([(teardown, active), (active, unrelated), (unrelated, end)], phases) {
                 let app = try await phase.app(own, until: next), exported = Self.records(logs, own, from: phase, to: next)
-                #expect(app.map(\.level) == (reports ? [.error] : []), "app, phase from \(phase.marker): \(app.map(\.message))")
-                #expect(exported.map(\.severity) == (reports ? [Self.error] : []), "export, phase from \(phase.marker): \(exported.map(\.body))")
+                #expect(app.map(\.level) == (reports.map { [$0.0] } ?? []), "app, phase from \(phase.marker): \(app.map(\.message))")
+                #expect(exported.map(\.severity) == (reports.map { [$0.1] } ?? []), "export, phase from \(phase.marker): \(exported.map(\.body))")
                 #expect(exported.allSatisfy { $0.body == "\(own) error_type=LiveKitError.104 code=104" })
             }
             #expect(try await unrelated.app(mute, until: end).map(\.level) == [.notice], "an unrelated request still warns")
             #expect(Self.records(logs, mute, from: unrelated, to: end).map(\.severity) == [Self.warn])
 
-            // The Room's own lost candidates, if any: each an error, once in each sink.
+            // The Room's own lost candidates, if any: each a warning or an error, once in each sink.
             let app = try await teardown.app(prefix, until: end), exported = Self.records(logs, prefix, from: teardown, to: end)
-            #expect(app.allSatisfy { $0.level == .error } && exported.allSatisfy { $0.severity == Self.error }, "\(app.map(\.level))")
+            #expect(app.allSatisfy { [.notice, .error].contains($0.level) } && exported.allSatisfy { [Self.warn, Self.error].contains($0.severity) },
+                    "\(app.map(\.level))")
             #expect(app.count == exported.count, "one line in each sink per lost candidate")
             #expect(app.allSatisfy { line in canaries.allSatisfy { !line.message.contains($0) } }, "a candidate reached the app's logger")
             let raw = try teardown.raw()
@@ -489,9 +503,9 @@ struct LogSinkProcessTests {
     /// two balanced starts each keep counted. The first gets the end of a stream that a stop
     /// released before a new one replaced it, then a failure of its current stream. The second's
     /// current stream ends by the user's stop. A third capture's stream fails after the app's final
-    /// stop took the last count, before any teardown. Only the first capture's current stream failure
-    /// is an error, though it takes one stop of two and the stream stays for the other. The app's
-    /// logger keeps the system's text, the export gets the code.
+    /// stop took the last count, before any teardown. Each end is an error, as before telemetry. Only
+    /// the current streams' ends take a stop, one of two, so each stream stays for the other. The
+    /// app's logger keeps the system's text, the export gets the code.
     @available(macOS 12.3, *)
     @Test func aScreenStreamEndExportsOnlyItsCode() async throws {
         let canary = Self.canary("scstream")
@@ -522,14 +536,12 @@ struct LogSinkProcessTests {
         #expect(failing.scStream === current && userStopped.scStream === stoppedByUser, "one stop of two released a stream")
 
         let prefix = "screen capture stream stopped; stopping capture: "
-        // Waits out the window for a second line: the released stream's end, the user's stop and the end
-        // under the final stop may not report.
-        let app = try await window.app(prefix, count: 2)
-        #expect(app.map(\.level) == [.error], "\(app.map(\.message))")
-        #expect(app.first?.message.contains(canary) == true, "the app's logger keeps the system's text")
-        let logs = try await Self.records(window.exported([prefix]), prefix)
-        #expect(logs.map(\.severity) == [Self.error])
-        #expect(logs.allSatisfy { $0.body?.hasPrefix(prefix + "error_type=") == true && $0.body?.hasSuffix(" code=-3811") == true },
+        let app = try await window.app(prefix, count: 4)
+        #expect(app.map(\.level) == [.error, .error, .error, .error], "\(app.map(\.message))")
+        #expect(app.allSatisfy { $0.message.contains(canary) }, "the app's logger keeps the system's text")
+        let logs = try await Self.records(window.exported([prefix], count: 4), prefix)
+        #expect(logs.map(\.severity) == [Self.error, Self.error, Self.error, Self.error])
+        #expect(logs.allSatisfy { $0.body?.hasPrefix(prefix + "error_type=") == true && $0.body?.contains(" code=-38") == true },
                 "\(logs.map(\.body))")
         #expect(try !window.raw().contains(canary), "the system's text reached the export")
 

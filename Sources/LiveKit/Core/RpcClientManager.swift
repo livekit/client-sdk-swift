@@ -202,7 +202,7 @@ actor RpcClientManager: Loggable {
             return
         }
         guard expected.participantIdentity == senderIdentity else {
-            log("ignoring RPC response stream from an unexpected sender", .warning)
+            log("ignoring RPC response stream from an unexpected sender", .error)
             return
         }
 

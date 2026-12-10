@@ -508,7 +508,7 @@ public class VideoView: NativeView, Loggable {
         }
 
         guard let track = state.track else {
-            log("track is nil, cannot layout without track")
+            log("track is nil, cannot layout without track", .warning)
             return
         }
 
@@ -721,6 +721,7 @@ extension VideoView: VideoRenderer {
 
         // prevent any extra rendering if already !isEnabled etc.
         guard state.shouldRender, let pr = _primaryRenderer else {
+            log("canRender is false, skipping render...")
             return
         }
 

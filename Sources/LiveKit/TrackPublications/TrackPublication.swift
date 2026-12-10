@@ -17,6 +17,7 @@
 #if !COCOAPODS && !LK_XCFRAMEWORK
 import LiveKitNanopb
 #endif
+internal import LiveKitFFI
 import Combine
 import Foundation
 
@@ -240,4 +241,8 @@ extension TrackPublication {
 
         return participant
     }
+}
+
+extension TrackPublication: TelemetryScoped {
+    var telemetryScope: TelemetryScope? { participant?._room?.telemetryScope }
 }

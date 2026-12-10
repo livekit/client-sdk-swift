@@ -74,9 +74,7 @@ extension Room: TransportDelegate {
                 log("sending iceCandidate")
                 try await signalClient.sendCandidate(candidate: iceCandidate, target: transport.target)
             } catch {
-                // A candidate gathered while the signal closes has nowhere to go: expected, so quiet.
-                let isClosing = error.isCancellation || (error as? LiveKitError)?.type == .invalidState
-                log("Failed to send iceCandidate: target=\(transport.target.logName), error: \(error)", isClosing ? .debug : .error,
+                log("Failed to send iceCandidate: target=\(transport.target.logName), error: \(error)", .error,
                     exported: "Failed to send iceCandidate: target=\(transport.target.logName) \(error.logCategory)")
             }
         }

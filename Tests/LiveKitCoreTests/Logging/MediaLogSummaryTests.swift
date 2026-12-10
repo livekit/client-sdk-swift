@@ -157,8 +157,8 @@ struct MediaLogSummaryTests {
     @Test(arguments: MediaLogSummary.Event.allCases)
     func severity(_ event: MediaLogSummary.Event) {
         switch event {
-        case .processingBusy, .processorDrop, .bufferNotReady, .engineUnavailable, .encoderFallback: #expect(event.level == .debug)
-        case .conversionFailed, .recordConversionFailed, .renderFailed, .mixRenderFailed, .mixWriteFailed: #expect(event.level == .error)
+        // The level each diagnostic had before it was summarized.
+        case .conversionFailed, .recordConversionFailed, .renderFailed, .encoderFallback, .mixRenderFailed, .mixWriteFailed: #expect(event.level == .error)
         default: #expect(event.level == .warning)
         }
     }

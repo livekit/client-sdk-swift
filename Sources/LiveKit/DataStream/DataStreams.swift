@@ -317,7 +317,7 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScope
         }
         let participantIdentity = Participant.Identity(from: identity)
         Task.detached { [weak self] in
-            do { try await handler(reader, participantIdentity) } catch { self?.logHandlerError(error, stream: "byte") }
+            do { try await handler(reader, participantIdentity) } catch { DataStreams.logHandlerError(error, stream: "byte", .error, scope: self?.telemetryScope) }
         }
     }
 
@@ -333,7 +333,7 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScope
         let topic = info.topic
         guard entry.isOrdered else {
             Task.detached { [weak self] in
-                do { try await handler(reader, participantIdentity) } catch { self?.logHandlerError(error, stream: "text") }
+                do { try await handler(reader, participantIdentity) } catch { DataStreams.logHandlerError(error, stream: "text", .error, scope: self?.telemetryScope) }
             }
             return
         }
@@ -352,7 +352,7 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScope
                 do {
                     try await handler(reader, participantIdentity)
                 } catch {
-                    self?.logHandlerError(error, stream: "ordered_text")
+                    DataStreams.logHandlerError(error, stream: "ordered_text", .warning, scope: self?.telemetryScope)
                 }
                 self?.handlerCompleted(topic: topic, streamID: streamID, token: token)
             }
@@ -386,9 +386,11 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScope
         log("no handler for incoming stream; dropping it")
     }
 
-    /// A handler's error, a stream's ID and its topic are app or sender text: none is logged.
-    private func logHandlerError(_ error: Error, stream: String) {
-        log("stream handler threw: stream=\(stream) error_type=\(type(of: error))", error.isCancellation ? .debug : .warning)
+    /// A handler's error is the app's: its logger gets it, telemetry only its type. A stream's ID
+    /// and its topic are sender text: neither is logged. Static: the handler can outlive this object.
+    private static func logHandlerError(_ error: Error, stream: String, _ level: LogLevel, scope: TelemetryScope?) {
+        log("stream handler threw: stream=\(stream): \(error)", level,
+            exported: "stream handler threw: stream=\(stream) error_type=\(type(of: error))", scope: scope)
     }
 
     /// Runs `call` on the connection's outgoing manager. A cancel ends the wait at once, since the

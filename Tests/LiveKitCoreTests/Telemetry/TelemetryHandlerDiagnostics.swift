@@ -75,8 +75,8 @@ extension TelemetryTests {
         for (body, severity, logger, file) in [
             ("RPC handler threw a non-RpcError; returning APPLICATION_ERROR: error_type=HandlerError", 13, "RpcServerManager", "RpcServerManager.swift"),
             ("stream handler threw: stream=ordered_text error_type=HandlerError", 13, "DataStreams", "DataStreams.swift"),
-            ("stream handler threw: stream=text error_type=HandlerError", 13, "DataStreams", "DataStreams.swift"),
-            ("stream handler threw: stream=byte error_type=HandlerError", 13, "DataStreams", "DataStreams.swift"),
+            ("stream handler threw: stream=text error_type=HandlerError", 17, "DataStreams", "DataStreams.swift"),
+            ("stream handler threw: stream=byte error_type=HandlerError", 17, "DataStreams", "DataStreams.swift"),
             ("failed to send queued signal request: request=updateMetadata: error_type=LiveKitError.", 13, "SignalClient", "SignalClient.swift"),
         ] {
             let records = logs.filter { $0.body?.hasPrefix(body) == true }

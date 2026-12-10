@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+internal import LiveKitFFI
 internal import LiveKitWebRTC
 import Combine
 import Foundation
@@ -219,7 +220,7 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
 
     func addRtpSender(publication: LocalTrackPublication, participantIdentity: Participant.Identity) async {
         guard publication.encryptionType != .none else {
-            log("encryptionType is .none, skipping creating frame cryptor...")
+            log("encryptionType is .none, skipping creating frame cryptor...", .warning)
             return
         }
 
@@ -247,7 +248,7 @@ public class E2EEManager: NSObject, @unchecked Sendable, ObservableObject, Logga
 
     func addRtpReceiver(publication: RemoteTrackPublication, participantIdentity: Participant.Identity) async {
         guard publication.encryptionType != .none else {
-            log("encryptionType is .none, skipping creating frame cryptor...")
+            log("encryptionType is .none, skipping creating frame cryptor...", .warning)
             return
         }
 
@@ -377,4 +378,8 @@ extension E2EEManager {
 
         return decryptedData
     }
+}
+
+extension E2EEManager: TelemetryScoped {
+    var telemetryScope: TelemetryScope? { _room?.telemetryScope }
 }

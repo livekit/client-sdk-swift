@@ -97,11 +97,12 @@ actor SignalClient: Loggable {
             // A socket error can name the server's URL.
             if case let .trickle(trickle) = request.message {
                 // The candidate's sender never sees this failure: it is the one report of a lost candidate.
-                // Expected, at debug: the session is ending (`cleanUp()` clears the socket and sets this flag
-                // in one step), a reconnect replaced the socket, or the server closed it and the read loop
-                // reports that. A failed socket, or a send that fails on an open one, loses it unexpectedly.
+                // Expected, at warning as every failed queued send: the session is ending (`cleanUp()` clears
+                // the socket and sets this flag in one step), a reconnect replaced the socket, or the server
+                // closed it and the read loop reports that. A failed socket, or a send that fails on an open
+                // one, loses it unexpectedly.
                 let isExpected = _state.isAwaitingConnectResponse || _state.socket !== webSocket || webSocket?.isClosedByPeer == true
-                log("Failed to send iceCandidate: target=\(trickle.target.logName), error: \(error)", isExpected ? .debug : .error,
+                log("Failed to send iceCandidate: target=\(trickle.target.logName), error: \(error)", isExpected ? .warning : .error,
                     exported: "Failed to send iceCandidate: target=\(trickle.target.logName) \(error.logCategory)")
             } else {
                 log("failed to send queued signal request: request=\(request.messageName): \(error)", .warning,
@@ -457,7 +458,7 @@ private extension SignalClient {
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     func _process(_ signalResponse: Livekit_SignalResponse, encoded: Data) async {
         guard connectionState != .disconnected else {
-            log("connectionState is .disconnected")
+            log("connectionState is .disconnected", .error)
             return
         }
 
@@ -608,7 +609,7 @@ private extension SignalClient {
             break
 
         default:
-            log("ignoring unhandled signal message: message=\(signalResponse.messageName)", .debug)
+            log("ignoring unhandled signal message: message=\(signalResponse.messageName)", .warning)
         }
     }
 }

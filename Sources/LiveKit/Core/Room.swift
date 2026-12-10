@@ -825,8 +825,8 @@ extension Room {
         dataStreams.closeStreams(from: identity)
 
         guard let participant else {
-            // Another clean-up already removed it: expected, and the identity stays out of the log.
-            log("skipping participant disconnect: already removed")
+            // Another clean-up already removed it. The identity stays out of the log.
+            log("skipping participant disconnect: already removed", .error)
             return
         }
 

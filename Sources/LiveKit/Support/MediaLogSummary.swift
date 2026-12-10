@@ -47,8 +47,8 @@ final class MediaLogSummary: Sendable {
 
         var level: LogLevel {
             switch self {
-            case .processingBusy, .processorDrop, .bufferNotReady, .engineUnavailable, .encoderFallback: .debug
-            case .conversionFailed, .recordConversionFailed, .renderFailed, .mixRenderFailed, .mixWriteFailed: .error
+            // Each event keeps the level its diagnostic had before it was summarized.
+            case .conversionFailed, .recordConversionFailed, .renderFailed, .encoderFallback, .mixRenderFailed, .mixWriteFailed: .error
             default: .warning
             }
         }

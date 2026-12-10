@@ -217,17 +217,17 @@ extension Room {
     func room(didReceiveTranscriptionPacket packet: Livekit_Transcription) {
         // Try to find matching Participant.
         guard let participant = allParticipants[Participant.Identity(from: packet.transcribedParticipantIdentity)] else {
-            log("dropping transcription: participant not found")
+            log("dropping transcription: participant not found", .warning)
             return
         }
 
         guard let publication = participant._state.read({ $0.trackPublications[Track.Sid(from: packet.trackID)] }) else {
-            log("dropping transcription: publication not found: track_sid=\(packet.trackID)")
+            log("dropping transcription: publication not found: track_sid=\(packet.trackID)", .warning)
             return
         }
 
         guard !packet.segments.isEmpty else {
-            log("dropping transcription: no segments")
+            log("dropping transcription: no segments", .warning)
             return
         }
 

@@ -38,7 +38,7 @@ extension Room {
             }
 
             let old = current
-            let manager = RegionManager(providedUrl: providedUrl)
+            let manager = RegionManager(providedUrl: providedUrl, scope: telemetryScope)
             current = manager
             return (manager, old)
         }
