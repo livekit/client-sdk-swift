@@ -24,15 +24,9 @@ import LiveKitTestSupport
 
 extension LogSinkProcessTests {
     private final class Reader: LiveKitFFI.ByteStreamReader, @unchecked Sendable {
-        let topic: String
-        init(topic: String) {
-            self.topic = topic
-            super.init(noHandle: .init())
-        }
-
         override func close() {}
         override func info() -> LiveKitFFI.ByteStreamInfo {
-            .init(id: "held", topic: topic, timestampMs: 1, totalLength: 0, attributes: [:],
+            .init(id: "held", topic: "held", timestampMs: 1, totalLength: 0, attributes: [:],
                   mimeType: "application/octet-stream", name: "", encryptionType: .none)
         }
     }
@@ -56,16 +50,18 @@ extension LogSinkProcessTests {
                     for await _ in gate.stream {}
                     throw HandlerFailure(description: canary)
                 }
-                streams.handleByteStreamOpened(Reader(topic: "held"), identity: "sender")
+                streams.handleByteStreamOpened(Reader(noHandle: .init()), identity: "sender")
                 for await _ in started.stream {}
             }
             owner = nil
             #expect(released == nil)
-            try room.dataStreams.registerByteStreamHandler(for: "current") { _, _ in
+            let current = DataStreams()
+            current.attach(room: room)
+            try current.registerByteStreamHandler(for: "held") { _, _ in
                 throw HandlerFailure(description: canary)
             }
             // The held gates still have no errors. An ordinary failure belongs to this Room.
-            room.dataStreams.handleByteStreamOpened(Reader(topic: "current"), identity: "sender")
+            current.handleByteStreamOpened(Reader(noHandle: .init()), identity: "sender")
             let prefix = "stream handler threw: stream=byte error_type=HandlerFailure"
             let currentLogs = try await window.exported([prefix]).filter { $0.body == prefix }
             #expect(currentLogs.map(\.traceId) == [trace])
