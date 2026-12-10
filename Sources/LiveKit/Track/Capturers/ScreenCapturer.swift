@@ -183,7 +183,7 @@ extension ScreenCapturer: SCStreamDelegate {
             guard try await self?.stopCapture(endedStream: stream) == true,
                   (error as? SCStreamError)?.code != .userStopped, !error.isExpectedLogEnd else { return }
             LKLog.export("screen capture stream stopped; stopping capture: \(error.logCategory)", .error,
-                         type: Self.self, file: #fileID, function: #function, line: #line, scope: nil)
+                         type: Self.self, scope: nil)
         }
     }
 }

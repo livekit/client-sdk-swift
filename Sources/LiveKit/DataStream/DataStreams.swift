@@ -388,8 +388,21 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScope
         log("no handler for incoming stream; dropping it")
     }
 
+    /// Runs `call` on the connection's outgoing manager. A cancel ends the wait at once, since the
+    /// UniFFI call ignores it, and an FFI error becomes a ``StreamError``.
+    private func calling<T: Sendable>(_ call: @escaping @Sendable (LiveKitFFI.OutgoingDataStreamManager) async throws -> T) async throws -> T {
+        let outgoing = try outgoing()
+        do {
+            return try await abandoningOnCancel { try await call(outgoing) }
+        } catch let error as LiveKitFFI.DataStreamError {
+            throw StreamError(error)
+        }
+    }
+}
+
+private extension DataStreams {
     /// The connection and Room identity at stream-open time. The app handler can outlive either.
-    private struct HandlerOrigin: Sendable {
+    struct HandlerOrigin: Sendable {
         weak var owner: DataStreams?
         weak var connection: ConnectionDependencies?
         let hadConnection: Bool
@@ -424,17 +437,6 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScope
                 return true
             }) { return }
             export(nil)
-        }
-    }
-
-    /// Runs `call` on the connection's outgoing manager. A cancel ends the wait at once, since the
-    /// UniFFI call ignores it, and an FFI error becomes a ``StreamError``.
-    private func calling<T: Sendable>(_ call: @escaping @Sendable (LiveKitFFI.OutgoingDataStreamManager) async throws -> T) async throws -> T {
-        let outgoing = try outgoing()
-        do {
-            return try await abandoningOnCancel { try await call(outgoing) }
-        } catch let error as LiveKitFFI.DataStreamError {
-            throw StreamError(error)
         }
     }
 }

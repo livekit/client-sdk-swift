@@ -321,18 +321,22 @@ struct LogSinkProcessTests {
             let fetches = try await Self.records(window.exported([fetch], count: 3), fetch + ": error_type=")
             #expect(fetches.map(\.severity) == [Self.error, Self.error, Self.error])
             #expect(fetches.filter { $0.spanId.isEmpty }.map(\.traceId) == [trace], "the unscoped fetch is filed under its Room")
-            MockURLProtocol.setRequestHandler { _ in throw URLError(.cancelled) }
-            let cancelled = Window()
-            await #expect(throws: (any Error).self) { _ = try await scoped.resolveBest(token: "token") }
-            #expect(try await cancelled.app(fetch).map(\.level) == [.error])
-            let control = Self.canary("after-cancelled-fetch")
-            room.log(control, .warning)
-            let afterCancellation = try await cancelled.exported([control])
-            #expect(Self.records(afterCancellation, control).count == 1)
-            #expect(Self.records(afterCancellation, fetch).isEmpty)
+            try await Self.checkCancelledLookup(scoped, room: room, prefix: fetch)
             let raw = try window.raw()
             #expect(!raw.contains(host) && !raw.contains(body), "the lookup error reached the export")
         }
+    }
+
+    private static func checkCancelledLookup(_ scoped: RegionManager, room: Room, prefix: String) async throws {
+        MockURLProtocol.setRequestHandler { _ in throw URLError(.cancelled) }
+        let cancelled = Window()
+        await #expect(throws: (any Error).self) { _ = try await scoped.resolveBest(token: "token") }
+        #expect(try await cancelled.app(prefix).map(\.level) == [.error])
+        let control = Self.canary("after-cancelled-fetch")
+        room.log(control, .warning)
+        let afterCancellation = try await cancelled.exported([control])
+        #expect(Self.records(afterCancellation, control).count == 1)
+        #expect(Self.records(afterCancellation, prefix).isEmpty)
     }
 
     // MARK: - ICE send

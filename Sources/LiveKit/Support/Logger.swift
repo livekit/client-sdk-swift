@@ -280,8 +280,8 @@ enum LKLog {
     }
 
     /// Sends a safe body when the app has already received the original diagnostic.
-    static func export(_ body: String, _ level: LogLevel, type: Any.Type, file: StaticString,
-                       function: StaticString, line: UInt, scope: TelemetryScope?)
+    static func export(_ body: String, _ level: LogLevel, type: Any.Type, file: StaticString = #fileID,
+                       function: StaticString = #function, line: UInt = #line, scope: TelemetryScope?)
     {
         Telemetry.log(LogRecord(severity: level.severity, source: .sdk, body: body,
                                 logger: String(describing: type), function: "\(function)", file: "\(file)",
