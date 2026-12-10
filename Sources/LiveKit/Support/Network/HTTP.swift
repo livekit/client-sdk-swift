@@ -20,7 +20,7 @@ class HTTP: NSObject {
     private static let operationQueue = OperationQueue()
 
     private static let session: URLSession = .init(configuration: .default,
-                                                   delegate: nil,
+                                                   delegate: TLSAuthenticatorSessionDelegate(),
                                                    delegateQueue: operationQueue)
 
     /// Perform one request on the shared session.
