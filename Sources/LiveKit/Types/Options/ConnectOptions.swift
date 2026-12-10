@@ -66,6 +66,12 @@ public final class ConnectOptions: NSObject, Sendable {
     public let isDscpEnabled: Bool
 
     /// Enable microphone concurrently while connecting.
+    ///
+    /// Microphone permission is requested at once, and the audio engine starts once the room is connected,
+    /// so neither delays the connection. ``Room/connect(url:token:connectOptions:roomOptions:)`` returns
+    /// after the microphone is published. If capture or publication fails, `connect` throws and the room
+    /// disconnects. If the room disconnects while capture is starting, `connect` throws
+    /// ``LiveKitErrorType/cancelled`` and nothing is published.
     public let enableMicrophone: Bool
 
     /// LiveKit server protocol version to use. Generally, it's not recommended to change this.

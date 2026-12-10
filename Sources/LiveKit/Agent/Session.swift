@@ -127,6 +127,8 @@ open class Session: ObservableObject {
 
     private var tasks = Set<AnyTaskCancellable>()
     private var waitForAgentTask: AnyTaskCancellable?
+    /// Identifies the latest `start()`, so an ended or replaced start cannot report its late outcome.
+    private var startAttempt = 0
 
     // MARK: - Init
 
@@ -226,7 +228,7 @@ open class Session: ObservableObject {
         } else if agent.isConnected {
             agent.failed(error: .left)
         } else {
-            agent.connecting(buffering: options.preConnectAudio)
+            agent.connecting(buffering: options.preConnectAudio && room.preConnectBuffer.recorder?.isRecording == true)
         }
     }
 
@@ -257,36 +259,38 @@ open class Session: ObservableObject {
     /// Starts the session.
     public func start() async {
         guard connectionState == .disconnected else { return }
+        startAttempt += 1
+        let attempt = startAttempt
 
         error = nil
         waitForAgentTask = nil
 
         let timeout = options.agentConnectTimeout
 
+        // The room publishes the microphone once both capture and the connection are ready.
         let connect = { @Sendable in
             let response = try await self.tokenSourceConfiguration.fetch()
             try await self.room.connect(url: response.serverURL.absoluteString,
-                                        token: response.participantToken)
+                                        token: response.participantToken,
+                                        connectOptions: nil,
+                                        roomOptions: nil,
+                                        enableMicrophone: true)
             return response.dispatchesAgent()
         }
 
+        connectionState = .connecting
+        agent.connecting(buffering: false)
+
         do {
-            let dispatchesAgent: Bool
-            if options.preConnectAudio {
-                dispatchesAgent = try await room.withPreConnectAudio(timeout: timeout) {
-                    await MainActor.run {
-                        self.connectionState = .connecting
-                        self.agent.connecting(buffering: true)
-                    }
-                    return try await connect()
-                }
+            let dispatchesAgent: Bool = if options.preConnectAudio {
+                try await room.withPreConnectAudio(timeout: timeout, recorder: nil, onRecording: { [weak self] in
+                    await self?.recordingDidStart()
+                }, connect, onError: nil)
             } else {
-                connectionState = .connecting
-                agent.connecting(buffering: false)
-                dispatchesAgent = try await connect()
-                try await room.localParticipant.setMicrophone(enabled: true)
+                try await connect()
             }
 
+            guard attempt == startAttempt else { return }
             if dispatchesAgent {
                 waitForAgentTask = Task { [weak self] in
                     try await Task.sleep(nanoseconds: UInt64(timeout * Double(NSEC_PER_SEC)))
@@ -298,14 +302,21 @@ open class Session: ObservableObject {
                 }.cancellable()
             }
         } catch {
+            guard attempt == startAttempt else { return }
             self.error = .connection(error)
             connectionState = .disconnected
             agent.disconnected()
         }
     }
 
+    private func recordingDidStart() {
+        guard connectionState != .disconnected, !agent.isConnected else { return }
+        agent.connecting(buffering: true)
+    }
+
     /// Terminates the session.
     public func end() async {
+        startAttempt += 1
         await room.disconnect()
     }
 
