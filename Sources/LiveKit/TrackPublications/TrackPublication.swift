@@ -78,6 +78,8 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         // Only for RemoteTrackPublications
         // user's preference to subscribe or not
         var isSubscribePreferred: Bool?
+        // The current attachment was retired by an explicit unsubscribe and is being cleared.
+        var isTrackPendingUnsubscribe = false
         var isMetadataMuted: Bool = false
         var encryptionType: EncryptionType = .none
 
@@ -112,6 +114,12 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         // trigger events when state mutates
         _state.onDidMutate = { [weak self] newState, oldState in
             guard let self else { return }
+
+            // Retire the detached track under the same publication lock as a subscribe intent.
+            // A didUnsubscribe queued here may reach observers after the app has resubscribed.
+            if oldState.track != nil, newState.track == nil, !oldState.isTrackPendingUnsubscribe, self is RemoteTrackPublication {
+                self.participant?._room?.telemetryScope?.trackEnded(sid: newState.sid.stringValue)
+            }
 
             if newState.streamState != oldState.streamState,
                let participant = self.participant as? RemoteParticipant,
@@ -174,7 +182,10 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         track?.remove(delegate: self)
         newValue?.add(delegate: self)
 
-        _state.mutate { $0.track = newValue }
+        _state.mutate {
+            $0.track = newValue
+            $0.isTrackPendingUnsubscribe = false
+        }
 
         return oldValue
     }

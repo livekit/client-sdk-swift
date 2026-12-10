@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+// swiftlint:disable file_length
+
 internal import LiveKitWebRTC
 
 @objc
@@ -68,19 +70,22 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
 
         guard let participantSid = participant.sid else { return }
 
-        _state.mutate { $0.isSubscribePreferred = newValue }
+        _state.mutate {
+            $0.isSubscribePreferred = newValue
+            if !newValue {
+                // The async track clear may resume after a newer subscribe.
+                $0.isTrackPendingUnsubscribe = $0.track != nil
+                room.telemetryScope?.trackEnded(sid: $0.sid.stringValue)
+            }
+        }
 
         if newValue, let participant = participant as? RemoteParticipant {
             room.rtcTelemetry?.subscribeStarted(self, of: participant, in: room)
         }
 
         if !newValue {
-            // Proactively clear the track. In single PC mode the transceiver is
-            // reused (direction changes) rather than removed, so the WebRTC
-            // didRemove(rtpReceiver:) callback may never fire.
-            let attached = await set(track: nil)
-            // Nothing was attached yet, so no didUnsubscribe follows: the pending subscribe ends here.
-            if attached == nil { room.rtcTelemetry?.subscribeCancelled(self) }
+            // A reused single-PC transceiver may never produce a WebRTC removal callback.
+            await set(track: nil)
         }
 
         try await room.signalClient.sendUpdateSubscription(participantSid: participantSid,

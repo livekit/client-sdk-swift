@@ -91,9 +91,9 @@ struct TelemetryTests {
     /// A subscribe taken back before its track attaches. No `didUnsubscribe` follows, so the
     /// publication itself must end the pending `lk.subscribe`: left open, the core keeps polling
     /// at its fast interval and ends the span as `timed_out` 30 s later. A subscribe after that
-    /// is a new intent, and a cancellation report that arrives after it must not end it.
+    /// opens a new intent.
     private func aSubscribeTakenBackBeforeItAttachesIsNotLeftPending() async throws {
-        try await Self.withUnattachedPublication { subscriber, publish, pending in
+        try await Self.withUnattachedPublication { _, publish, pending in
             let publication = try await publish()
             try await poll(timeout: 10, for: "the automatic intent reaches the core") { pending() }
             #expect(publication.track == nil)
@@ -102,8 +102,6 @@ struct TelemetryTests {
             #expect(!pending())
 
             try await publication.set(subscribed: true)
-            #expect(pending())
-            subscriber.rtcTelemetry?.subscribeCancelled(publication) // the report of an earlier unsubscribe, late
             #expect(pending())
 
             try await publication.set(subscribed: false)
@@ -142,26 +140,8 @@ struct TelemetryTests {
         }
     }
 
-    /// An attached track that the app unsubscribes still ends through `didUnsubscribe`.
-    private func anAttachedSubscriptionEndsThroughTheDelegate() async throws {
-        try Self.requireCollecting()
-        try await TestEnvironment.withRooms([RoomTestingOptions(canPublish: true), RoomTestingOptions(canSubscribe: true)]) { rooms in
-            let publisher = rooms[0], subscriber = rooms[1]
-            let scope = try #require(subscriber.telemetryScope)
-            try await publisher.localParticipant.publish(audioTrack: TestAudioTrack())
-            let identity = try #require(publisher.localParticipant.identity)
-            try await poll(timeout: 10, for: "the automatic subscription attaches") {
-                (subscriber.remoteParticipants[identity]?.trackPublications.values.first as? RemoteTrackPublication)?.track != nil
-            }
-            let publication = try #require(subscriber.remoteParticipants[identity]?.trackPublications.values.first as? RemoteTrackPublication)
-
-            try await publication.set(subscribed: false)
-            try await poll(timeout: 10, for: "no subscribe is pending after the unsubscribe") { scope.statsPollIntervalMs() > 1000 }
-        }
-    }
-
     /// Whether `semaphore` is signalled within 5 s, waited for off the cooperative pool.
-    private static func signalled(_ semaphore: DispatchSemaphore) async -> Bool {
+    static func signalled(_ semaphore: DispatchSemaphore) async -> Bool {
         await withCheckedContinuation { continuation in
             DispatchQueue.global().async {
                 continuation.resume(returning: semaphore.wait(timeout: .now() + 5) == .success)
@@ -289,7 +269,6 @@ struct TelemetryTests {
         try await aNegativeRetryCountStillReconnects()
         try await aSubscribeTakenBackBeforeItAttachesIsNotLeftPending()
         try await aPublishDeliveredAfterTheUnsubscribeDoesNotReopenIt()
-        try await anAttachedSubscriptionEndsThroughTheDelegate()
         try await aConnectedRoomHasATelemetryScope()
         try await aConnectHoldsUploadsBeforeItSetsTheServer(cancelled: false)
         try await aConnectHoldsUploadsBeforeItSetsTheServer(cancelled: true)
@@ -306,6 +285,9 @@ struct TelemetryTests {
         let start = UInt64(Date().timeIntervalSince1970 * 1e9)
         let marker = UUID().uuidString
 
+        let resubscribe = try await attachedSubscriptionEnds(networkDetach: false)
+        let networkDetach = try await attachedSubscriptionEnds(networkDetach: true)
+        let overlap = try await overlappingSubscription()
         let call = try await makeCall(marker: marker)
         guard ProcessInfo.processInfo.environment["LK_TELEMETRY_ENDPOINT"] == Self.fileCollector else {
             await telemetryFlush() // nothing to read back: browse the traces instead
@@ -322,6 +304,7 @@ struct TelemetryTests {
         try expectSpans(otlp, of: call)
         try expectRejoin(otlp, of: call)
         try expectRecords(otlp, of: call, marker: marker)
+        try expectSubscriptionSpans(otlp, resubscribe: resubscribe, networkDetach: networkDetach, overlap: overlap)
         try await expectOptOut(marker: marker, since: start)
     }
 }

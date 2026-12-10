@@ -32,15 +32,6 @@ final class RTCTelemetry: NSObject, Sendable {
     private let scope: TelemetryScope
     private let polling = StateSync(Polling())
 
-    /// Orders what this Room tells the core about a subscribe intent. An intent starts on the
-    /// delegate queue (a remote publish) or on the app's thread (a manual subscribe), and the
-    /// app can take it back on its own thread at any time, so a start can arrive after the
-    /// cancellation it should have preceded, and a cancellation after a later subscribe. Each
-    /// report therefore reads what the publication wants now and tells the core, in one step
-    /// under this lock: a start reports only a wanted subscription, a cancellation only an
-    /// unwanted one, whichever arrives first.
-    private let intents = StateSync(())
-
     init(room: Room, scope: TelemetryScope) {
         self.scope = scope
         super.init()
@@ -70,7 +61,6 @@ final class RTCTelemetry: NSObject, Sendable {
     }
 
     /// Intent to subscribe: the core polls faster until first media, so start a fresh wait.
-    /// Nothing after the app took the subscription back: see ``intents``.
     func subscribeStarted(_ publication: RemoteTrackPublication, of participant: RemoteParticipant, in room: Room) {
         if start(publication, of: participant) { poll(room) }
     }
@@ -79,20 +69,10 @@ final class RTCTelemetry: NSObject, Sendable {
     @discardableResult
     private func start(_ publication: RemoteTrackPublication, of participant: RemoteParticipant) -> Bool {
         guard let track = SpanTrack(publication, remoteIdentity: participant.identity?.stringValue) else { return false }
-        return intents.mutate { _ in
-            guard publication.isDesired else { return false }
+        return publication._state.read { state in
+            guard state.isSubscribePreferred != false else { return false }
             scope.subscribeStarted(track: track)
             return true
-        }
-    }
-
-    /// The app took its subscribe back before the track attached. No delegate callback reports
-    /// that, and a subscribe left open ends as `timed_out` 30 s later. Nothing when the app
-    /// wants the subscription again by the time this report arrives: see ``intents``.
-    func subscribeCancelled(_ publication: RemoteTrackPublication) {
-        intents.mutate { _ in
-            guard !publication.isDesired else { return }
-            scope.trackEnded(sid: publication.sid.stringValue)
         }
     }
 
@@ -136,16 +116,16 @@ extension RTCTelemetry: RoomDelegate {
 
     func room(_ room: Room, participant: RemoteParticipant, didSubscribeTrack publication: RemoteTrackPublication) {
         guard let track = SpanTrack(publication, remoteIdentity: participant.identity?.stringValue) else { return }
-        scope.subscribed(track: track)
-        poll(room) // the core may poll faster now (a subscribe it had not seen opens here)
+        let attached = publication._state.read { state in
+            guard state.isSubscribePreferred != false, state.track != nil, !state.isTrackPendingUnsubscribe else { return false }
+            scope.subscribed(track: track)
+            return true
+        }
+        if attached { poll(room) } // the core may poll faster now (a subscribe it had not seen opens here)
     }
 
     func room(_: Room, participant _: RemoteParticipant, didFailToSubscribeTrackWithSid trackSid: Track.Sid, error: LiveKitError) {
         scope.subscribeFailed(sid: trackSid.stringValue, errorType: TelemetrySpan.errorType(error))
-    }
-
-    func room(_: Room, participant _: RemoteParticipant, didUnsubscribeTrack publication: RemoteTrackPublication) {
-        scope.trackEnded(sid: publication.sid.stringValue)
     }
 
     func room(_: Room, participant _: RemoteParticipant, didUnpublishTrack publication: RemoteTrackPublication) {
