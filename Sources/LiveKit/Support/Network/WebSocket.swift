@@ -139,9 +139,11 @@ actor WebSocket: Loggable, AsyncSequence {
             try core.configure(response.compression)
         } catch let error as NWError {
             core.finish()
+            logFailure(prepared, error)
             throw LiveKitError(.network, internalError: Self.bridged(error))
         } catch {
             core.finish()
+            logFailure(prepared, error)
             throw error is LiveKitError ? error : LiveKitError.from(error: error) ?? LiveKitError(.unknown)
         }
         return Opened(connection: connection, core: core, rest: response.rest)

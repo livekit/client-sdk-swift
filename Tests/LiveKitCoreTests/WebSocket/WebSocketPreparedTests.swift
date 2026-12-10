@@ -131,7 +131,7 @@ struct WebSocketPreparedTests {
         let error = try await #require(throws: LiveKitError.self) {
             _ = try await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 5)
         }
-        #expect(error.type == .network)
+        #expect(error.type == .network && ((error.internalError as? URLError)?.code == .networkConnectionLost) == (sending.isEmpty && !reset))
         #expect(server.acceptCount.copy() == 1)
         #expect(server.requests.copy().count == 1)
     }

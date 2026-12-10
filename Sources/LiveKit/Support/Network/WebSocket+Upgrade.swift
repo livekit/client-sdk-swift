@@ -147,6 +147,10 @@ extension WebSocket {
             case .incomplete:
                 if let error { return opening.resume(throwing: error) }
                 guard !isComplete, read.count < upgradeResponseLimit else {
+                    guard prepared == nil || !read.isEmpty else {
+                        return opening.resume(throwing: LiveKitError(.network, message: "WebSocket upgrade response: the prepared connection ended before any byte of it",
+                                                                     internalError: URLError(.networkConnectionLost)))
+                    }
                     return opening.resume(throwing: badUpgradeResponse("no whole head in \(read.count) bytes"))
                 }
                 readUpgradeResponse(connection, url: url, key: key, options: options, into: opening, read: read)

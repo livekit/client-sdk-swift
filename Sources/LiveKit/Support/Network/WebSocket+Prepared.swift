@@ -22,7 +22,9 @@ struct PreparedConnection {
     let id: UUID
     let endpoint: String
     let connection: NWConnection
-    /// `CLOCK_MONOTONIC` nanoseconds, which count while the device sleeps, after which no socket takes it.
+    /// When it was prepared, in `CLOCK_MONOTONIC` nanoseconds, which count while the device sleeps.
+    let created = clock_gettime_nsec_np(CLOCK_MONOTONIC)
+    /// When no socket takes it any more, on the same clock.
     var expiry: UInt64
     let read: StateSync<ParkedRead>
 }
@@ -143,6 +145,20 @@ extension WebSocket {
             return replay
         }
         replay?(completion)
+    }
+
+    /// Logs the age of a taken connection whose upgrade failed, what the client received on it, and the error.
+    static func logFailure(_ taken: PreparedConnection?, _ error: Error) {
+        guard let taken else { return }
+        let age = (clock_gettime_nsec_np(CLOCK_MONOTONIC) - taken.created) / 1_000_000
+        let failure = error as? LiveKitError
+        let received = switch (failure?.type, (failure?.internalError as? URLError)?.code) {
+        case (.timedOut, _): "no whole response before the timeout"
+        case (_, .networkConnectionLost): "an end before any byte of the response"
+        case (_, .badServerResponse): "a partial or malformed response"
+        default: failure?.internalError is WebSocketUpgradeFailure ? "an HTTP answer" : "an error"
+        }
+        log("Prepared connection, \(age) ms old, got \(received) to the upgrade request: \(error)")
     }
 
     /// Whether the connection was still the prepared one, untaken: it is then cancelled.
