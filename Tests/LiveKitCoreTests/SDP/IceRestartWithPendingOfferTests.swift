@@ -88,4 +88,44 @@ import Testing
             }
         }
     }
+
+    /// Rolling back discards the send channel of a sender the lost offer added. The settings a
+    /// publish puts on that sender before its first offer must reach the channel the restart
+    /// offer creates.
+    @Test(arguments: [false, true])
+    func senderSettingsSurviveTheRollback(singlePCMode: Bool) async throws {
+        try await withLiveTransport(singlePCMode: singlePCMode) { transport in
+            try await withLiveTransport(target: .subscriber, primary: false) { sfu in
+                let sent = SentOffers()
+                await transport.set { offer, offerId in await sent.append(offer, offerId) }
+
+                let sendOnly = LKRTCRtpTransceiverInit()
+                sendOnly.direction = .sendOnly
+
+                try await RTC.run { _ = try transport.addTransceiver(ofType: .audio, transceiverInit: sendOnly) }
+                try await transport.negotiate(force: true)
+                let first = try #require(await sent.last)
+                try await Self.answer(first.offer, offerId: first.offerId, from: sfu, into: transport)
+
+                let sender = try await RTC.run {
+                    let factory = RTC.peerConnectionFactory
+                    let track = factory.videoTrack(with: factory.videoSource(forScreenCast: false), trackId: "video")
+                    let transceiver = try transport.addTransceiver(with: track, transceiverInit: sendOnly)
+                    transceiver.sender.set(degradationPreference: .maintainResolution, fecProtection: .fixed(.high))
+                    return RTCSender(transceiver.sender)
+                }
+                try await transport.negotiate(force: true)
+                try await transport.createAndSendOffer(iceRestart: true)
+                let restart = try #require(await sent.last)
+                try await Self.answer(restart.offer, offerId: restart.offerId, from: sfu, into: transport)
+
+                let (degradationPreference, fecMode) = await RTC.run {
+                    let parameters = sender.raw.parameters
+                    return (parameters.degradationPreference?.intValue, parameters.fecProtection?.mode)
+                }
+                #expect(degradationPreference == LKRTCDegradationPreference.maintainResolution.rawValue)
+                #expect(fecMode == .fixed)
+            }
+        }
+    }
 }
