@@ -102,11 +102,17 @@ final class FakeWebSocketServer: Sendable {
     let activeConnections = StateSync<[NWConnection]?>([])
     var connections: [NWConnection] { activeConnections.copy() ?? [] }
 
+    let tls: TLS?
+    let clientCertificatePresented: StateSync<Bool>
+
     /// `port` is any free one unless a test needs a fixed one, such as a scheme's default. A fixed port is reused at once
     /// after an earlier run's connections, but not while another listener holds it.
-    init(_ behavior: Behavior, port: NWEndpoint.Port = .any) throws {
+    init(_ behavior: Behavior, port: NWEndpoint.Port = .any, tls: TLS? = nil) throws {
         self.behavior = behavior
-        let parameters = NWParameters.tcp
+        self.tls = tls
+        let presented = StateSync(false)
+        clientCertificatePresented = presented
+        let parameters = Self.makeParameters(tls: tls, clientCertificatePresented: presented)
         parameters.allowLocalEndpointReuse = port != .any
         parameters.requiredInterfaceType = .loopback
         listener = try NWListener(using: parameters, on: port)
@@ -138,7 +144,7 @@ final class FakeWebSocketServer: Sendable {
     /// `host` as it goes in a URL: an IPv6 address in brackets.
     func url(host: String = "127.0.0.1") async throws -> URL {
         let port = try await ready.wait()
-        return try #require(URL(string: "ws://\(host):\(port)/rtc"))
+        return try #require(URL(string: "\(tls == nil ? "ws" : "wss")://\(host):\(port)/rtc"))
     }
 
     /// Starts reading the client's frames, answers its close frame, and reads on until the client drops TCP.
