@@ -153,7 +153,8 @@ extension WebSocket {
         let age = (clock_gettime_nsec_np(CLOCK_MONOTONIC) - taken.created) / 1_000_000
         let failure = error as? LiveKitError
         let received = switch (failure?.type, (failure?.internalError as? URLError)?.code) {
-        case (.timedOut, _): "no whole response before the timeout"
+        case (.timedOut, _),
+             (nil, _) where error as? NWError == .posix(.ETIMEDOUT): "no whole response before the timeout"
         case (_, .networkConnectionLost): "an end before any byte of the response"
         case (_, .badServerResponse): "a partial or malformed response"
         default: failure?.internalError is WebSocketUpgradeFailure ? "an HTTP answer" : "an error"
