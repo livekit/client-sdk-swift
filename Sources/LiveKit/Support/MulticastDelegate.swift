@@ -82,12 +82,6 @@ public class MulticastDelegate<T: Sendable>: NSObject, @unchecked Sendable, Logg
         _state.mutate { $0.delegates.remove(delegate) }
     }
 
-    /// Add an SDK-internal observer that ``removeAllDelegates()`` leaves in place.
-    func add(internalDelegate delegate: T) {
-        guard let delegate = delegate as AnyObject? else { return }
-        _state.mutate { $0.internals.add(delegate) }
-    }
-
     /// Remove all delegates.
     public func removeAllDelegates() {
         _state.mutate { $0.delegates.removeAllObjects() }
@@ -95,8 +89,10 @@ public class MulticastDelegate<T: Sendable>: NSObject, @unchecked Sendable, Logg
 
     /// Notify delegates inside the queue.
     func notify(label _: (() -> String)? = nil, _ fnc: @Sendable @escaping (T) -> Void) {
-        let delegates = _state.read { ($0.delegates.allObjects + $0.internals.allObjects).compactMap { $0 as? T } }
+        enqueue(allDelegates, fnc)
+    }
 
+    private func enqueue(_ delegates: [T], _ fnc: @Sendable @escaping (T) -> Void) {
         _queue.async {
             for delegate in delegates {
                 fnc(delegate)
@@ -118,5 +114,20 @@ public class MulticastDelegate<T: Sendable>: NSObject, @unchecked Sendable, Logg
                 continuation.resume()
             }
         }
+    }
+}
+
+// ponytail: only Room has an SDK-internal observer, so only its notifications read the second table;
+// renderer and capturer fan-out (per frame) stays on the one table. Generalize if another type needs one.
+extension MulticastDelegate where T == RoomDelegate {
+    /// Add an SDK-internal observer that ``removeAllDelegates()`` leaves in place.
+    func add(internalDelegate delegate: T) {
+        guard let delegate = delegate as AnyObject? else { return }
+        _state.mutate { $0.internals.add(delegate) }
+    }
+
+    /// Notify delegates inside the queue, SDK-internal observers after the app's.
+    func notify(label _: (() -> String)? = nil, _ fnc: @Sendable @escaping (T) -> Void) {
+        enqueue(_state.read { ($0.delegates.allObjects + $0.internals.allObjects).compactMap { $0 as? T } }, fnc)
     }
 }
