@@ -126,7 +126,8 @@ actor TranscriptionStreamReceiver: MessageReceiver, Loggable {
     private func processIncoming(partialMessage message: String, reader: TextStreamReader, participantIdentity: Participant.Identity) -> ReceivedMessage {
         let attributes = reader.info.attributes.mapped(to: TranscriptionAttributes.self)
         if attributes == nil {
-            log("failed to parse transcription attributes: attribute_count=\(reader.info.attributes.count)", .error)
+            log("failed to parse transcription attributes: \(reader.info.attributes)", .error,
+                exported: "failed to parse transcription attributes: attribute_count=\(reader.info.attributes.count)")
         }
 
         let segmentID = attributes?.lkSegmentID ?? reader.info.id

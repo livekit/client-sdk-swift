@@ -322,8 +322,7 @@ struct LogSinkProcessTests {
             #expect(fetches.map(\.severity) == [Self.error, Self.error, Self.error])
             #expect(fetches.filter { $0.spanId.isEmpty }.map(\.traceId) == [trace], "the unscoped fetch is filed under its Room")
             try await Self.checkCancelledLookup(scoped, room: room, prefix: fetch)
-            let raw = try window.raw()
-            #expect(!raw.contains(host) && !raw.contains(body), "the lookup error reached the export")
+            #expect(try !window.raw().contains(host) && !window.raw().contains(body), "the lookup error reached the export")
         }
     }
 

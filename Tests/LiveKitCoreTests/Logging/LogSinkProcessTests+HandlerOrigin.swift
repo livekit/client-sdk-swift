@@ -24,9 +24,15 @@ import LiveKitTestSupport
 
 extension LogSinkProcessTests {
     private final class Reader: LiveKitFFI.ByteStreamReader, @unchecked Sendable {
+        let topic: String
+        init(topic: String) {
+            self.topic = topic
+            super.init(noHandle: .init())
+        }
+
         override func close() {}
         override func info() -> LiveKitFFI.ByteStreamInfo {
-            .init(id: "held", topic: "held", timestampMs: 1, totalLength: 0, attributes: [:],
+            .init(id: "held", topic: topic, timestampMs: 1, totalLength: 0, attributes: [:],
                   mimeType: "application/octet-stream", name: "", encryptionType: .none)
         }
     }
@@ -50,20 +56,28 @@ extension LogSinkProcessTests {
                     for await _ in gate.stream {}
                     throw HandlerFailure(description: canary)
                 }
-                streams.handleByteStreamOpened(Reader(noHandle: .init()), identity: "sender")
+                streams.handleByteStreamOpened(Reader(topic: "held"), identity: "sender")
                 for await _ in started.stream {}
             }
             owner = nil
             #expect(released == nil)
+            try room.dataStreams.registerByteStreamHandler(for: "current") { _, _ in
+                throw HandlerFailure(description: canary)
+            }
+            // The held gates still have no errors. An ordinary failure belongs to this Room.
+            room.dataStreams.handleByteStreamOpened(Reader(topic: "current"), identity: "sender")
+            let prefix = "stream handler threw: stream=byte error_type=HandlerFailure"
+            let currentLogs = try await window.exported([prefix]).filter { $0.body == prefix }
+            #expect(currentLogs.map(\.traceId) == [trace])
+            let stale = Window()
             let sid = room.sid
             room._state.mutate { $0.sid = Room.Sid(from: "RM_reused") }
             defer { room._state.mutate { $0.sid = sid } }
             for gate in gates { gate.continuation.finish() }
 
-            let app = try await window.app("stream handler threw: stream=byte", count: 2)
+            let app = try await stale.app("stream handler threw: stream=byte", count: 2)
             #expect(app.count == 2 && app.allSatisfy { $0.level == .error && $0.message.contains(canary) })
-            let prefix = "stream handler threw: stream=byte error_type=HandlerFailure"
-            let logs = try await window.exported([prefix], count: 2).filter { $0.body == prefix }
+            let logs = try await stale.exported([prefix], count: 2).filter { $0.body == prefix }
             #expect(logs.count == 2 && logs.allSatisfy { $0.severity == 17 && $0.traceId != trace && $0.attributes["lk.room_id"] == nil })
             #expect(try !window.raw().contains(canary))
         }

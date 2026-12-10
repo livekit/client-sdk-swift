@@ -217,7 +217,8 @@ extension Room {
     func room(didReceiveTranscriptionPacket packet: Livekit_Transcription) {
         // Try to find matching Participant.
         guard let participant = allParticipants[Participant.Identity(from: packet.transcribedParticipantIdentity)] else {
-            log("dropping transcription: participant not found", .warning)
+            log("dropping transcription: participant not found: \(packet.transcribedParticipantIdentity)", .warning,
+                exported: "dropping transcription: participant not found")
             return
         }
 

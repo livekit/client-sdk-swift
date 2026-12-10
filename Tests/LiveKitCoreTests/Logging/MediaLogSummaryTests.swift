@@ -156,11 +156,9 @@ struct MediaLogSummaryTests {
 
     @Test(arguments: MediaLogSummary.Event.allCases)
     func severity(_ event: MediaLogSummary.Event) {
-        switch event {
-        // The level each diagnostic had before it was summarized.
-        case .packetDecryptionFailed, .conversionFailed, .recordConversionFailed, .renderFailed, .encoderFallback, .mixRenderFailed, .mixWriteFailed: #expect(event.level == .error)
-        default: #expect(event.level == .warning)
-        }
+        let errorEvents = ["video.conversion_failed", "audio.record_conversion_failed", "video.render_failed",
+                           "video.encoder_fallback", "audio.mix_render_failed", "audio.mix_write_failed", "data.packet_decryption_failed"]
+        #expect(event.level == (errorEvents.contains(event.rawValue) ? .error : .warning))
     }
 
     /// Flushes racing records lose and duplicate nothing: every occurrence is a first or a repeat.
