@@ -24,52 +24,44 @@ import LiveKitTestSupport
 
 @Suite(.serialized, .tags(.e2e, .media), TestLimits.e2e)
 struct OpusNackNegotiationTests {
-    @Test(arguments: [false, true])
-    func serverNegotiatesNackOnSinglePCAudio(sendOnlyFirst: Bool) async throws {
+    @Test func negotiatesOpusNackBeforeAndAfterAddingASender() async throws {
         try await TestEnvironment.withRoom(RoomTestingOptions(singlePeerConnection: true, canPublish: true, canSubscribe: true)) { room in
             let publisher = try #require(room._state.transport?.publisher)
             try #require(publisher.singlePCMode, "This test requires a server supporting single PC mode")
 
-            // The first audio section determines the SFU's audio feedback, including when
-            // a send-only section precedes the receiving section. No microphone is needed.
+            let offer = try #require(await publisher.localDescription)
+            let answer = try #require(await publisher.remoteDescription)
+            try expectOpusNack(in: [offer.sdp, answer.sdp])
+
             try await RTC.run {
-                if sendOnlyFirst {
-                    let send = LKRTCRtpTransceiverInit()
-                    send.direction = .sendOnly
-                    _ = try publisher.addTransceiver(ofType: .audio, transceiverInit: send)
-                }
-                let receive = LKRTCRtpTransceiverInit()
-                receive.direction = .recvOnly
-                _ = try publisher.addTransceiver(ofType: .audio, transceiverInit: receive)
+                let send = LKRTCRtpTransceiverInit()
+                send.direction = .sendOnly
+                _ = try publisher.addTransceiver(ofType: .audio, transceiverInit: send)
             }
             try await publisher.negotiate(force: true)
 
-            let deadline = Date().addingTimeInterval(10)
-            var descriptions: (String, String)?
-            while Date() < deadline {
-                descriptions = await RTC.run {
-                    guard publisher.signalingState == .stable,
-                          let offer = publisher.localDescription?.sdp,
-                          let answer = publisher.remoteDescription?.sdp,
-                          SDP(parsing: offer).mediaSections.contains(where: { $0.mediaType == "audio" })
-                    else { return nil }
-                    return (offer, answer)
+            try await poll(timeout: 10, interval: 0.02, for: "the sending audio section to finish negotiating") {
+                await RTC.run {
+                    guard publisher.signalingState == .stable, let offer = publisher.localDescription else { return false }
+                    return SDP(parsing: offer.sdp).mediaSections.contains { $0.mediaType == "audio" && $0.direction == .sendonly }
                 }
-                if descriptions != nil { break }
-                try await Task.sleep(nanoseconds: 20_000_000)
             }
 
-            let (offer, answer) = try #require(descriptions, "Audio sections did not finish negotiating")
-            let offeredAudio = SDP(parsing: offer).mediaSections.filter { $0.mediaType == "audio" }
-            #expect(offeredAudio.count == (sendOnlyFirst ? 2 : 1))
-            #expect(offeredAudio.first?.direction == (sendOnlyFirst ? .sendonly : .recvonly))
-            for sdp in [offer, answer] {
-                let sections = SDP(parsing: sdp).mediaSections.filter { $0.mediaType == "audio" }
-                try #require(!sections.isEmpty)
-                for section in sections {
-                    let payload = try #require(section.payload(forCodec: "opus"))
-                    #expect(section.hasRtcpFeedback("nack", forPayload: payload))
-                }
+            let nextOffer = try #require(await publisher.localDescription?.sdp)
+            let nextAnswer = try #require(await publisher.remoteDescription?.sdp)
+            let audio = SDP(parsing: nextOffer).mediaSections.filter { $0.mediaType == "audio" }
+            #expect(audio.map(\.direction) == [.recvonly, .recvonly, .recvonly, .sendonly])
+            try expectOpusNack(in: [nextOffer, nextAnswer])
+        }
+    }
+
+    private func expectOpusNack(in descriptions: [String]) throws {
+        for sdp in descriptions {
+            let sections = SDP(parsing: sdp).mediaSections.filter { $0.mediaType == "audio" }
+            try #require(!sections.isEmpty)
+            for section in sections {
+                let payload = try #require(section.payload(forCodec: "opus"))
+                #expect(section.hasRtcpFeedback("nack", forPayload: payload))
             }
         }
     }

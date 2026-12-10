@@ -34,38 +34,18 @@ struct ResubscribeCycleTests {
     /// settle on one section, so the interval must stay fixed.
     private static let unsubscribeInterval: TimeInterval = 0.2
 
-    /// One m-section's kind and the direction the server answered for it.
-    private struct Section {
-        let kind: String
-        let direction: String
-    }
-
-    private static func sections(_ sdp: String) -> [Section] {
-        var out: [Section] = []
-        var kind: String?
-        var direction = "?"
-        for raw in sdp.split(whereSeparator: \.isNewline) {
-            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.hasPrefix("m=") {
-                if let kind { out.append(Section(kind: kind, direction: direction)) }
-                kind = String(line.dropFirst(2).prefix(while: { $0 != " " }))
-                direction = "?"
-            } else if ["a=inactive", "a=sendonly", "a=recvonly", "a=sendrecv"].contains(line) {
-                direction = String(line.dropFirst(2))
-            }
-        }
-        if let kind { out.append(Section(kind: kind, direction: direction)) }
-        return out
-    }
-
     private static func describe(_ sdp: String?) -> String {
-        sdp.map { sections($0).map { "\($0.kind):\($0.direction)" }.joined(separator: ",") } ?? "-"
+        guard let sdp else { return "-" }
+        return SDP(parsing: sdp).mediaSections.map {
+            "\($0.mediaType):\($0.direction?.rawValue ?? "?"):\($0.msidTrackId ?? "-")"
+        }.joined(separator: ",")
     }
 
-    /// Which m-section index is carrying the track, or `nil` if none is.
     private static func sendingVideoIndex(_ sdp: String?) -> Int? {
         guard let sdp else { return nil }
-        return sections(sdp).firstIndex { $0.kind == "video" && $0.direction == "sendonly" }
+        return SDP(parsing: sdp).mediaSections.firstIndex {
+            $0.mediaType == "video" && $0.direction == .sendonly && $0.attributeValue("msid") != nil
+        }
     }
 
     /// Requires the SFU to move the track between sections to exercise section reuse.

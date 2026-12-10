@@ -775,6 +775,13 @@ extension Transport: LKRTCPeerConnectionDelegate {
     }
 
     nonisolated func peerConnection(_: LKRTCPeerConnection, didAdd rtpReceiver: LKRTCRtpReceiver, streams: [LKRTCMediaStream]) {
+        // With no msid, libwebrtc reports either no stream or a synthesized UUID stream.
+        let streamIds = streams.map(\.streamId).filter { !singlePCMode || (!$0.isEmpty && UUID(uuidString: $0) == nil) }
+        if singlePCMode, streamIds.isEmpty {
+            log("Receive section has no associated remote stream", .debug)
+            return
+        }
+
         guard let track = rtpReceiver.track else {
             log("Track is empty for \(target)", .warning)
             return
@@ -785,7 +792,6 @@ extension Transport: LKRTCPeerConnectionDelegate {
         let mediaTrack = RTCMediaTrack(track)
         // Only the ids travel on: the streams' blocking proxy destructors run here, on the
         // signaling thread, instead of wherever the delegate pipeline drops them.
-        let streamIds = streams.map(\.streamId)
         _delegate.notify { $0.transport(self, didAddTrack: mediaTrack, rtpReceiver: receiver, streamIds: streamIds) }
     }
 
@@ -887,6 +893,27 @@ extension Transport {
         }
 
         return transceiver
+    }
+
+    private static let initialMediaSectionsAudio: UInt32 = 3
+    private static let initialMediaSectionsVideo: UInt32 = 3
+
+    func addInitialReceiveSections() {
+        guard singlePCMode else { return }
+        if (try? addReceiveSections(audio: Self.initialMediaSectionsAudio, video: Self.initialMediaSectionsVideo)) == nil {
+            log("Could not add all initial receive sections", .debug)
+        }
+    }
+
+    func addReceiveSections(audio: UInt32, video: UInt32) throws {
+        let config = LKRTCRtpTransceiverInit()
+        config.direction = .recvOnly
+        for _ in 0 ..< audio {
+            _ = try addTransceiver(ofType: .audio, transceiverInit: config)
+        }
+        for _ in 0 ..< video {
+            _ = try addTransceiver(ofType: .video, transceiverInit: config)
+        }
     }
 
     func addTransceiver(ofType mediaType: LKRTCRtpMediaType,

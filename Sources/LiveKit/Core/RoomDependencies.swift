@@ -146,6 +146,8 @@ struct EarlyPublisher: Sendable {
         // exchange rather than costing a second one.
         let dataChannels = await PublisherDataChannels.make(on: transport)
 
+        await transport.addInitialReceiveSections()
+
         do {
             let initialOffer = try await transport.createInitialOffer()
             return EarlyPublisher(transport: transport,
@@ -267,6 +269,7 @@ final class JoinDependencies: Sendable {
                                             singlePCMode: isSinglePC,
                                             delegate: room)
             dataChannels = await PublisherDataChannels.make(on: publisher)
+            await publisher.addInitialReceiveSections()
         }
 
         await publisher.set { [weak room] offer, offerId in

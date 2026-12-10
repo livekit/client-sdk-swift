@@ -456,6 +456,83 @@ struct PeerConnectionSignalingTests {
     }
 }
 
+extension PeerConnectionSignalingTests {
+    @Test func lateJoinerAttachesPublishedAudioAndVideo() async throws {
+        let roomName = UUID().uuidString
+        let publisher = RoomTestingOptions(roomName: roomName, identity: "publisher", isE2eeEnabled: false,
+                                           singlePeerConnection: true, canPublish: true)
+        let subscriber = RoomTestingOptions(roomName: roomName, identity: "subscriber", isE2eeEnabled: false,
+                                            singlePeerConnection: true, canSubscribe: true)
+
+        try await TestEnvironment.withRoom(publisher) { room in
+            let video = await LocalVideoTrack.createBufferTrack()
+            let capturer = try #require(video.capturer as? BufferCapturer)
+            let feeder = capturer.startFeedingFrames(dimensions: .h180_169)
+            defer { feeder.cancel() }
+
+            let audioPub = try await room.localParticipant.publish(audioTrack: TestAudioTrack())
+            let videoPub = try await room.localParticipant.publish(videoTrack: video)
+            let identity = try #require(room.localParticipant.identity)
+
+            try await TestEnvironment.withRoom(subscriber) { joiner in
+                try await poll(timeout: 20, for: "both existing publications to have attached remote tracks") {
+                    let tracks = joiner.remoteParticipants[identity]?.trackPublications
+                    return tracks?[audioPub.sid]?.track is RemoteAudioTrack && tracks?[videoPub.sid]?.track is RemoteVideoTrack
+                }
+
+                let offer = try #require(await joiner._state.transport?.publisher.localDescription?.sdp)
+                let sections = SDP(parsing: offer).mediaSections.filter(\.isRTP)
+                #expect(sections.map(\.mediaType) == ["audio", "audio", "audio", "video", "video", "video"])
+                #expect(sections.allSatisfy { $0.direction == .recvonly })
+            }
+        }
+    }
+
+    @Test func lateJoinerAttachesFourthAudioPublication() async throws {
+        let roomName = UUID().uuidString
+        let publisher = RoomTestingOptions(roomName: roomName, identity: "publisher", isE2eeEnabled: false,
+                                           singlePeerConnection: true, canPublish: true)
+        let subscriber = RoomTestingOptions(roomName: roomName, identity: "subscriber", isE2eeEnabled: false,
+                                            singlePeerConnection: true, canSubscribe: true)
+
+        try await TestEnvironment.withRoom(publisher) { room in
+            var existing = [LocalTrackPublication]()
+            for index in 1 ... 3 {
+                try await existing.append(room.localParticipant.publish(audioTrack: TestAudioTrack(name: "audio-\(index)")))
+            }
+            let identity = try #require(room.localParticipant.identity)
+            try await TestEnvironment.withRoom(subscriber) { [existing] joiner in
+                func waitForAttachments(_ publications: [LocalTrackPublication]) async throws {
+                    try await poll(timeout: 20, for: "audio publications \(publications.map(\.name)) to attach") {
+                        let remote = joiner.remoteParticipants[identity]?.trackPublications
+                        return publications.allSatisfy {
+                            (remote?[$0.sid]?.track as? RemoteAudioTrack)?._state.rtpReceiver != nil
+                        }
+                    }
+                }
+
+                try await waitForAttachments(existing)
+                let fourth = try await room.localParticipant.publish(audioTrack: TestAudioTrack(name: "audio-4"))
+                let publications = existing + [fourth]
+                try await waitForAttachments(publications)
+
+                let answer = try #require(await joiner._state.transport?.publisher.remoteDescription?.sdp)
+                let sections = SDP(parsing: answer).mediaSections
+                let remote = try #require(joiner.remoteParticipants[identity])
+                for publication in publications {
+                    let track = try #require(remote.trackPublications[publication.sid]?.track as? RemoteAudioTrack)
+                    #expect(track.name == publication.name)
+                    let section = try #require(sections.first { $0.msidTrackId == publication.sid.stringValue })
+                    let ssrc = try #require(section.attributeValue("ssrc")?.split(separator: " ").first)
+                    let receiver = try #require(track._state.rtpReceiver)
+                    let receiverSSRC = await RTC.run { receiver.raw.parameters.encodings.first?.ssrc?.stringValue }
+                    #expect(receiverSSRC == String(ssrc))
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Data channel
 
 /// Split into an extension purely to keep the suite's own body under SwiftLint's type-body limit.
