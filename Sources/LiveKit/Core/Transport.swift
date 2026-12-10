@@ -351,15 +351,16 @@ final class Transport: NSObject, Loggable {
 
     /// The settings a publish puts on a sender before its first offer.
     struct SenderSettings {
-        let sender: LKRTCRtpSender
+        let sender: RTCSender
         let degradationPreference: NSNumber?
         let fecProtection: LKRTCRtpFecProtection?
 
+        @RTC
         func apply() {
-            let parameters = sender.parameters
+            let parameters = sender.raw.parameters
             parameters.degradationPreference = degradationPreference
             parameters.fecProtection = fecProtection
-            sender.parameters = parameters
+            sender.raw.parameters = parameters
         }
     }
 
@@ -370,7 +371,7 @@ final class Transport: NSObject, Loggable {
         let settings = _pc.senders.compactMap { sender -> SenderSettings? in
             let parameters = sender.parameters
             guard parameters.degradationPreference != nil || parameters.fecProtection != nil else { return nil }
-            return SenderSettings(sender: sender, degradationPreference: parameters.degradationPreference,
+            return SenderSettings(sender: RTCSender(sender), degradationPreference: parameters.degradationPreference,
                                   fecProtection: parameters.fecProtection)
         }
         try await set(localDescription: LKRTCSessionDescription(type: .rollback, sdp: ""))
