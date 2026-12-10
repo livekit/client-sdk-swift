@@ -92,7 +92,7 @@ extension TelemetryTests {
             publisher.log("\(marker) error", .error) // no ambient span: the Room's session
             publisher.emitTelemetryEvent("e2e.checkpoint", attributes: ["e2e.marker": marker])
             postDeviceChanges()
-            try await injectDeviceChanges()
+            await injectDeviceChanges(marker: marker)
 
             try await publisher.debug_simulate(scenario: .quickReconnect)
             try await poll(timeout: 30, interval: 0.2, for: "quick reconnect settled") { publisher.connectionState == .connected }
@@ -176,18 +176,25 @@ extension TelemetryTests {
     /// Two requested cycles, with at most one inherited signal-triggered full reconnect between them.
     static func validReconnects(_ spans: [OTLPFile.Span]) -> Bool {
         let ordered = spans.sorted { $0.start < $1.start }
-        let debug = ordered.filter { $0.attributes["lk.reconnect.reason"] == "debug" }
-        guard (2 ... 3).contains(ordered.count), debug.count == 2,
-              debug.map({ $0.attributes["lk.reconnect.mode"] }) == ["quick", "full"],
-              ordered.allSatisfy({ span in
-                  guard let mode = span.attributes["lk.reconnect.mode"] else { return false }
-                  return span.attributes["lk.outcome"] == "ok" && span.events == ["attempt 1 \(mode)"] && span.attributes["lk.reconnect.attempts"] == "1"
-              }) else { return false }
-        return ordered.filter { $0.attributes["lk.reconnect.reason"] != "debug" }.allSatisfy {
-            $0.attributes["lk.reconnect.reason"] == "signal_disconnected"
-                && $0.attributes["lk.reconnect.mode"] == "full"
-                && $0.start >= debug[0].end && $0.end <= debug[1].start
+        guard (2 ... 3).contains(ordered.count),
+              ordered.first?.attributes["lk.reconnect.reason"] == "debug",
+              ordered.last?.attributes["lk.reconnect.reason"] == "debug",
+              ordered.count == 2 || ordered[1].attributes["lk.reconnect.reason"] == "signal_disconnected",
+              zip(ordered, ordered.dropFirst()).allSatisfy({ $0.end <= $1.start }) else { return false }
+
+        for (index, span) in ordered.enumerated() {
+            let attempts = span.events.count
+            guard (1 ... ConnectOptions().reconnectAttempts).contains(attempts),
+                  span.attributes["lk.reconnect.attempts"] == String(attempts),
+                  span.attributes["lk.outcome"] == "ok" else { return false }
+
+            // Only the first requested cycle starts quick. A retry escalates to full and stays full.
+            let initialMode = index == 0 ? "quick" : "full"
+            let checkpoints = (1 ... attempts).map { "attempt \($0) \($0 == 1 ? initialMode : "full")" }
+            guard span.events == checkpoints,
+                  span.attributes["lk.reconnect.mode"] == (attempts == 1 ? initialMode : "full") else { return false }
         }
+        return true
     }
 
     /// After a full reconnect the intent starts at the rejoin, not at the later subscription.
@@ -232,13 +239,30 @@ extension TelemetryTests {
         let thermalStates = Set(otlp.logs.filter { $0.eventName == "lk.device.thermal.changed" }
             .compactMap { $0.attributes["lk.device.thermal.state"] })
         #expect(thermalStates.isSuperset(of: ["nominal", "fair", "serious", "critical"]), "\(thermalStates)")
-        let pressures = otlp.logs.filter { $0.eventName == "lk.device.memory.changed" }.compactMap { $0.attributes["lk.device.memory.pressure"] }
-        #expect(pressures.contains("critical") && pressures.filter { $0 == "normal" }.count >= 2, "\(pressures)")
+        let memory = otlp.logs.filter { $0.eventName == "lk.device.memory.changed" || ($0.eventName == "e2e.memory.boundary" && $0.body == marker) }
+        #expect(Self.validMemoryTransition(memory), "\(memory.map { ($0.time, $0.traceId, $0.eventName, $0.attributes["lk.device.memory.pressure"]) })")
         let appStates = otlp.logs.filter { $0.eventName == "lk.device.app_state.changed" }.compactMap { $0.attributes["lk.device.app_state"] }
         #expect(appStates.contains("background"), "\(appStates)")
         #expect(otlp.logs.filter(\.eventName.isEmpty).allSatisfy { $0.severity >= 13 }, "log records are warnings and errors only")
         let stats = try #require(telemetryStats())
         #expect(stats.dropped == 0 && stats.cachedBatches == 0, "the whole call shipped: \(telemetryDiagnostics())")
+    }
+
+    /// The fences and memory records are stamped by the core in the same process scope.
+    static func validMemoryTransition(_ memory: [OTLPFile.Log]) -> Bool {
+        let ordered = memory.sorted { $0.time < $1.time }
+        let bounds = ordered.indices.filter { ordered[$0].eventName == "e2e.memory.boundary" }
+        guard bounds.count == 2, let first = bounds.first, let last = bounds.last else { return false }
+        let process = ordered[first].traceId
+        guard !process.isEmpty, ordered[last].traceId == process else { return false }
+
+        func pressures(_ records: ArraySlice<OTLPFile.Log>) -> [String?] {
+            records.filter { $0.traceId == process && $0.eventName == "lk.device.memory.changed" }.map { $0.attributes["lk.device.memory.pressure"] }
+        }
+        let all = pressures(ordered[...])
+        return all.allSatisfy { ["normal", "warning", "critical"].contains($0) }
+            && zip(all, all.dropFirst()).allSatisfy { $0 != $1 }
+            && pressures(ordered[first ... last]) == ["critical", "normal"]
     }
 
     func expectOptOut(marker: String, since start: UInt64) async throws {
@@ -323,19 +347,18 @@ extension TelemetryTests {
 
     /// Memory pressure and app state transitions, injected into a second device instrument: the
     /// adapter's path into the core, not the OS. Real pressure and backgrounding are device cases.
-    func injectDeviceChanges() async throws {
+    func injectDeviceChanges(marker: String) async {
         // Simulated core input, not a claim that ProcessInfo observed actual heat or power changes.
         for thermal: ThermalState in [.nominal, .fair, .serious, .critical, .nominal] {
             telemetrySetDeviceState(state: DeviceState(thermal: thermal, appState: .foreground, memory: .normal, network: .wifi))
         }
         let device = DeviceTelemetry()
-        device.start()
         device.changes.yield(.memory(.critical))
         device.changes.yield(.memory(.normal))
         device.appDidEnterBackground()
         device.appWillEnterForeground()
-        try await Task.sleep(nanoseconds: 1_000_000_000) // drained in order by the actor
-        device.stop()
+        device.changes.finish()
+        await device.applyInjectedChanges(marker: marker)
     }
 
     /// Posts the OS notifications a simulator or host never sends on its own.
@@ -349,5 +372,22 @@ extension TelemetryTests {
         center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         #endif
+    }
+}
+
+private extension DeviceTelemetry {
+    /// Drain the fixture's closed stream, then apply it in one turn of the shared device executor.
+    func applyInjectedChanges(marker: String) async {
+        var injected: [Change] = []
+        for await change in stream {
+            injected.append(change)
+        }
+        apply(.memory(.normal))
+        let boundary = TelemetryEvent(name: "e2e.memory.boundary", severity: .info, body: marker, attributes: [])
+        telemetryEmit(event: boundary)
+        for change in injected {
+            apply(change)
+        }
+        telemetryEmit(event: boundary)
     }
 }

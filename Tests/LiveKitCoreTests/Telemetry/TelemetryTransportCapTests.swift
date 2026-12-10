@@ -121,14 +121,14 @@ final class WeakReference<Value: AnyObject>: @unchecked Sendable {
         #expect(transport.reader.pending == 0)
     }
 
-    @Test func noAnswerIsARetryableError() async throws {
+    @Test func noAnswerIsARetryableError() async {
         let transport = Self.transport()
         await #expect(throws: ExportError.self) { try await transport.send(request: Self.request("refused.test")) }
         #expect(transport.reader.pending == 0)
     }
 
     /// Cancelled before the task is even registered: still one ending, no answer, nothing left.
-    @Test func cancellingBeforeTheReadStartsEndsIt() async throws {
+    @Test func cancellingBeforeTheReadStartsEndsIt() async {
         let transport = Self.transport()
         let before = StalledCollector.started.copy()
         let task = Task {

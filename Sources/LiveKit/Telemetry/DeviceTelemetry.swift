@@ -45,7 +45,7 @@ actor DeviceTelemetry: TelemetryInstrument {
     }
 
     nonisolated let changes: AsyncStream<Change>.Continuation
-    private let stream: AsyncStream<Change>
+    let stream: AsyncStream<Change>
 
     private var state = DeviceState(thermal: .unknown, appState: .foreground, memory: .normal, network: .unknown)
     private var loop: AnyTaskCancellable?
@@ -75,8 +75,8 @@ actor DeviceTelemetry: TelemetryInstrument {
 
 // MARK: - Lifecycle
 
-private extension DeviceTelemetry {
-    func observe() {
+extension DeviceTelemetry {
+    private func observe() {
         guard !stopped.copy() else { return }
         loop = Task { [weak self, stream] in
             for await change in stream {
@@ -90,7 +90,7 @@ private extension DeviceTelemetry {
         observeAppState()
     }
 
-    func cancel() {
+    private func cancel() {
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -119,7 +119,7 @@ private extension DeviceTelemetry {
         telemetrySetDeviceState(state: state)
     }
 
-    func observe(_ name: Notification.Name, _ change: @escaping @Sendable (Notification) -> Change?) {
+    private func observe(_ name: Notification.Name, _ change: @escaping @Sendable (Notification) -> Change?) {
         let changes = changes
         observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { note in
             if let change = change(note) { changes.yield(change) }

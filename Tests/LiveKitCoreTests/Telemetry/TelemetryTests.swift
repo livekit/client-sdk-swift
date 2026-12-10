@@ -246,20 +246,56 @@ struct TelemetryTests {
     }
 
     @Test func reconnectChecksRejectUnboundedOrIncompleteCycles() {
-        func span(_ reason: String, _ mode: String, _ start: UInt64, _ end: UInt64, attempts: Bool = true) -> OTLPFile.Span {
+        func span(_ reason: String, _ mode: String, _ start: UInt64, _ end: UInt64, events: [String]? = nil, count: String = "1", outcome: String = "ok") -> OTLPFile.Span {
             .init(name: "lk.reconnect", traceId: "test", start: start, end: end,
-                  attributes: ["lk.reconnect.reason": reason, "lk.reconnect.mode": mode, "lk.outcome": "ok", "lk.reconnect.attempts": "1"],
-                  events: attempts ? ["attempt 1 \(mode)"] : [], eventTimes: [:])
+                  attributes: ["lk.reconnect.reason": reason, "lk.reconnect.mode": mode, "lk.outcome": outcome, "lk.reconnect.attempts": count],
+                  events: events ?? ["attempt 1 \(mode)"], eventTimes: [:])
         }
         let quick = span("debug", "quick", 1, 2), full = span("debug", "full", 5, 6)
         let inherited = span("signal_disconnected", "full", 3, 4)
         #expect(Self.validReconnects([quick, full]))
         #expect(Self.validReconnects([quick, inherited, full]))
+        let retry = ["attempt 1 quick", "attempt 2 full"]
+        let fallback = span("debug", "full", 1, 2, events: retry, count: "2")
+        #expect(Self.validReconnects([full, inherited, fallback]))
+        #expect(!Self.validReconnects([span("debug", "full", 1, 2), full]))
+        #expect(!Self.validReconnects([span("debug", "quick", 1, 2, events: retry, count: "2"), full]))
+        #expect(!Self.validReconnects([span("debug", "full", 1, 2, events: retry), full]))
+        #expect(!Self.validReconnects([span("debug", "full", 1, 2, events: retry, count: "2", outcome: "error"), full]))
+        #expect(!Self.validReconnects([span("debug", "full", 1, 2, events: ["attempt 1 quick", "attempt 3 full"], count: "2"), full]))
+        #expect(!Self.validReconnects([quick, span("debug", "full", 5, 6, events: retry, count: "2")]))
+        let tooMany = ConnectOptions().reconnectAttempts + 1
+        let unbounded = ["attempt 1 quick"] + (2 ... tooMany).map { "attempt \($0) full" }
+        #expect(!Self.validReconnects([span("debug", "full", 1, 2, events: unbounded, count: String(tooMany)), full]))
+        #expect(!Self.validReconnects([span("debug", "quick", 1, 2, events: ["attempt 1 quick", "attempt 2 quick"], count: "2"), full]))
         #expect(!Self.validReconnects([quick, full] + Array(repeating: inherited, count: 100)))
-        #expect(!Self.validReconnects([quick, span("signal_disconnected", "full", 3, 4, attempts: false), full]))
+        #expect(!Self.validReconnects([quick, span("signal_disconnected", "full", 3, 4, events: []), full]))
         #expect(!Self.validReconnects([quick, span("websocket", "quick", 3, 4), full]))
         #expect(!Self.validReconnects([quick, span("signal_disconnected", "full", 7, 8), full]))
-        #expect(!Self.validReconnects([span("debug", "quick", 1, 2, attempts: false), full]))
+        #expect(!Self.validReconnects([span("debug", "quick", 1, 2, events: []), full]))
+    }
+
+    @Test func memoryChecksRequireTheInjectedTransition() {
+        func pressure(_ time: UInt64, _ value: String?, trace: String = "process") -> OTLPFile.Log {
+            .init(time: time, eventName: "lk.device.memory.changed", body: nil, traceId: trace, spanId: "", severity: 9,
+                  attributes: value.map { ["lk.device.memory.pressure": $0] } ?? [:])
+        }
+        func fence(_ time: UInt64) -> OTLPFile.Log {
+            .init(time: time, eventName: "e2e.memory.boundary", body: "test", traceId: "process", spanId: "", severity: 9, attributes: [:])
+        }
+        // The host warned, then the thermal fixture reset pressure before the injected pair.
+        // Another scope even reported recovery during the injection. Only our process can satisfy it.
+        let outside = [pressure(1, "warning"), pressure(2, "normal"), fence(3), pressure(5, "normal", trace: "other"),
+                       fence(9), pressure(10, "critical"), pressure(11, "normal")]
+        let critical = pressure(4, "critical"), recovery = pressure(6, "normal")
+        #expect(Self.validMemoryTransition(outside + [recovery, critical]))
+        #expect(!Self.validMemoryTransition(outside + [critical, recovery, pressure(12, "normal")]))
+        #expect(!Self.validMemoryTransition([critical, recovery]))
+        for invalid in [[], [critical], [recovery], [pressure(4, "normal"), pressure(6, "critical")], [critical, critical, recovery],
+                        [critical, recovery, recovery], [critical, pressure(5, nil), recovery]]
+        {
+            #expect(!Self.validMemoryTransition(outside + invalid))
+        }
     }
 
     /// One call and its aftermath: connect → publish (one publish fails on a denied microphone) →
