@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+internal import LiveKitFFI
 import Foundation
 
 // Extending the generic builder needs the runtime module by name; the facades
@@ -55,7 +56,10 @@ extension MetricsManager: TrackDelegate {
 // MARK: - Actor
 
 /// An actor that converts track statistics into metrics and sends them to the server as data packets.
-actor MetricsManager: Loggable {
+actor MetricsManager: Loggable, TelemetryScoped {
+    private nonisolated let scope: WeakScope
+    nonisolated var telemetryScope: TelemetryScope? { scope.scope }
+
     private typealias Transport = @Sendable (Livekit_DataPacket) async throws -> Void
     private struct TrackProperties {
         let identity: LocalParticipant.Identity?
@@ -65,7 +69,7 @@ actor MetricsManager: Loggable {
 
     private var trackProperties: [Track.Sid: TrackProperties] = [:]
 
-    init() {}
+    init(scope: TelemetryScope? = nil) { self.scope = WeakScope(scope: scope) }
 
     func register(room: Room) {
         room.add(delegate: self)
@@ -98,7 +102,7 @@ actor MetricsManager: Loggable {
             try await props.transport(dataPacket)
             trackProperties[sid]?.lastSentHash = hash
         } catch {
-            log("Failed to send metrics: \(error)", .warning, exported: "Failed to send metrics: \(error.logCategory)")
+            log("Failed to send metrics: \(error)", .warning, exported: "Failed to send metrics: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
         }
     }
 }

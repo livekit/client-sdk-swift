@@ -184,7 +184,7 @@ extension Room {
         do {
             try await task.value
         } catch {
-            log("addSubscribedMediaTrack failed, error: \(error)", .error)
+            log("addSubscribedMediaTrack failed, error: \(error)", .error, exported: "addSubscribedMediaTrack failed: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
         }
     }
 
@@ -222,7 +222,7 @@ extension Room {
         }
 
         guard let publication = participant._state.read({ $0.trackPublications[Track.Sid(from: packet.trackID)] }) else {
-            log("dropping transcription: publication not found: track_sid=\(packet.trackID)", .warning)
+            log("dropping transcription: publication not found: track_sid=\(packet.trackID)", .warning, exported: "dropping transcription: publication not found")
             return
         }
 

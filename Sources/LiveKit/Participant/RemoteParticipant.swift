@@ -110,8 +110,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         }
     }
 
-    private func notifyDidFailToSubscribe(trackSid: Track.Sid, room: Room, message: String) -> LiveKitError {
-        let error = LiveKitError(.invalidState, message: message)
+    private func notifyDidFailToSubscribe(trackSid: Track.Sid, room: Room, error: LiveKitError) -> LiveKitError {
         delegates.notify(label: { "participant.didFailToSubscribe trackSid: \(trackSid)" }) {
             $0.participant?(self, didFailToSubscribeTrackWithSid: trackSid, error: error)
         }
@@ -126,9 +125,9 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         let track: Track
 
         guard let publication = trackPublications[trackSid] as? RemoteTrackPublication else {
-            log("track publication not found; retrying: track_sid=\(trackSid)", .error)
+            log("track publication not found; retrying: track_sid=\(trackSid)", .error, exported: "track publication not found; retrying")
             throw notifyDidFailToSubscribe(trackSid: trackSid, room: room,
-                                           message: "Could not find published track with sid: \(trackSid)")
+                                           error: LiveKitError(reported: .invalidState, message: "Could not find published track with sid: \(trackSid)"))
         }
 
         // Constructed on the RTC executor: attaching the audio sink an audio track needs is a
@@ -152,7 +151,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
             }
         default:
             throw notifyDidFailToSubscribe(trackSid: trackSid, room: room,
-                                           message: "Unsupported type: \(mediaTrack.kind)")
+                                           error: LiveKitError(.invalidState, message: "Unsupported type: \(mediaTrack.kind)"))
         }
 
         await publication.set(track: track)

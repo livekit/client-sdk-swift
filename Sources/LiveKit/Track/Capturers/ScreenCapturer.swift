@@ -178,12 +178,12 @@ extension ScreenCapturer: SCStreamDelegate {
     public func stream(_ stream: SCStream, didStopWithError error: any Error) {
         // SCStream is not Sendable: the task only compares its identity.
         nonisolated(unsafe) let stream = stream
-        // The system's text stays in the app's logger.
-        log("screen capture stream stopped; stopping capture: \(error)", .error,
-            exported: "screen capture stream stopped; stopping capture: \(error.logCategory)")
+        log("screen capture stream stopped; stopping capture: \(error)", .error, toTelemetry: false)
         Task.discarding { [weak self] in
-            // A stream released earlier, or one ending under a stop that took the last count, takes no stop.
-            _ = try await self?.stopCapture(endedStream: stream)
+            guard try await self?.stopCapture(endedStream: stream) == true,
+                  (error as? SCStreamError)?.code != .userStopped, !error.isExpectedLogEnd else { return }
+            LKLog.export("screen capture stream stopped; stopping capture: \(error.logCategory)", .error,
+                         type: Self.self, file: #fileID, function: #function, line: #line, scope: nil)
         }
     }
 }

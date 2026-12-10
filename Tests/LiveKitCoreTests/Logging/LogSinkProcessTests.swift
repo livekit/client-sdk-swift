@@ -133,6 +133,65 @@ struct LogSinkProcessTests {
 
     private static let warn = 13, error = 17
 
+    @Test func packetDecryptErrorsAreBoundedOnlyInTheCollector() async throws {
+        try await TestEnvironment.withRoom { room in
+            let window = Window()
+            let trace = try #require(room.telemetryScope?.traceId())
+            let identity = try #require(room.localParticipant.identity?.stringValue)
+            let manager = E2EEManager(options: .sharedKey(Self.canary("key")))
+            let pair = room.subscriberDataChannel
+            pair.set(e2eeManager: manager)
+            defer { manager.cleanUp() }
+            let bad = try Livekit_DataPacket.with { $0.encryptedPacket = Livekit_EncryptedPacket() }.serializedData()
+            for _ in 0 ..< 4 { pair.handle(received: bad, isReliable: false) }
+            pair.handle(received: Data([0xFF]), isReliable: false)
+
+            // Install the missing cryptor and receive one valid encrypted packet.
+            manager.setup(room: room)
+            let payload = try Livekit_EncryptedPacketPayload.with { $0.user = Livekit_UserPacket() }.serializedData()
+            let encrypted = try manager.encrypt(data: payload)
+            let valid = try Livekit_DataPacket.with {
+                $0.encryptedPacket = Livekit_EncryptedPacket(rtcPacket: encrypted)
+                $0.participantIdentity = identity
+            }.serializedData()
+            pair.handle(received: valid, isReliable: false)
+            manager.cleanUp()
+            pair.handle(received: bad, isReliable: false)
+
+            let failure = "failed to decrypt data packet; dropping it:"
+            let summary = "media diagnostic repeated: event=data.packet_decryption_failed repeated_count=3"
+            let unrelated = "Could not decode data message"
+            let app = try await window.app(failure, count: 5)
+            #expect(app.count == 5 && app.allSatisfy { $0.level == .error && $0.message.contains("Cryptor is nil") })
+            let logs = try await window.exported([failure, summary, unrelated])
+            #expect(Self.records(logs, failure).map(\.severity) == [Self.error, Self.error])
+            #expect(Self.records(logs, summary).map(\.severity) == [Self.error])
+            #expect(Self.records(logs, unrelated).map(\.severity) == [Self.error])
+            #expect(logs.filter { $0.attributes["lk.log.logger"] == "DataChannelPair" }.allSatisfy { $0.traceId == trace })
+            #expect(try !window.raw().contains("Cryptor is nil"))
+        }
+    }
+
+    @Test func metricsFailureKeepsItsDetailInTheApp() async throws {
+        struct MetricsFailure: Error, CustomStringConvertible { let description: String }
+        try await TestEnvironment.withRoom(RoomTestingOptions(canPublish: true, canPublishSources: [.microphone])) { room in
+            let track = TestAudioTrack()
+            _ = try await room.localParticipant.publish(audioTrack: track)
+            try await poll(for: "metrics registered") { track.delegates.allDelegates.contains { $0 === room.metricsManager } }
+            let canary = Self.canary("metrics")
+            room.publisherDataChannel = MockDataChannelPair { _ in throw MetricsFailure(description: canary) }
+            let window = Window()
+            room.metricsManager.track(track, didUpdateStatistics: TrackStatistics(from: [], prevStatistics: nil), simulcastStatistics: [:])
+            let prefix = "Failed to send metrics: "
+            #expect(try await window.app(prefix + canary).map(\.level) == [.notice])
+            let records = try await Self.records(window.exported([prefix]), prefix)
+            let trace = try #require(room.telemetryScope?.traceId())
+            #expect(records.map(\.severity) == [Self.warn])
+            #expect(records.allSatisfy { $0.traceId == trace && $0.body?.hasPrefix(prefix + "error_type=MetricsFailure") == true })
+            #expect(try !window.raw().contains(canary))
+        }
+    }
+
     // MARK: - Reconnect
 
     /// A reconnect request refused at admission: the refusal at its source, and each callback's
@@ -256,7 +315,7 @@ struct LogSinkProcessTests {
             // The settings fetch itself is an error, as before telemetry. Outside any span, the manager's
             // own Room is where its record lands.
             let trace = try #require(room.telemetryScope?.traceId())
-            let scoped = RegionManager(providedUrl: provided, scope: room.telemetryScope)
+            let scoped = try #require(await room.regionManager(for: provided))
             await #expect(throws: (any Error).self) { _ = try await scoped.resolveBest(token: "token") }
             let fetch = "[Region] Failed to fetch region settings"
             let fetchApp = try await window.app(fetch, count: 3)
@@ -309,11 +368,11 @@ struct LogSinkProcessTests {
             // Waits out the export for a second record of this case's candidates.
             let logs = try await teardown.exported([own, mute], count: 2)
             // Each phase between the window it opened and the next: this case's candidate reports only in the active one.
-            let phases: [(OSLogEntryLog.Level, Int)?] = [(.notice, Self.warn), (.error, Self.error), nil]
+            let phases: [(OSLogEntryLog.Level, Int?)?] = [(.notice, nil), (.error, Self.error), nil]
             for ((phase, next), reports) in zip([(teardown, active), (active, unrelated), (unrelated, end)], phases) {
                 let app = try await phase.app(own, until: next), exported = Self.records(logs, own, from: phase, to: next)
                 #expect(app.map(\.level) == (reports.map { [$0.0] } ?? []), "app, phase from \(phase.marker): \(app.map(\.message))")
-                #expect(exported.map(\.severity) == (reports.map { [$0.1] } ?? []), "export, phase from \(phase.marker): \(exported.map(\.body))")
+                #expect(exported.map(\.severity) == (reports?.1.map { [$0] } ?? []), "export, phase from \(phase.marker): \(exported.map(\.body))")
                 #expect(exported.allSatisfy { $0.body == "\(own) error_type=LiveKitError.104 code=104" })
             }
             #expect(try await unrelated.app(mute, until: end).map(\.level) == [.notice], "an unrelated request still warns")
@@ -323,7 +382,7 @@ struct LogSinkProcessTests {
             let app = try await teardown.app(prefix, until: end), exported = Self.records(logs, prefix, from: teardown, to: end)
             #expect(app.allSatisfy { [.notice, .error].contains($0.level) } && exported.allSatisfy { [Self.warn, Self.error].contains($0.severity) },
                     "\(app.map(\.level))")
-            #expect(app.count == exported.count, "one line in each sink per lost candidate")
+            #expect(app.count(where: { $0.level == .error }) == exported.count, "one export per unexpected loss")
             #expect(app.allSatisfy { line in canaries.allSatisfy { !line.message.contains($0) } }, "a candidate reached the app's logger")
             let raw = try teardown.raw()
             #expect(canaries.allSatisfy { !raw.contains($0) }, "a candidate reached the export")
@@ -382,15 +441,15 @@ struct LogSinkProcessTests {
             for (index, reports) in [false, true, false, true].enumerated() {
                 let (phase, next) = (windows[index], windows[index + 1])
                 let app = try await phase.app(own, until: next), exported = Self.records(logs, own, from: phase, to: next)
-                #expect(app.map(\.level) == (reports ? [.error] : []), "\(names[index]) app: \(app.map(\.message))")
+                #expect(app.map(\.level) == (reports ? [.error] : [.notice]), "\(names[index]) app: \(app.map(\.message))")
                 #expect(exported.map(\.severity) == (reports ? [Self.error] : []), "\(names[index]) export: \(exported.map(\.body))")
                 #expect(exported.allSatisfy { $0.body == "\(own) error_type=LiveKitError.202 code=202" })
             }
             // A current failure can take the Room's own candidates with it: each one an error, once in each sink.
             let app = try await windows[0].app(prefix, until: windows[names.count])
             let exported = Self.records(logs, prefix, from: windows[0], to: windows[names.count])
-            #expect(app.allSatisfy { $0.level == .error } && exported.allSatisfy { $0.severity == Self.error }, "\(app.map(\.level))")
-            #expect(app.count == exported.count, "one line in each sink per lost candidate")
+            #expect(app.allSatisfy { [.error, .notice].contains($0.level) } && exported.allSatisfy { $0.severity == Self.error }, "\(app.map(\.level))")
+            #expect(app.count(where: { $0.level == .error }) == exported.count, "one export per unexpected loss")
             #expect(app.allSatisfy { line in canaries.allSatisfy { !line.message.contains($0) } }, "a candidate reached the app's logger")
             let raw = try windows[0].raw()
             #expect(canaries.allSatisfy { !raw.contains($0) }, "a candidate reached the export")
@@ -484,7 +543,7 @@ struct LogSinkProcessTests {
         room.transport(transport, didGenerateIceCandidate: IceCandidate(sdp: "candidate:closed", sdpMLineIndex: 0, sdpMid: "0"))
 
         let app = try await window.app("Failed to send iceCandidate").filter { $0.message.contains("connectionState is .disconnected") }
-        #expect(app.isEmpty, "a closed signal's candidate logged above debug: \(app.map(\.message))")
+        #expect(app.map(\.level) == [.error], "the app retains the failed send")
         #expect(try !window.raw().contains("Failed to send iceCandidate"))
         await transport.close()
     }
@@ -539,8 +598,8 @@ struct LogSinkProcessTests {
         let app = try await window.app(prefix, count: 4)
         #expect(app.map(\.level) == [.error, .error, .error, .error], "\(app.map(\.message))")
         #expect(app.allSatisfy { $0.message.contains(canary) }, "the app's logger keeps the system's text")
-        let logs = try await Self.records(window.exported([prefix], count: 4), prefix)
-        #expect(logs.map(\.severity) == [Self.error, Self.error, Self.error, Self.error])
+        let logs = try await Self.records(window.exported([prefix], count: 1), prefix)
+        #expect(logs.map(\.severity) == [Self.error])
         #expect(logs.allSatisfy { $0.body?.hasPrefix(prefix + "error_type=") == true && $0.body?.contains(" code=-38") == true },
                 "\(logs.map(\.body))")
         #expect(try !window.raw().contains(canary), "the system's text reached the export")

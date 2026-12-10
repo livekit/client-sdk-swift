@@ -37,8 +37,8 @@ import UIKit
 /// isolate this process-wide pipeline from other suites that create Rooms.
 @Suite(.serialized, .tags(.e2e), TestLimits.e2e)
 struct TelemetryTests {
-    static let fileCollector = "http://127.0.0.1:4319"
-    static let collectorOutput = URL(fileURLWithPath: "/tmp/livekit-telemetry-otlp.jsonl")
+    static let fileCollector = ProcessInfo.processInfo.environment["LK_TEST_FILE_COLLECTOR"] ?? "http://127.0.0.1:4319"
+    static let collectorOutput = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LK_TEST_COLLECTOR_OUTPUT"] ?? "/tmp/livekit-telemetry-otlp.jsonl")
 
     /// `ConnectOptions.reconnectAttempts` is a plain `Int`. A negative count makes the retry
     /// helper run its one final attempt with that count as the attempt number, which the

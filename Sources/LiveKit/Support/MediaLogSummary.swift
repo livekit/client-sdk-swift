@@ -43,12 +43,13 @@ final class MediaLogSummary: Sendable {
         case engineUnavailable = "audio.engine_unavailable"
         case mixRenderFailed = "audio.mix_render_failed"
         case mixWriteFailed = "audio.mix_write_failed"
+        case packetDecryptionFailed = "data.packet_decryption_failed"
         case malformedIceCandidate = "signal.malformed_ice_candidate"
 
         var level: LogLevel {
             switch self {
             // Each event keeps the level its diagnostic had before it was summarized.
-            case .conversionFailed, .recordConversionFailed, .renderFailed, .encoderFallback, .mixRenderFailed, .mixWriteFailed: .error
+            case .packetDecryptionFailed, .conversionFailed, .recordConversionFailed, .renderFailed, .encoderFallback, .mixRenderFailed, .mixWriteFailed: .error
             default: .warning
             }
         }

@@ -149,7 +149,7 @@ actor RegionManager: Loggable {
             } catch {
                 // The error can name the settings host and quote its response body: telemetry gets its category.
                 log("[Region] Failed to fetch region settings: \(error)", .error,
-                    exported: "[Region] Failed to fetch region settings: \(error.logCategory)")
+                    exported: "[Region] Failed to fetch region settings: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
                 throw error
             }
         }

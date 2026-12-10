@@ -390,7 +390,7 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScope
     /// and its topic are sender text: neither is logged. Static: the handler can outlive this object.
     private static func logHandlerError(_ error: Error, stream: String, _ level: LogLevel, scope: TelemetryScope?) {
         log("stream handler threw: stream=\(stream): \(error)", level,
-            exported: "stream handler threw: stream=\(stream) error_type=\(type(of: error))", scope: scope)
+            exported: "stream handler threw: stream=\(stream) error_type=\(type(of: error))", toTelemetry: !error.isExpectedLogEnd, scope: scope)
     }
 
     /// Runs `call` on the connection's outgoing manager. A cancel ends the wait at once, since the

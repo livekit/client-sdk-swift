@@ -32,7 +32,8 @@ extension Room: TransportDelegate {
     func transport(_ transport: Transport, didUpdateState pcState: LKRTCPeerConnectionState) {
         log("target: \(transport.target), connectionState: \(pcState.description)")
 
-        let pcError: LiveKitError? = _state.connectionState.isTearingDown ? nil : LiveKitError(
+        // Lazy: only a disconnect uses it, and a new error logs its creation.
+        lazy var pcError: LiveKitError? = _state.connectionState.isTearingDown ? nil : LiveKitError(
             .network, message: "Transport \(transport.target) state changed to \(pcState.description)",
         )
 
@@ -62,7 +63,7 @@ extension Room: TransportDelegate {
                 do {
                     try await startReconnect(reason: .peerConnection(singlePC: transport.singlePCMode, target: transport.target))
                 } catch {
-                    log("Failed calling startReconnect, error: \(error)", .error)
+                    log("Failed calling startReconnect, error: \(error)", .error, exported: "Failed calling startReconnect: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
                 }
             }
         }
@@ -74,8 +75,11 @@ extension Room: TransportDelegate {
                 log("sending iceCandidate")
                 try await signalClient.sendCandidate(candidate: iceCandidate, target: transport.target)
             } catch {
+                // The disconnected signal guard already reported this candidate.
+                if (error as? LiveKitError)?.type == .invalidState { return }
                 log("Failed to send iceCandidate: target=\(transport.target.logName), error: \(error)", .error,
-                    exported: "Failed to send iceCandidate: target=\(transport.target.logName) \(error.logCategory)")
+                    exported: "Failed to send iceCandidate: target=\(transport.target.logName) \(error.logCategory)",
+                    toTelemetry: !error.isExpectedLogEnd)
             }
         }
     }

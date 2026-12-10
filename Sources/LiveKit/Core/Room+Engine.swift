@@ -204,7 +204,7 @@ extension Room {
 
             guard case let .connecting(connection) = _state.stage else {
                 log("Received JOIN without a connecting stage", .error)
-                throw LiveKitError(.invalidState, message: "Received JOIN without a connecting stage")
+                throw LiveKitError(reported: .invalidState, message: "Received JOIN without a connecting stage")
             }
 
             let join = try await JoinDependencies.make(room: self,
@@ -432,13 +432,13 @@ extension Room {
 
         guard case .connected = _state.connectionState else {
             log("[Connect] Must be called with connected state", .error)
-            throw LiveKitError(.invalidState)
+            throw LiveKitError(reported: .invalidState)
         }
 
         let url = _state.read { $0.connectedUrl ?? $0.providedUrl }
         guard let url, let token = _state.token else {
             log("[Connect] Url or token is nil", .error)
-            throw LiveKitError(.invalidState)
+            throw LiveKitError(reported: .invalidState)
         }
 
         // Recheck and mark atomically so concurrent callers cannot start competing reconnects.
@@ -469,7 +469,7 @@ extension Room {
         }
         if let rejection {
             log(rejection.message, rejection.level)
-            throw LiveKitError(.invalidState)
+            throw LiveKitError(reported: .invalidState)
         }
 
         // One reconnect cycle = one span; attempts are its checkpoints.
@@ -504,7 +504,7 @@ extension Room {
                 log("[Connect] Subscriber transport connected")
             } catch {
                 log("[Connect] Subscriber transport failed to connect, error: \(error)", .error,
-                    exported: "[Connect] Subscriber transport failed to connect: \(error.logCategory)")
+                    exported: "[Connect] Subscriber transport failed to connect: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
                 throw error
             }
             try Task.checkCancellation()
@@ -523,7 +523,7 @@ extension Room {
                     log("[Connect] Publisher transport connected")
                 } catch {
                     log("[Connect] Publisher transport failed to connect, error: \(error)", .error,
-                        exported: "[Connect] Publisher transport failed to connect: \(error.logCategory)")
+                        exported: "[Connect] Publisher transport failed to connect: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
                     throw error
                 }
             }
@@ -545,7 +545,7 @@ extension Room {
 
             guard let providedUrl, let connectedUrl, let token else {
                 log("[Connect] Url or token is nil")
-                throw LiveKitError(.invalidState)
+                throw LiveKitError(reported: .invalidState)
             }
 
             let finalUrl: URL
@@ -616,7 +616,7 @@ extension Room {
                     } catch {
                         // A connect error can quote the server's response body: telemetry gets its category.
                         self.log("reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error)", .error,
-                                 exported: "reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error.logCategory)")
+                                 exported: "reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
                         // Re-throw
                         throw error
                     }
@@ -645,7 +645,7 @@ extension Room {
             } catch {
                 // A disconnect cancels the retry task, not this one: classify by the error.
                 log("failed to reconnect; disconnecting: \(error)", error.isCancellation ? .debug : .error,
-                    exported: "failed to reconnect; disconnecting: \(error.logCategory)")
+                    exported: "failed to reconnect; disconnecting: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
                 if Task.isCancelled { reconnectSpan?.cancel() } else { reconnectSpan?.end(with: error) }
 
                 // Only clean up if the reconnect task wasn't cancelled — when cancelled,
@@ -711,7 +711,7 @@ extension Room {
     func requirePublisher() throws -> Transport {
         guard let publisher = _state.transport?.publisher else {
             log("Publisher is nil", .error)
-            throw LiveKitError(.invalidState, message: "Publisher is nil")
+            throw LiveKitError(reported: .invalidState, message: "Publisher is nil")
         }
 
         return publisher

@@ -45,7 +45,8 @@ extension SignalClient {
             // The input stays alive for the entire parse, and nanopb bounds every read.
             var stream = lk_pb_istream_from_buffer(bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), bytes.count)
             var result = Data()
-            let invalid = LiveKitError(.failedToConvertData, message: "Invalid participant update")
+            // Lazy: only a malformed update uses it, and a new error logs its creation.
+            lazy var invalid = LiveKitError(.failedToConvertData, message: "Invalid participant update")
             while stream.bytes_left > 0 {
                 let start = bytes.count - stream.bytes_left
                 var wireType = LK_PB_WT_VARINT

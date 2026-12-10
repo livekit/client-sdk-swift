@@ -22,7 +22,7 @@
 /// nothing drives the drains' state callbacks and their open latches would never resolve — leaving
 /// every `Room.send(dataPacket:)` to wait out `.defaultPublisherDataChannelOpen` first.
 class MockDataChannelPair: DataChannelPair, @unchecked Sendable {
-    var packetHandler: (Livekit_DataPacket) -> Void
+    var packetHandler: (Livekit_DataPacket) throws -> Void
 
     /// Pre-resolved, so the send gate passes immediately. One for both kinds: nothing here
     /// distinguishes them.
@@ -32,13 +32,13 @@ class MockDataChannelPair: DataChannelPair, @unchecked Sendable {
         return completer
     }()
 
-    init(packetHandler: @escaping (Livekit_DataPacket) -> Void) {
+    init(packetHandler: @escaping (Livekit_DataPacket) throws -> Void) {
         self.packetHandler = packetHandler
     }
 
     override func whenOpen(kind _: Livekit_DataPacket_Kind) -> AsyncCompleter<Void> { alwaysOpen }
 
     override func send(dataPacket packet: Livekit_DataPacket) async throws {
-        packetHandler(packet)
+        try packetHandler(packet)
     }
 }

@@ -229,28 +229,30 @@ extension Loggable {
     func log(_ message: @autoclosure () -> CustomStringConvertible? = nil,
              _ level: LogLevel = .debug,
              exported: String? = nil,
+             toTelemetry: Bool = true,
              file: StaticString = #fileID,
              function: StaticString = #function,
              line: UInt = #line)
     {
         Self.log(message(),
                  level,
-                 exported: exported,
+                 exported: exported, toTelemetry: toTelemetry,
                  file: file,
                  function: function,
                  line: line,
-                 scope: level >= .telemetry ? (self as? TelemetryScoped)?.telemetryScope : nil)
+                 scope: toTelemetry && level >= .telemetry ? (self as? TelemetryScoped)?.telemetryScope : nil)
     }
 
     static func log(_ message: @autoclosure () -> CustomStringConvertible? = nil,
                     _ level: LogLevel = .debug,
                     exported: String? = nil,
+                    toTelemetry: Bool = true,
                     file: StaticString = #fileID,
                     function: StaticString = #function,
                     line: UInt = #line,
                     scope: TelemetryScope? = nil)
     {
-        LKLog.log(message() ?? "", level, exported: exported, type: Self.self, file: file, function: function, line: line, scope: scope)
+        LKLog.log(message() ?? "", level, exported: exported, toTelemetry: toTelemetry, type: Self.self, file: file, function: function, line: line, scope: scope)
     }
 }
 
@@ -260,20 +262,28 @@ enum LKLog {
     static func log(_ message: @autoclosure () -> CustomStringConvertible,
                     _ level: LogLevel,
                     exported: String? = nil,
+                    toTelemetry: Bool = true,
                     type: Any.Type,
                     file: StaticString = #fileID,
                     function: StaticString = #function,
                     line: UInt = #line,
                     scope: TelemetryScope? = nil)
     {
-        guard level >= .telemetry else {
+        guard toTelemetry, level >= .telemetry else {
             sharedLogger.log(message(), level, file: file, type: type, function: function, line: line)
             return
         }
         // Share one description. With an exported message, only the app logger can demand the full diagnostic.
         lazy var body = message().description
         sharedLogger.log(body, level, file: file, type: type, function: function, line: line)
-        Telemetry.log(LogRecord(severity: level.severity, source: .sdk, body: exported ?? body,
+        export(exported ?? body, level, type: type, file: file, function: function, line: line, scope: scope)
+    }
+
+    /// Sends a safe body when the app has already received the original diagnostic.
+    static func export(_ body: String, _ level: LogLevel, type: Any.Type, file: StaticString,
+                       function: StaticString, line: UInt, scope: TelemetryScope?)
+    {
+        Telemetry.log(LogRecord(severity: level.severity, source: .sdk, body: body,
                                 logger: String(describing: type), function: "\(function)", file: "\(file)",
                                 line: UInt32(clamping: line)),
                       scope: scope)

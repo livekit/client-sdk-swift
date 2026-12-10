@@ -16,10 +16,14 @@
 
 // swiftlint:disable file_length
 
+internal import LiveKitFFI
 internal import LiveKitWebRTC
 import Foundation
 
-actor SignalClient: Loggable {
+actor SignalClient: Loggable, TelemetryScoped {
+    private nonisolated let scope: WeakScope
+    nonisolated var telemetryScope: TelemetryScope? { scope.scope }
+
     // MARK: - Types
 
     typealias AddTrackRequestPopulator = @Sendable (inout Livekit_AddTrackRequest.Builder) throws -> Void
@@ -92,8 +96,7 @@ actor SignalClient: Loggable {
         let webSocket = await socketForQueuedSend
         do {
             guard let webSocket else {
-                log("WebSocket is nil", .error)
-                throw LiveKitError(.invalidState, message: "WebSocket is nil")
+                throw LiveKitError(reported: .invalidState, message: "WebSocket is nil")
             }
             try await webSocket.send(data: data)
         } catch {
@@ -106,10 +109,10 @@ actor SignalClient: Loggable {
                 // one, loses it unexpectedly.
                 let isExpected = _state.isAwaitingConnectResponse || _state.socket !== webSocket || webSocket?.isClosedByPeer == true
                 log("Failed to send iceCandidate: target=\(trickle.target.logName), error: \(error)", isExpected ? .warning : .error,
-                    exported: "Failed to send iceCandidate: target=\(trickle.target.logName) \(error.logCategory)")
+                    exported: "Failed to send iceCandidate: target=\(trickle.target.logName) \(error.logCategory)", toTelemetry: !isExpected && !error.isExpectedLogEnd)
             } else {
                 log("failed to send queued signal request: request=\(request.messageName): \(error)", .warning,
-                    exported: "failed to send queued signal request: request=\(request.messageName): \(error.logCategory)")
+                    exported: "failed to send queued signal request: request=\(request.messageName): \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
             }
         }
     })
@@ -164,7 +167,8 @@ actor SignalClient: Loggable {
     private var _nextRequestId: UInt32 = 0
     private var _dataBlobCompleters: [UInt32: AsyncCompleter<Data>] = [:]
 
-    init(diagnostics: MediaLogSummary = MediaLogSummary(type: SignalClient.self)) {
+    init(scope: TelemetryScope? = nil, diagnostics: MediaLogSummary = MediaLogSummary(type: SignalClient.self)) {
+        self.scope = WeakScope(scope: scope)
         _diagnostics = diagnostics
         log()
         _state.onDidMutate = { [weak self] newState, oldState in
@@ -368,8 +372,12 @@ private extension SignalClient {
     // Send request or enqueue while reconnecting
     func _sendRequest(_ request: Livekit_SignalRequest) async throws {
         guard connectionState != .disconnected else {
-            log("connectionState is .disconnected", .error)
-            throw LiveKitError(.invalidState, message: "connectionState is .disconnected")
+            if case let .trickle(trickle) = request.message {
+                log("Failed to send iceCandidate: target=\(trickle.target.logName), connectionState is .disconnected", .error, toTelemetry: false)
+            } else {
+                log("connectionState is .disconnected", .error)
+            }
+            throw LiveKitError(reported: .invalidState, message: "connectionState is .disconnected")
         }
 
         await _requestQueue.processIfResumed(request, elseEnqueue: request.canBeQueued())
@@ -461,7 +469,7 @@ private extension SignalClient {
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     func _process(_ signalResponse: Livekit_SignalResponse, encoded: Data) async {
         guard connectionState != .disconnected else {
-            log("connectionState is .disconnected", .error)
+            log("connectionState is .disconnected", .error, toTelemetry: false)
             return
         }
 
@@ -945,7 +953,7 @@ private extension SignalClient {
         _pingTimeoutTimer.setTimerBlock { [weak self] in
             guard let self else { return }
             log("signal ping timed out; reconnecting", .error)
-            await cleanUp(withError: LiveKitError(.serverPingTimedOut))
+            await cleanUp(withError: LiveKitError(reported: .serverPingTimedOut))
         }
 
         // Arm without resetting a running countdown, else every ping pushes the deadline out and it never fires.

@@ -173,7 +173,7 @@ final class AsyncCompleter<T: Sendable>: @unchecked Sendable, Loggable {
     func resume(throwing error: Error) {
         // Only the kind: an error's text can carry a participant identity.
         let kind = (error as? LiveKitError).map { "\($0.type)" } ?? "\(type(of: error))"
-        log("completer failed: label=\(label) error=\(kind)", .error)
+        log("completer failed: label=\(label) error=\(error)", .error, exported: "completer failed: error=\(kind)", toTelemetry: !error.isExpectedLogEnd)
         resume(with: .failure(error))
     }
 

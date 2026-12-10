@@ -236,7 +236,7 @@ extension TrackPublication {
     func requireParticipant() async throws -> Participant {
         guard let participant else {
             log("Participant is nil", .error)
-            throw LiveKitError(.invalidState, message: "Participant is nil")
+            throw LiveKitError(reported: .invalidState, message: "Participant is nil")
         }
 
         return participant

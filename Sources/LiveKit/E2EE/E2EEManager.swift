@@ -369,11 +369,11 @@ extension E2EEManager {
 
     func handle(encryptedData: LKRTCEncryptedPacket, participantIdentity: String) throws -> Data {
         guard let cryptor = _state.dataCryptor else {
-            throw LiveKitError(.invalidState, message: "Cryptor is nil")
+            throw LiveKitError(reported: .invalidState, message: "Cryptor is nil")
         }
 
         guard let decryptedData = cryptor.decrypt(participantIdentity, encryptedPacket: encryptedData) else {
-            throw LiveKitError(.decryptionFailed, message: "Failed to decrypt data packet")
+            throw LiveKitError(reported: .decryptionFailed, message: "Failed to decrypt data packet")
         }
 
         return decryptedData

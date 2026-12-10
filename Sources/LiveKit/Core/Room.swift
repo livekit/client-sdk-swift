@@ -34,7 +34,7 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
     // MARK: - Metrics
 
-    let metricsManager = MetricsManager()
+    let metricsManager: MetricsManager
 
     // MARK: - Public
 
@@ -126,12 +126,12 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
     let activeParticipantCompleters = CompleterMapActor<Void>(label: "Participant active", defaultTimeout: .defaultParticipantActiveTimeout)
 
-    let signalClient = SignalClient()
+    let signalClient: SignalClient
 
     // MARK: - DataChannels
 
-    lazy var subscriberDataChannel = DataChannelPair(delegate: self)
-    lazy var publisherDataChannel = DataChannelPair(delegate: self, onBufferStatusChange: { [weak self] isLow, kind in
+    lazy var subscriberDataChannel = DataChannelPair(delegate: self, scope: telemetryScope)
+    lazy var publisherDataChannel = DataChannelPair(delegate: self, scope: telemetryScope, onBufferStatusChange: { [weak self] isLow, kind in
         self?.notify(bufferStatus: isLow, of: kind)
     })
 
@@ -335,6 +335,8 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
                                  stage: .idle(IdleDependencies(dataStreams: dataStreams))))
 
         telemetryScope = Telemetry.scope()
+        signalClient = SignalClient(scope: telemetryScope)
+        metricsManager = MetricsManager(scope: telemetryScope)
         super.init()
 
         dataStreams.attach(room: self)
@@ -451,7 +453,7 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
     {
         guard let providedUrl = URL(string: urlString), providedUrl.isValidForConnect else {
             log("URL parse failed", .error)
-            throw LiveKitError(.failedToParseUrl)
+            throw LiveKitError(reported: .failedToParseUrl)
         }
 
         log("Connecting to room...", .info)
@@ -826,7 +828,7 @@ extension Room {
 
         guard let participant else {
             // Another clean-up already removed it. The identity stays out of the log.
-            log("skipping participant disconnect: already removed", .error)
+            log("skipping participant disconnect: already removed", .error, toTelemetry: !_state.connectionState.isTearingDown)
             return
         }
 

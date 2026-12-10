@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+internal import LiveKitFFI
 internal import LiveKitWebRTC
 import Foundation
 
@@ -52,7 +53,11 @@ protocol DataChannelDelegate: AnyObject, Sendable {
 /// ## Concurrency model
 /// `@unchecked Sendable`. `_state` holds the dedup table and the E2EE manager behind a lock; the
 /// drains own everything else and synchronize themselves.
-class DataChannelPair: NSObject, @unchecked Sendable, Loggable {
+class DataChannelPair: NSObject, @unchecked Sendable, Loggable, TelemetryScoped {
+    private let scope: WeakScope
+    var telemetryScope: TelemetryScope? { scope.scope }
+    private let decryptFailures: MediaLogSummary
+
     // MARK: - Public
 
     let delegates = MulticastDelegate<DataChannelDelegate>(label: "DataChannelDelegate")
@@ -89,11 +94,16 @@ class DataChannelPair: NSObject, @unchecked Sendable, Loggable {
     /// `onBufferStatusChange` is wired only for a pair whose channels send — the publisher's. The
     /// subscriber's channels are receive-only, so its pair is constructed without reporting rather
     /// than filtered downstream.
-    init(delegate: DataChannelDelegate? = nil,
+    init(delegate: DataChannelDelegate? = nil, scope: TelemetryScope? = nil,
          lossyChannel: LKRTCDataChannel? = nil,
          reliableChannel: LKRTCDataChannel? = nil,
          onBufferStatusChange: (@Sendable (Bool, DataChannelKind) -> Void)? = nil)
     {
+        self.scope = WeakScope(scope: scope)
+        decryptFailures = MediaLogSummary(type: DataChannelPair.self, emit: { [weak scope] entry, body in
+            LKLog.export(body, entry.event.level, type: DataChannelPair.self, file: entry.file,
+                         function: entry.function, line: entry.line, scope: scope)
+        })
         super.init()
 
         if let delegate {
@@ -145,6 +155,7 @@ class DataChannelPair: NSObject, @unchecked Sendable, Loggable {
     }
 
     func reset(throwing error: Error? = nil) {
+        decryptFailures.flush()
         _state.mutate { $0.reliableReceivedState.removeAll() }
         lossy.reset(throwing: error)
         reliable.reset(throwing: error)
@@ -239,6 +250,7 @@ class DataChannelPair: NSObject, @unchecked Sendable, Loggable {
             let decryptedData = try e2eeManager.handle(encryptedData: encryptedPacket.toRTCEncryptedPacket(), participantIdentity: dataPacket.participantIdentity)
             let decryptedPayload = try Livekit_EncryptedPacketPayload(serializedBytes: decryptedData)
 
+            decryptFailures.flush()
             let decrypted = dataPacket.modifying { decryptedPayload.applyTo(&$0) }
 
             delegates.notify { [decrypted] in
@@ -246,10 +258,10 @@ class DataChannelPair: NSObject, @unchecked Sendable, Loggable {
             }
         } catch {
             // The delegate reports each failure too. The error can carry the cryptor's text.
-            log("failed to decrypt data packet; dropping it: \(error)", .error,
-                exported: "failed to decrypt data packet; dropping it: \(error.logCategory)")
+            log("failed to decrypt data packet; dropping it: \(error)", .error, toTelemetry: false)
+            decryptFailures.record(.packetDecryptionFailed, "failed to decrypt data packet; dropping it: \(error.logCategory)")
             delegates.notify {
-                $0.dataChannel(self, didFailToDecryptDataPacket: dataPacket, error: LiveKitError(.decryptionFailed, internalError: error))
+                $0.dataChannel(self, didFailToDecryptDataPacket: dataPacket, error: LiveKitError(reported: .decryptionFailed, internalError: error))
             }
         }
     }

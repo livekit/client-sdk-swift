@@ -41,7 +41,7 @@ extension Task where Success == Void, Failure == Never {
                 _ = try await operation()
             } catch {
                 DiscardingTask.log("discarded task failed: \(error)", .error,
-                                   exported: "discarded task failed: \(error.logCategory)", file: file, function: function, line: line)
+                                   exported: "discarded task failed: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd, file: file, function: function, line: line)
             }
         }
     }
@@ -67,7 +67,7 @@ extension Task where Success == Void, Failure == Never {
                 _ = try await operation()
             } catch {
                 DiscardingTask.log("discarded task failed: \(error)", .error,
-                                   exported: "discarded task failed: \(error.logCategory)", file: file, function: function, line: line)
+                                   exported: "discarded task failed: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd, file: file, function: function, line: line)
             }
         }
     }

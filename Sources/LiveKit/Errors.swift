@@ -188,6 +188,7 @@ public class LiveKitError: NSError, @unchecked Sendable, Loggable {
         super.init(domain: "io.livekit.swift-sdk",
                    code: type.rawValue,
                    userInfo: Self._userInfo(type: type, message: message, internalError: internalError))
+        logCreation()
     }
 
     /// Records the HTTP status alongside the error. Kept separate from the public initializer so
@@ -195,7 +196,7 @@ public class LiveKitError: NSError, @unchecked Sendable, Loggable {
     init(_ type: LiveKitErrorType,
          message: String? = nil,
          internalError: Error? = nil,
-         statusCode: Int)
+         statusCode: Int?, reported: Bool = false)
     {
         self.type = type
         self.message = message
@@ -205,6 +206,37 @@ public class LiveKitError: NSError, @unchecked Sendable, Loggable {
         super.init(domain: "io.livekit.swift-sdk",
                    code: type.rawValue,
                    userInfo: Self._userInfo(type: type, message: message, internalError: internalError))
+        if !reported { logCreation() }
+    }
+
+    /// The caller reports this failure with its own severity and Room context.
+    @nonobjc convenience init(reported type: LiveKitErrorType, message: String? = nil, internalError: Error? = nil) {
+        self.init(type, message: message, internalError: internalError, statusCode: nil, reported: true)
+    }
+
+    @TaskLocal private static var reportingCreation = false
+
+    /// Logs the new error to the app's logger at debug level, never to telemetry: an initializer
+    /// cannot tell whether the error will be thrown, logged where it is thrown, or dropped, nor
+    /// which Room it belongs to. Expected cancellation logs nothing, and a wrapped `LiveKitError`
+    /// is named by its type only, because its own creation logged its detail.
+    @nonobjc private func logCreation() {
+        guard !isCancellation, !Self.reportingCreation else { return }
+        // Construction can occur under an SDK or caller lock. Invoke arbitrary app code after
+        // leaving that stack. A logger that itself constructs an error must not feed back here.
+        DispatchQueue.global(qos: .utility).async { [self] in
+            Self.$reportingCreation.withValue(true) {
+                log("Created \(type)\(message.map { ": \($0)" } ?? "")\(Self.cause(internalError))", .debug)
+            }
+        }
+    }
+
+    @nonobjc private static func cause(_ error: Error?) -> String {
+        switch error {
+        case let error as LiveKitError: ", wrapping \(error.type)"
+        case let error?: ", caused by \(error)"
+        case nil: ""
+        }
     }
 
     @available(*, unavailable)
@@ -242,6 +274,13 @@ extension Error {
     var isCancellation: Bool {
         guard let error = self as? LiveKitError else { return self is CancellationError }
         return error.type == .cancelled || error.internalError?.isCancellation == true
+    }
+
+    /// An expected end of a task or an orderly peer WebSocket close.
+    var isExpectedLogEnd: Bool {
+        if isCancellation || (self as? URLError)?.code == .cancelled { return true }
+        if let close = self as? WebSocketClosedByPeer { return close.code == 1000 || close.code == 1001 }
+        return (self as? LiveKitError)?.internalError?.isExpectedLogEnd == true
     }
 
     /// Returns `true` for URLError, CFNetwork, and POSIX socket errors.

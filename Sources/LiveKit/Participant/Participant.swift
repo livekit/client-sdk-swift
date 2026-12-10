@@ -369,7 +369,7 @@ extension Participant {
     func requireRoom() throws -> Room {
         guard let room = _room else {
             log("Room is nil", .error)
-            throw LiveKitError(.invalidState, message: "Room is nil")
+            throw LiveKitError(reported: .invalidState, message: "Room is nil")
         }
 
         return room
@@ -378,7 +378,7 @@ extension Participant {
     func requireIdentity() throws -> Participant.Identity {
         guard let identity else {
             log("Identity is nil", .error)
-            throw LiveKitError(.invalidState, message: "Identity is nil")
+            throw LiveKitError(reported: .invalidState, message: "Identity is nil")
         }
 
         return identity
