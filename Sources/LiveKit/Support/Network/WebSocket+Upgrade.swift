@@ -29,7 +29,17 @@ struct WebSocketUpgradeFailure: Error, Sendable {
 }
 
 extension WebSocket {
-    static func makeParameters(url: URL, timeoutInterval: TimeInterval) -> NWParameters {
+    /// - Parameter clientIdentityURL: Called when the server asks for a client certificate, for the URL whose preferred
+    ///   identity answers it in place of `url`'s; nil answers with none.
+    static func makeParameters(url: URL, timeoutInterval: TimeInterval,
+                               clientIdentityURL: (@Sendable () -> URL?)? = nil) -> NWParameters
+    {
+        #if targetEnvironment(simulator)
+        if #available(iOS 26.0, *) {
+            // iOS 26 Simulator TLS crash workaround (#738): https://developer.apple.com/forums/thread/787365?answerId=842938022
+            nw_tls_create_options()
+        }
+        #endif
         let tcp = NWProtocolTCP.Options()
         tcp.connectionTimeout = Swift.max(1, Int(timeoutInterval.rounded(.up)))
         // URLSession turned Nagle off; signal messages are small.
@@ -40,8 +50,9 @@ extension WebSocket {
             sec_protocol_options_append_tls_ciphersuite_group(tls.securityProtocolOptions, .ats)
             sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "http/1.1")
             #if os(macOS)
-            sec_protocol_options_set_challenge_block(tls.securityProtocolOptions, { @Sendable [name = url.absoluteString] _, complete in
-                complete(SecIdentityCopyPreferred(name as CFString, nil, nil).flatMap(sec_identity_create))
+            sec_protocol_options_set_challenge_block(tls.securityProtocolOptions, { @Sendable _, complete in
+                guard let identityURL = clientIdentityURL == nil ? url : clientIdentityURL?() else { return complete(nil) }
+                complete(SecIdentityCopyPreferred(identityURL.absoluteString as CFString, nil, nil).flatMap(sec_identity_create))
             }, queue)
             #endif
         }
@@ -53,6 +64,12 @@ extension WebSocket {
         parameters.multipathServiceType = .handover
         #endif
         return parameters
+    }
+
+    /// Below iOS 16 and macOS 13 a cancelled connection keeps its state handler, and whatever that captures.
+    static func cancel(_ connection: NWConnection) {
+        connection.stateUpdateHandler = nil
+        connection.cancel()
     }
 
     /// The most the head of the upgrade response may take.
@@ -112,9 +129,10 @@ extension WebSocket {
     /// Reads the answer to the upgrade request, at most ``upgradeResponseLimit`` bytes for all the heads together, and
     /// resumes `opening` once ``upgradeOutcome(_:key:url:compressionOffers:)`` settles it.
     static func readUpgradeResponse(_ connection: NWConnection, url: URL, key: String,
-                                    options: (compressionOffers: [WebSocketCompression.Offer], triedRealms: Set<String>), into opening: AsyncCompleter<UpgradeResponse>, read: Data = Data())
+                                    options: (compressionOffers: [WebSocketCompression.Offer], triedRealms: Set<String>), into opening: AsyncCompleter<UpgradeResponse>,
+                                    read: Data = Data(), prepared: PreparedConnection? = nil)
     {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: upgradeResponseLimit - read.count) { content, _, isComplete, error in
+        let handle: ParkedRead.Completion = { content, isComplete, error in
             let read = read + (content ?? Data())
             switch upgradeOutcome(read, key: key, url: url, compressionOffers: options.compressionOffers) {
             case let .opened(rest):
@@ -129,10 +147,18 @@ extension WebSocket {
             case .incomplete:
                 if let error { return opening.resume(throwing: error) }
                 guard !isComplete, read.count < upgradeResponseLimit else {
+                    guard prepared == nil || !read.isEmpty else {
+                        return opening.resume(throwing: LiveKitError(.network, message: "WebSocket upgrade response: the prepared connection ended before any byte of it",
+                                                                     internalError: URLError(.networkConnectionLost)))
+                    }
                     return opening.resume(throwing: badUpgradeResponse("no whole head in \(read.count) bytes"))
                 }
                 readUpgradeResponse(connection, url: url, key: key, options: options, into: opening, read: read)
             }
+        }
+        if let prepared { return receive(prepared, handle) }
+        connection.receive(minimumIncompleteLength: 1, maximumLength: upgradeResponseLimit - read.count) { content, _, isComplete, error in
+            handle(content, isComplete, error)
         }
     }
 

@@ -49,12 +49,20 @@ extension Room {
 
     // MARK: - Public
 
-    // prepareConnection should be called as soon as the page is loaded, in order
-    // to speed up the connection attempt.
-    //
-    // With LiveKit Cloud, it will also determine the best edge data center for
-    // the current client to connect to if a token is provided.
+    /// Prepares a later ``connect(url:token:connectOptions:roomOptions:)`` to `url`, to shorten it. Call it as soon as
+    /// the URL is known, for example when the screen that connects appears.
+    ///
+    /// It opens the network connection that the signal connection of the next `connect` to the same server uses, if
+    /// that `connect` comes within 30 seconds. This part is best effort: when it fails, or nothing uses it in time,
+    /// `connect` opens its own connection and nothing is reported.
+    ///
+    /// With LiveKit Cloud and a `token`, it also finds the best region for this client, and prepares the connection to
+    /// that region.
+    ///
+    /// - Throws: ``LiveKitError`` when the room is not disconnected, `url` is not valid, the LiveKit Cloud region lookup
+    ///   fails, or the calling task is cancelled.
     public func prepareConnection(url providedUrlString: String, token: String? = nil) async throws {
+        guard !Task.isCancelled else { throw LiveKitError(.cancelled) }
         // Must be in disconnected state.
         guard _state.connectionState == .disconnected else {
             throw LiveKitError(.stateMismatch, message: "Cannot prepare connection when in state \(_state.connectionState)")
@@ -73,29 +81,24 @@ extension Room {
                 $0.preparedRegion = nil
             }
 
-            guard let regionManager = await regionManager(for: providedUrl) else {
-                Task {
-                    await HTTP.prewarmConnection(url: providedUrl)
-                    log("Prepared connection to \(providedUrl)")
-                }
+            let regionManager = await regionManager(for: providedUrl)
+            guard !Task.isCancelled else { throw LiveKitError(.cancelled) }
+            guard let regionManager else {
+                WebSocket.prepare(url: providedUrl.toSocketUrl())
                 return
             }
 
             // Nothing to prewarm if every region has already been tried; the connect path will
             // surface why.
-            if let bestRegion = try await regionManager.resolveBest(token: token) {
+            let bestRegion = try await regionManager.resolveBest(token: token)
+            guard !Task.isCancelled else { throw LiveKitError(.cancelled) }
+            if let bestRegion {
                 _state.mutate { $0.preparedRegion = bestRegion }
-                Task {
-                    await HTTP.prewarmConnection(url: bestRegion.url)
-                    log("Prepared connection to \(bestRegion.url)")
-                }
+                log("Preparing connection to region \(bestRegion.url)")
+                WebSocket.prepare(url: bestRegion.url.toSocketUrl())
             }
         } else {
-            // Not cloud or no token, just warm the provided URL
-            Task {
-                await HTTP.prewarmConnection(url: providedUrl)
-                log("Prepared connection to \(providedUrl)")
-            }
+            WebSocket.prepare(url: providedUrl.toSocketUrl())
         }
     }
 

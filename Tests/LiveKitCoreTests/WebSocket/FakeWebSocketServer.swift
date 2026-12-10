@@ -15,7 +15,6 @@
  */
 
 import CryptoKit
-import Darwin
 import Foundation
 @testable import LiveKit
 import Network
@@ -62,6 +61,11 @@ final class FakeWebSocketServer: Sendable {
         case upgradeOnly
         /// Read the TLS ClientHello record without completing the handshake.
         case tlsClientHello
+        /// Read the upgrade request, send `sending`, then drop the connection unanswered, with a reset if `reset`, or
+        /// keep it open if not `drops`.
+        case dropUpgrade(sending: Data = Data(), reset: Bool = false, drops: Bool = true)
+        /// Forward each connection, byte for byte, to `host` and `port`, over TLS if `tls`.
+        case forward(host: String, port: UInt16, tls: Bool)
     }
 
     let behavior: Behavior
@@ -92,10 +96,10 @@ final class FakeWebSocketServer: Sendable {
 
     private let listener: NWListener
     /// Network.framework delivers on a queue it is given; a shared one, as the transport under test uses.
-    private static var queue: DispatchQueue { .global(qos: .default) }
+    static var queue: DispatchQueue { .global(qos: .default) }
     private let ready = AsyncCompleter<UInt16>(label: "FakeWebSocketServer.ready", defaultTimeout: 5)
     // nil means cleanup has claimed the listener; late accepts must not outlive it.
-    private let activeConnections = StateSync<[NWConnection]?>([])
+    let activeConnections = StateSync<[NWConnection]?>([])
     var connections: [NWConnection] { activeConnections.copy() ?? [] }
 
     /// `port` is any free one unless a test needs a fixed one, such as a scheme's default. A fixed port is reused at once
@@ -104,6 +108,7 @@ final class FakeWebSocketServer: Sendable {
         self.behavior = behavior
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = port != .any
+        parameters.requiredInterfaceType = .loopback
         listener = try NWListener(using: parameters, on: port)
         listener.stateUpdateHandler = { [ready, listener] state in
             switch state {
@@ -123,6 +128,7 @@ final class FakeWebSocketServer: Sendable {
             guard started else { return connection.cancel() }
             accepted.resume(returning: ())
             if case .blackhole = behavior { return }
+            if case let .forward(host, port, tls) = behavior { return forward(connection, to: host, port: port, tls: tls) }
             if case .tlsClientHello = behavior { return readClientHello(connection, buffered: Data()) }
             readUpgrade(connection, buffered: Data())
         }
@@ -137,24 +143,6 @@ final class FakeWebSocketServer: Sendable {
 
     /// Starts reading the client's frames, answers its close frame, and reads on until the client drops TCP.
     func readOn() { connections.forEach { answerClose($0, buffered: Data()) } }
-
-    private func readClientHello(_ connection: NWConnection, buffered: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] content, _, _, error in
-            guard error == nil, let content, !content.isEmpty else {
-                clientHello.resume(throwing: error ?? LiveKitError(.network))
-                return
-            }
-            let record = buffered + content
-            if record.count >= 5 {
-                let length = Int(record[3]) << 8 | Int(record[4])
-                if record.count >= 5 + length {
-                    clientHello.resume(returning: Data(record.prefix(5 + length)))
-                    return
-                }
-            }
-            readClientHello(connection, buffered: record)
-        }
-    }
 
     private func readUpgrade(_ connection: NWConnection, buffered: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [self] content, _, _, error in
@@ -171,6 +159,11 @@ final class FakeWebSocketServer: Sendable {
                 let index = $0.count
                 $0.append((allLines.first ?? "", Array(lines)))
                 return index
+            }
+            if case let .dropUpgrade(bytes, reset, drops) = behavior {
+                return connection.send(content: bytes, completion: .contentProcessed { [self] _ in
+                    if drops { cancel(connection, force: reset) }
+                })
             }
             let key = lines
                 .first { $0.lowercased().hasPrefix("sec-websocket-key:") }
@@ -203,7 +196,7 @@ final class FakeWebSocketServer: Sendable {
             switch behavior {
             case .blackhole, .tlsClientHello, .reject, .upgradeResponse, .upgradeResponses, .upgradeOnly:
                 break
-            case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose:
+            case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose, .dropUpgrade, .forward:
                 answerClose(connection, buffered: Data())
             case .stalledReadThenClose:
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [served] _, _, _, _ in
@@ -287,7 +280,7 @@ final class FakeWebSocketServer: Sendable {
     private func goAway(_ connection: NWConnection) {
         switch behavior {
         case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose, .blackhole, .tlsClientHello, .reject,
-             .upgradeResponse, .upgradeResponses, .stalledReadThenClose, .upgradeOnly:
+             .upgradeResponse, .upgradeResponses, .stalledReadThenClose, .upgradeOnly, .dropUpgrade, .forward:
             break
         case let .frames(bytes, _):
             connection.send(content: bytes, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [self] _ in
@@ -329,13 +322,31 @@ final class FakeWebSocketServer: Sendable {
 }
 
 extension FakeWebSocketServer {
+    private func readClientHello(_ connection: NWConnection, buffered: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] content, _, _, error in
+            guard error == nil, let content, !content.isEmpty else {
+                clientHello.resume(throwing: error ?? LiveKitError(.network))
+                return
+            }
+            let record = buffered + content
+            if record.count >= 5 {
+                let length = Int(record[3]) << 8 | Int(record[4])
+                if record.count >= 5 + length {
+                    clientHello.resume(returning: Data(record.prefix(5 + length)))
+                    return
+                }
+            }
+            readClientHello(connection, buffered: record)
+        }
+    }
+
     /// Drops every connection and the listener; safe to call more than once.
     func cancel() {
         guard let pending = activeConnections.mutate({ connections in
             defer { connections = nil }
             return connections
         }) else { return }
-        pending.forEach { $0.cancel() }
+        pending.forEach(LiveKit.WebSocket.cancel)
         if listener.stateUpdateHandler != nil { listener.stateUpdateHandler = nil }
         if listener.newConnectionHandler != nil { listener.newConnectionHandler = nil }
         listener.cancel()
@@ -350,34 +361,6 @@ extension FakeWebSocketServer {
         }
         guard claimed else { return }
         if force { connection.forceCancel() } else { connection.cancel() }
-    }
-
-    static func unusedTCPPort() throws -> UInt16 {
-        let automaticStart = try #require(try ["first", "last", "hifirst", "hilast"].map { name in
-            var value: Int32 = 0
-            var size = MemoryLayout.size(ofValue: value)
-            try #require(sysctlbyname("net.inet.ip.portrange.\(name)", &value, &size, nil, 0) == 0)
-            return value
-        }.min())
-        try #require(automaticStart > 1024 && automaticStart <= UInt16.max)
-        let descriptor = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
-        try #require(descriptor >= 0)
-        defer { Darwin.close(descriptor) }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        for port in (UInt16(1024) ..< UInt16(automaticStart)).shuffled() {
-            address.sin_port = port.bigEndian
-            let bound = withUnsafePointer(to: &address) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                }
-            }
-            if bound == 0 { return port }
-            try #require(errno == EADDRINUSE)
-        }
-        return try #require(nil as UInt16?, "No unused destination outside automatic source-port ranges")
     }
 
     private func customResponse(index: Int, accept: String) -> Data? {

@@ -64,12 +64,6 @@ actor WebSocket: Loggable, AsyncSequence {
          closeWait: TimeInterval = WebSocket.closeWait, onEvent: EventHandler? = nil) async throws
     {
         guard !Task.isCancelled else { throw LiveKitError(.cancelled) }
-        #if targetEnvironment(simulator)
-        if #available(iOS 26.0, *) {
-            // iOS 26 Simulator TLS crash workaround (#738): https://developer.apple.com/forums/thread/787365?answerId=842938022
-            nw_tls_create_options()
-        }
-        #endif
 
         var requestURL = url
         var requestHeaders = headers
@@ -112,11 +106,12 @@ actor WebSocket: Loggable, AsyncSequence {
         let key = Self.upgradeKey()
         // Rejects a header with a line break before any socket opens.
         _ = try Self.upgradeRequest(url: url, key: key, headers: headers)
-        let connection = NWConnection(to: .url(url), using: Self.makeParameters(url: url, timeoutInterval: timeoutInterval))
+        let prepared = takePrepared(for: url)
+        let connection = prepared?.connection ?? NWConnection(to: .url(url), using: Self.makeParameters(url: url, timeoutInterval: timeoutInterval))
         let core = Core(connection: connection, closeWait: closing.wait, onEvent: closing.onEvent)
 
         let opening = AsyncCompleter<UpgradeResponse>(label: "WebSocket.open", defaultTimeout: timeoutInterval)
-        connection.stateUpdateHandler = { state in
+        let onState: @Sendable (NWConnection.State) -> Void = { state in
             switch state {
             case .ready:
                 do {
@@ -124,7 +119,7 @@ actor WebSocket: Loggable, AsyncSequence {
                     let request = try Self.upgradeRequest(url: url, key: key, headers: headers)
                     let compressionOffers = WebSocketCompression.offers(in: headers)
                     connection.send(content: request, completion: .contentProcessed { _ in })
-                    Self.readUpgradeResponse(connection, url: url, key: key, options: (compressionOffers, triedRealms), into: opening)
+                    Self.readUpgradeResponse(connection, url: url, key: key, options: (compressionOffers, triedRealms), into: opening, prepared: prepared)
                 } catch {
                     opening.resume(with: .failure(error))
                 }
@@ -136,16 +131,19 @@ actor WebSocket: Loggable, AsyncSequence {
                 break
             }
         }
-        connection.start(queue: Self.queue)
+        connection.stateUpdateHandler = onState
+        if prepared == nil { connection.start(queue: Self.queue) } else { Self.queue.async { onState(.ready) } }
         let response: UpgradeResponse
         do {
             response = try await opening.wait()
             try core.configure(response.compression)
         } catch let error as NWError {
             core.finish()
+            logFailure(prepared, error)
             throw LiveKitError(.network, internalError: Self.bridged(error))
         } catch {
             core.finish()
+            logFailure(prepared, error)
             throw error is LiveKitError ? error : LiveKitError.from(error: error) ?? LiveKitError(.unknown)
         }
         return Opened(connection: connection, core: core, rest: response.rest)
@@ -160,12 +158,6 @@ actor WebSocket: Loggable, AsyncSequence {
     /// a pending one too, ends at once with nil, and unread messages are dropped. Only the first call sends anything.
     nonisolated func close() {
         core.close()
-    }
-
-    /// Below iOS 16 and macOS 13 a cancelled connection keeps its state handler, and whatever that captures.
-    fileprivate static func cancel(_ connection: NWConnection) {
-        connection.stateUpdateHandler = nil
-        connection.cancel()
     }
 
     // MARK: - AsyncSequence
