@@ -112,6 +112,10 @@ private enum LogPrivacyProbe {
             // App handlers whose errors carry the app's own text.
             try await receiver.registerByteStreamHandler(for: "privacy.bytes") { _, _ in throw ProbeError(description: appText) }
             try await receiver.registerTextStreamHandler(for: "privacy.text") { _, _ in throw ProbeError(description: appText) }
+            let orderedTopic = "ordered-\(appText)"
+            try receiver.dataStreams.registerTextStreamHandler(for: orderedTopic, ordered: true) { _, _ in
+                throw ProbeError(description: "ordered handler failure")
+            }
             let transcriptions = TranscriptionStreamReceiver(room: receiver)
             // Both kept until the end: the handler holds the receiver weakly, and dropping the stream unregisters it.
             let messages = try await transcriptions.messages()
@@ -119,6 +123,8 @@ private enum LogPrivacyProbe {
 
             _ = try await sender.localParticipant.sendBytes(Data([1]), for: "privacy.bytes")
             _ = try await sender.localParticipant.sendText("x", for: "privacy.text")
+            _ = try await sender.localParticipant.sendText("x", for: orderedTopic)
+            try await logger.waitFor("stream=ordered_text topic=\(orderedTopic): ordered handler failure")
             _ = try await sender.localParticipant.sendText("x", options: StreamTextOptions(topic: "lk.transcription", attributes: [sentinel: sentinel, "lk.transcription_final": sentinel]))
             // A remote request with an id it chose and the other attributes missing, from an identity.
             await receiver.rpcServer.handleIncomingRequestStream(
@@ -153,7 +159,10 @@ private enum LogPrivacyProbe {
     private static func loggerFailures(_ logger: CapturingLogger, sentinel: String, control: String, appText: String) -> [String] {
         var failures: [String] = []
         // The app's own handler errors, each in full and at error, as before telemetry.
-        let handlerErrors = logger.lines.copy().filter { $0.message.contains(appText) }
+        let lines = logger.lines.copy()
+        let ordered = lines.filter { $0.message.contains("stream=ordered_text topic=ordered-\(appText)") }
+        if ordered.count != 1 || ordered.first?.level != .warning { failures.append("ordered handler lost its warning or topic") }
+        let handlerErrors = lines.filter { $0.message.contains(appText) && !$0.message.contains("stream=ordered_text") }
         if handlerErrors.count < 2 || !handlerErrors.allSatisfy({ $0.level == .error && $0.message.hasPrefix("stream handler threw") }) {
             failures.append("expected the byte and the text handler error at error: \(handlerErrors.map { "\($0.level) \($0.message)" })")
         }

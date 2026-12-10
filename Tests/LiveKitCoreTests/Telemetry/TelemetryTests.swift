@@ -302,6 +302,8 @@ struct TelemetryTests {
     /// subscribe to first media → quick and full reconnect → app data → disconnect → opt-out.
     @Test(.enabled(if: collectorAvailable, "no LK_TELEMETRY_ENDPOINT and no collector on 127.0.0.1:4319"))
     func aCallFromConnectToOptOut() async throws {
+        try AudioManager.shared.setManualRenderingMode(true)
+        try #require(AudioManager.shared.isManualRenderingMode)
         try await aNegativeRetryCountStillReconnects()
         try await aSubscribeTakenBackBeforeItAttachesIsNotLeftPending()
         try await aPublishDeliveredAfterTheUnsubscribeDoesNotReopenIt()

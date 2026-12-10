@@ -57,6 +57,8 @@ struct LogSinkProcessTests {
     init() throws {
         try #require(sharedLogger is OSLogger, "the app-log checks read the default logger")
         try TelemetryTests.requireCollecting()
+        try AudioManager.shared.setManualRenderingMode(true)
+        try #require(AudioManager.shared.isManualRenderingMode)
         Self.pointedAtCollector
     }
 
