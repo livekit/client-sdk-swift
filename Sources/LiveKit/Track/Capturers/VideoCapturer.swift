@@ -91,7 +91,7 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
         var isFresh = true
     }
 
-    private let idleRepeatTimer = AsyncTimer(interval: 1)
+    let idleRepeatTimer = AsyncTimer(interval: 1)
 
     /// Resends the last frame once per second while the source delivers none (a static screen), so a
     /// keyframe request from a new subscriber or after packet loss always has a frame to encode.
@@ -136,13 +136,7 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
         self.delegate = delegate
         _state = StateSync(State(processor: processor))
         super.init()
-
-        _state.onDidMutate = { [weak self] newState, oldState in
-            guard let self else { return }
-            if oldState.startStopCounter != newState.startStopCounter {
-                log("startStopCounter \(oldState.startStopCounter) -> \(newState.startStopCounter)")
-            }
-        }
+        idleRepeatTimer.setTimerBlock { [weak self] in self?.repeatLastFrameIfIdle() }
     }
 
     deinit {
@@ -158,12 +152,17 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
     @objc
     @discardableResult
     public func startCapture() async throws -> Bool {
-        let didStart = _state.mutate {
+        let (didStart, counter) = _state.mutate {
             // Counter was 0, so did start capturing with this call
             let didStart = $0.startStopCounter == 0
             $0.startStopCounter += 1
-            return didStart
+            // Under the lock, so a stop that ended the previous lifetime cannot cancel this one's timer.
+            if didStart, $0.repeatsLastFrameWhileIdle {
+                idleRepeatTimer.restart()
+            }
+            return (didStart, $0.startStopCounter)
         }
+        log("startStopCounter -> \(counter)")
 
         guard didStart else {
             // Already started
@@ -172,11 +171,6 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
 
         delegates.notify(label: { "capturer.didUpdate state: \(CapturerState.started)" }) {
             $0.capturer?(self, didUpdate: .started)
-        }
-
-        if _state.repeatsLastFrameWhileIdle {
-            idleRepeatTimer.setTimerBlock { [weak self] in self?.repeatLastFrameIfIdle() }
-            idleRepeatTimer.restart()
         }
 
         return true
@@ -189,32 +183,38 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
     @objc
     @discardableResult
     public func stopCapture() async throws -> Bool {
-        let summaries: (@Sendable () -> Void)? = _state.mutate {
+        await takeStop() == 0
+    }
+
+    /// One stop: the starts left counted, or nil if none was. At zero it logs and returns after the reset.
+    func takeStop() async -> Int? {
+        let (counter, summaries): (Int?, (@Sendable () -> Void)?) = _state.mutate {
             // Counter was already 0, so did NOT stop capturing with this call
             if $0.startStopCounter <= 0 {
-                return nil
+                return (nil, nil)
             }
             $0.startStopCounter -= 1
-            guard $0.startStopCounter <= 0 else { return nil }
+            guard $0.startStopCounter <= 0 else { return ($0.startStopCounter, nil) }
             $0.lastCapture = nil
-            return mediaLogs.detach()
+            // Under the lock, ordered against the next start: its timer and its frames come after.
+            idleRepeatTimer.cancel()
+            return (0, mediaLogs.detach())
         }
-
+        // nil: already stopped. Above zero: another start still counts.
         guard let summaries else {
-            // Already stopped
-            return false
+            if let counter { log("startStopCounter -> \(counter)") }
+            return counter
         }
 
         delegates.notify(label: { "capturer.didUpdate state: \(CapturerState.stopped)" }) {
             $0.capturer?(self, didUpdate: .stopped)
         }
 
-        idleRepeatTimer.cancel()
-
-        summaries()
         set(dimensions: nil)
+        log("startStopCounter -> 0")
+        summaries()
 
-        return true
+        return 0
     }
 
     @objc

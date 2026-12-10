@@ -63,9 +63,36 @@ public class ScreenCapturer: VideoCapturer, @unchecked Sendable {
         return stream
     }
 
+    /// Takes one stop for `stream` if it is still this capture's stream, and releases `stream` alone
+    /// once the count reaches zero. A stream released earlier that reports its end late leaves the
+    /// capture that replaced it running. Returns whether this end took a stop: its failure is this
+    /// capture's, also while another start keeps the count positive. A stop that already took the
+    /// last count owns a stream that ends during its teardown.
+    ///
+    /// Not the subclass's ``stopCapture()``: its teardown releases whichever stream is current once
+    /// its awaits return, by then possibly one that a new pick installed. ``MacOSScreenCapturer``
+    /// serializes this instead.
+    func stopCapture(endedStream stream: SCStream) async throws -> Bool {
+        // ponytail: unserialized, so a stop and a start between this check and the count's decrement
+        // can still take the new lifetime's count; serialize like MacOSScreenCapturer if that matters.
+        guard scStream === stream, let left = await takeStop() else { return false }
+        if left == 0 { await teardown(endedStream: stream) }
+        return true
+    }
+
+    /// Releases a stream whose end took the last stop, with what the subclass's stop also releases.
+    func teardown(endedStream stream: SCStream) async {
+        await teardownStream(stream)
+    }
+
     /// Stops and releases the active stream, if any.
     func teardownStream() async {
-        guard let stream = _screenCapturerState.read({ $0.scStream }) else { return }
+        await teardownStream(scStream)
+    }
+
+    /// Stops and releases `stream`. A stream that a later start installed meanwhile stays.
+    func teardownStream(_ stream: SCStream?) async {
+        guard let stream else { return }
 
         // A stream the user stopped from system UI is already gone, which `stopCapture()` reports
         // as an error. Releasing it is still the right outcome, so don't abort the teardown.
@@ -75,7 +102,7 @@ public class ScreenCapturer: VideoCapturer, @unchecked Sendable {
             try? stream.removeStreamOutput(self, type: .audio)
         }
 
-        _screenCapturerState.mutate { $0.scStream = nil }
+        _screenCapturerState.mutate { if $0.scStream === stream { $0.scStream = nil } }
     }
 
     // Common capture func
@@ -148,10 +175,19 @@ public class ScreenCapturer: VideoCapturer, @unchecked Sendable {
 
 @available(macOS 12.3, iOS 27.0, *)
 extension ScreenCapturer: SCStreamDelegate {
-    public func stream(_: SCStream, didStopWithError error: any Error) {
-        log("screen capture stream stopped; stopping capture: \(error)", (error as? SCStreamError)?.code == .userStopped ? .debug : .error)
+    public func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        // SCStream is not Sendable: the task only compares its identity.
+        nonisolated(unsafe) let stream = stream
         Task.discarding { [weak self] in
-            try await self?.stopCapture()
+            guard let self else { return }
+            // Ownership: an end that took a stop of the current stream is this capture's failure, even if
+            // another start keeps capture counted. A stream released earlier, or one ending under a stop
+            // that took the last count, is not.
+            let owned = try await stopCapture(endedStream: stream)
+            let level: LogLevel = owned && (error as? SCStreamError)?.code != .userStopped ? .error : .debug
+            // The system's text stays in the app's logger.
+            log("screen capture stream stopped; stopping capture: \(error)", level,
+                exported: "screen capture stream stopped; stopping capture: \(error.logCategory)")
         }
     }
 }

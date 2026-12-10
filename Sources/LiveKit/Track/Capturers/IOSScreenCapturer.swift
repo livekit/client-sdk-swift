@@ -44,7 +44,14 @@ public final class IOSScreenCapturer: ScreenCapturer, @unchecked Sendable {
     /// user may select system-wide content, including other apps.
     public let captureCurrentApplicationOnly: Bool
 
-    private let _isPresentingPicker = StateSync(false)
+    /// The start attempt that presented the picker, and the stream it installed: only that attempt,
+    /// or that stream's end, dismisses it. A late one leaves a newer pick alone.
+    private struct PickerClaim {
+        let attempt: UUID
+        var stream: SCStream?
+    }
+
+    private let _pickerClaim = StateSync<PickerClaim?>(nil)
 
     // `SCContentFilter` is not `Sendable`, so it is handed over through `StateSync` rather than
     // as the completer's value.
@@ -79,6 +86,8 @@ public final class IOSScreenCapturer: ScreenCapturer, @unchecked Sendable {
         // Already started
         guard didStart else { return false }
 
+        let attempt = UUID()
+
         // The completer caches its result, so clear it once this attempt is over rather than when
         // the next one starts — a cancellation can arrive before the picker is even presented.
         defer {
@@ -87,20 +96,21 @@ public final class IOSScreenCapturer: ScreenCapturer, @unchecked Sendable {
         }
 
         do {
-            try await presentPicker()
+            try await presentPicker(attempt)
             // Capture only begins once the user picks content; surfacing the wait here keeps a
             // cancelled picker from publishing an empty track.
             try await _pickerCompleter.wait()
             guard let filter = _pickedFilter.read({ $0 }) else {
                 throw LiveKitError(.invalidState, message: "Content picker resolved without a selection")
             }
-            try await startStream(with: filter)
+            try await startStream(with: filter, attempt)
             // Only one selection is honored; further picker updates would have nothing to resume.
-            await dismissPicker()
+            await dismissPicker { $0.attempt == attempt }
         } catch {
             // Unconditional: an overlapping `startCapture()` would leave the counter above zero, so
             // `stopCapture()` would decline to clean up after this attempt.
-            await releasePicker()
+            await dismissPicker { $0.attempt == attempt }
+            await teardownStream()
             // Rebalance the counter `super.startCapture()` incremented; report the original failure.
             _ = try? await super.stopCapture()
             throw error
@@ -109,7 +119,7 @@ public final class IOSScreenCapturer: ScreenCapturer, @unchecked Sendable {
         return true
     }
 
-    private func presentPicker() async throws {
+    private func presentPicker(_ attempt: UUID) async throws {
         try await MainActor.run {
             let picker = SCContentSharingPicker.shared
             guard picker.isAvailable else {
@@ -123,7 +133,7 @@ public final class IOSScreenCapturer: ScreenCapturer, @unchecked Sendable {
 
             picker.add(self)
             picker.isActive = true
-            _isPresentingPicker.mutate { $0 = true }
+            _pickerClaim.mutate { $0 = PickerClaim(attempt: attempt) }
 
             if captureCurrentApplicationOnly {
                 picker.presentForCurrentApplication()
@@ -133,11 +143,12 @@ public final class IOSScreenCapturer: ScreenCapturer, @unchecked Sendable {
         }
     }
 
-    private func dismissPicker() async {
+    private func dismissPicker(if owns: (PickerClaim) -> Bool) async {
         // Only the capturer that presented may deactivate, and only once.
-        let didPresent = _isPresentingPicker.mutate { didPresent -> Bool in
-            defer { didPresent = false }
-            return didPresent
+        let didPresent = _pickerClaim.mutate { claim -> Bool in
+            guard let current = claim, owns(current) else { return false }
+            claim = nil
+            return true
         }
         guard didPresent else { return }
 
@@ -148,7 +159,7 @@ public final class IOSScreenCapturer: ScreenCapturer, @unchecked Sendable {
         }
     }
 
-    private func startStream(with filter: SCContentFilter) async throws {
+    private func startStream(with filter: SCContentFilter, _ attempt: UUID) async throws {
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = options.appAudio
         let target = options.dimensions.toEncodeSafeDimensions()
@@ -156,6 +167,7 @@ public final class IOSScreenCapturer: ScreenCapturer, @unchecked Sendable {
         configuration.height = Int(target.height)
 
         let stream = try makeStream(filter: filter, configuration: configuration)
+        _pickerClaim.mutate { if $0?.attempt == attempt { $0?.stream = stream } }
         try await stream.startCapture()
     }
 
@@ -172,9 +184,16 @@ public final class IOSScreenCapturer: ScreenCapturer, @unchecked Sendable {
 
     /// Dismisses the picker and releases the stream, whatever stage this attempt reached.
     private func releasePicker() async {
-        await dismissPicker()
+        await dismissPicker { _ in true }
         // `makeStream` may already have registered outputs before a failure.
         await teardownStream()
+    }
+
+    /// As the app's final stop: the picker goes too, if the attempt that started `stream` still
+    /// holds it. A newer pick's claim stays.
+    override func teardown(endedStream stream: SCStream) async {
+        await dismissPicker { $0.stream === stream }
+        await super.teardown(endedStream: stream)
     }
 }
 

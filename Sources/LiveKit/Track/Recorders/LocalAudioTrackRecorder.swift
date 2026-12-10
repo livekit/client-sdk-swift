@@ -42,10 +42,14 @@ public final class LocalAudioTrackRecorder: NSObject, Sendable, AudioRenderer {
         state.continuation != nil
     }
 
-    private let mediaLogs = MediaLogSummary(type: LocalAudioTrackRecorder.self)
+    private let mediaLogs: MediaLogSummary
+    /// Serializes renderer registration, so the last one to run matches the last transition.
+    private let registration = NSLock()
     private let state = StateSync<State>(State())
     private struct State {
         var continuation: Stream.Continuation?
+        /// The current recording: a late end of an earlier one leaves its successor alone.
+        var recording: UInt64 = 0
     }
 
     /// Initialize the audio recorder with a local audio track.
@@ -60,6 +64,15 @@ public final class LocalAudioTrackRecorder: NSObject, Sendable, AudioRenderer {
         self.format = format
         self.sampleRate = sampleRate
         self.maxSize = maxSize
+        mediaLogs = MediaLogSummary(type: LocalAudioTrackRecorder.self)
+    }
+
+    init(track: LocalAudioTrack, format: AVAudioCommonFormat, sampleRate: Int, mediaLogs: MediaLogSummary) {
+        self.track = track
+        self.format = format
+        self.sampleRate = sampleRate
+        maxSize = 0
+        self.mediaLogs = mediaLogs
     }
 
     /// Starts capturing audio from the local track and returns a stream of audio data.
@@ -69,25 +82,49 @@ public final class LocalAudioTrackRecorder: NSObject, Sendable, AudioRenderer {
         stop()
 
         try await track.startCapture()
-        track.add(audioRenderer: self)
 
         let buffer: Stream.Continuation.BufferingPolicy = maxSize > 0 ? .bufferingNewest(maxSize) : .unbounded
-        let stream = Stream(bufferingPolicy: buffer) { continuation in
-            self.state.mutate {
-                $0.continuation = continuation
+        let (stream, continuation) = Stream.makeStream(bufferingPolicy: buffer)
+        // Added before the recording is visible, as before: a stop meanwhile finds nothing to end.
+        // Under the lock, so an earlier recording's late remove cannot follow this add.
+        let previous = registration.withLock {
+            track.add(audioRenderer: self)
+            return state.mutate { state in
+                state.recording += 1
+                state.continuation = continuation
+                // Also when the consumer ends the stream, not only stop().
+                continuation.onTermination = { [recording = state.recording] _ in self.ended(recording) }
+                // An earlier recording's repeats, should its end still be on the way.
+                return mediaLogs.detach()
             }
         }
-
-        state.continuation?.onTermination = { @Sendable (_: Stream.Continuation.Termination) in
-            self.track.remove(audioRenderer: self)
-            self.state.mutate {
-                $0.continuation = nil
-            }
-            // Also when the consumer ends the stream, not only stop().
-            self.mediaLogs.flush()
-        }
+        previous()
 
         return stream
+    }
+
+    /// The end of `recording`, from its stream's termination.
+    func ended(_ recording: UInt64) {
+        let summaries: (@Sendable () -> Void)? = state.mutate { state in
+            guard state.recording == recording else { return nil }
+            state.continuation = nil
+            return mediaLogs.detach()
+        }
+        guard let summaries else { return }
+        updateRegistration()
+        summaries()
+    }
+
+    /// Registers the renderer while recording, else removes it. It reads the state under the lock:
+    /// a start and a stop that overlap both end on the registration of whichever ran last.
+    private func updateRegistration() {
+        registration.lock()
+        defer { registration.unlock() }
+        if isRecording {
+            track.add(audioRenderer: self)
+        } else {
+            track.remove(audioRenderer: self)
+        }
     }
 
     /// Stops capturing audio from the local track.

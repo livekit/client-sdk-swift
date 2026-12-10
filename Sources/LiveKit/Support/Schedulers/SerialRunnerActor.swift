@@ -19,7 +19,9 @@ import Foundation
 actor SerialRunnerActor<Value: Sendable> {
     private var previousTask: Task<Value, Error>?
 
-    func run(block: sending @escaping () async throws -> Value) async throws -> Value {
+    /// - Parameter checkCancellationBeforeBlock: `false` runs `block` even for a caller cancelled
+    ///   while it waited; `block` still sees the cancellation.
+    func run(checkCancellationBeforeBlock: Bool = true, block: sending @escaping () async throws -> Value) async throws -> Value {
         let task = Task { [previousTask] in
             // Always wait for the previous task to maintain serial ordering
             if let previousTask {
@@ -28,7 +30,7 @@ actor SerialRunnerActor<Value: Sendable> {
             }
 
             // Check for cancellation before running the block
-            try Task.checkCancellation()
+            if checkCancellationBeforeBlock { try Task.checkCancellation() }
 
             // Run the new block
             return try await block()

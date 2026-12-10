@@ -24,6 +24,9 @@ import LiveKitFFI
 import class Network.NWConnection
 import OSLog
 import Testing
+#if canImport(ScreenCaptureKit)
+import ScreenCaptureKit
+#endif
 #if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
 #endif
@@ -471,6 +474,72 @@ struct LogSinkProcessTests {
         #expect(try !window.raw().contains("Failed to send iceCandidate"))
         await transport.close()
     }
+
+    #if os(macOS)
+
+    // MARK: - Screen capture
+
+    private final class Frames: NSObject, LKRTCVideoCapturerDelegate {
+        func capturer(_: LKRTCVideoCapturer, didCapture _: LKRTCVideoFrame) {}
+    }
+
+    private final class Source: MacOSScreenCaptureSource {}
+
+    /// The real delegate callback with a system error whose text is a canary, on two captures that
+    /// two balanced starts each keep counted. The first gets the end of a stream that a stop
+    /// released before a new one replaced it, then a failure of its current stream. The second's
+    /// current stream ends by the user's stop. A third capture's stream fails after the app's final
+    /// stop took the last count, before any teardown. Only the first capture's current stream failure
+    /// is an error, though it takes one stop of two and the stream stays for the other. The app's
+    /// logger keeps the system's text, the export gets the code.
+    @available(macOS 12.3, *)
+    @Test func aScreenStreamEndExportsOnlyItsCode() async throws {
+        let canary = Self.canary("scstream")
+        let window = Window()
+        let failing = MacOSScreenCapturer(delegate: Frames(), captureSource: Source(), options: ScreenShareCaptureOptions())
+        let userStopped = MacOSScreenCapturer(delegate: Frames(), captureSource: Source(), options: ScreenShareCaptureOptions())
+        let released = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil)
+        let current = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil)
+        let stoppedByUser = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil)
+        for (capturer, stream) in [(failing, current), (userStopped, stoppedByUser)] {
+            capturer._state.mutate { $0.startStopCounter = 2 }
+            capturer._screenCapturerState.mutate { $0.scStream = stream }
+        }
+
+        failing.stream(released, didStopWithError: SCStreamError(.internalError, userInfo: [NSLocalizedDescriptionKey: canary]))
+        failing.stream(current, didStopWithError: SCStreamError(.internalError, userInfo: [NSLocalizedDescriptionKey: canary]))
+        userStopped.stream(stoppedByUser, didStopWithError: SCStreamError(.userStopped, userInfo: [NSLocalizedDescriptionKey: canary]))
+        // The base capturer's stop releases nothing: its stream stays installed, as under a teardown.
+        let finalStopped = ScreenCapturer(delegate: Frames(), options: ScreenShareCaptureOptions())
+        let underStop = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil)
+        finalStopped._state.mutate { $0.startStopCounter = 1 }
+        finalStopped._screenCapturerState.mutate { $0.scStream = underStop }
+        #expect(try await finalStopped.stopCapture())
+        finalStopped.stream(underStop, didStopWithError: SCStreamError(.internalError, userInfo: [NSLocalizedDescriptionKey: canary]))
+        try await poll(timeout: 5, for: "each current stream's end took one stop") {
+            failing._state.startStopCounter == 1 && userStopped._state.startStopCounter == 1
+        }
+        #expect(failing.scStream === current && userStopped.scStream === stoppedByUser, "one stop of two released a stream")
+
+        let prefix = "screen capture stream stopped; stopping capture: "
+        // Waits out the window for a second line: the released stream's end, the user's stop and the end
+        // under the final stop may not report.
+        let app = try await window.app(prefix, count: 2)
+        #expect(app.map(\.level) == [.error], "\(app.map(\.message))")
+        #expect(app.first?.message.contains(canary) == true, "the app's logger keeps the system's text")
+        let logs = try await Self.records(window.exported([prefix]), prefix)
+        #expect(logs.map(\.severity) == [Self.error])
+        #expect(logs.allSatisfy { $0.body?.hasPrefix(prefix + "error_type=") == true && $0.body?.hasSuffix(" code=-3811") == true },
+                "\(logs.map(\.body))")
+        #expect(try !window.raw().contains(canary), "the system's text reached the export")
+
+        // The second stop of each pair releases its stream.
+        for capturer in [failing, userStopped] {
+            #expect(try await capturer.stopCapture())
+            #expect(capturer.captureState == .stopped && capturer.scStream == nil)
+        }
+    }
+    #endif
 
     // MARK: - Recorder
 

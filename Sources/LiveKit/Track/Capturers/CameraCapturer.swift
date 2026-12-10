@@ -102,14 +102,20 @@ public class CameraCapturer: VideoCapturer, @unchecked Sendable {
     // RTCCameraVideoCapturer used internally for now
     private let capturer: LKRTCCameraVideoCapturer
 
+    /// Runs one start or stop at a time, so a lifetime's counter change, camera start, device and
+    /// camera stop never interleave with another lifetime's. Frames never pass through it. A
+    /// cancelled caller still takes its turn, as an unserialized start or stop would.
+    private let lifecycle = SerialRunnerActor<Bool>()
+
     init(delegate: LKRTCVideoCapturerDelegate,
          options: CameraCaptureOptions,
-         processor: VideoProcessor? = nil)
+         processor: VideoProcessor? = nil,
+         native: (LKRTCVideoCapturerDelegate) -> LKRTCCameraVideoCapturer = { LKRTCCameraVideoCapturer(delegate: $0) })
     {
         _cameraCapturerState = StateSync(State(options: options))
         let adapter = VideoCapturerDelegateAdapter()
         self.adapter = adapter
-        capturer = LKRTCCameraVideoCapturer(delegate: adapter)
+        capturer = native(adapter)
         super.init(delegate: delegate, processor: processor)
         adapter.cameraCapturer = self
 
@@ -154,13 +160,32 @@ public class CameraCapturer: VideoCapturer, @unchecked Sendable {
         return try await restartCapture()
     }
 
-    // swiftlint:disable:next cyclomatic_complexity function_body_length
     override public func startCapture() async throws -> Bool {
-        let didStart = try await super.startCapture()
+        try await lifecycle.run(checkCancellationBeforeBlock: false) { try await self.startLifetime() }
+    }
 
+    override public func stopCapture() async throws -> Bool {
+        try await lifecycle.run(checkCancellationBeforeBlock: false) { try await self.stopLifetime() }
+    }
+
+    private func startLifetime() async throws -> Bool {
         // Already started
-        guard didStart else { return false }
+        guard try await super.startCapture() else { return false }
 
+        try await startCamera()
+        return true
+    }
+
+    private func stopLifetime() async throws -> Bool {
+        // Already stopped
+        guard try await super.stopCapture() else { return false }
+
+        await stopCamera()
+        return true
+    }
+
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    private func startCamera() async throws {
         let preferredPixelFormat = capturer.preferredOutputPixelFormat()
         log("CameraCapturer.preferredPixelFormat: \(preferredPixelFormat.toString())")
 
@@ -307,28 +332,18 @@ public class CameraCapturer: VideoCapturer, @unchecked Sendable {
                 $0.options = $0.options.copyWith(position: .value(device.position))
             }
         }
-
-        return true
     }
 
-    override public func stopCapture() async throws -> Bool {
-        let didStop = try await super.stopCapture()
-
-        // Already stopped
-        guard didStop else { return false }
-
+    private func stopCamera() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             capturer.stopCapture {
                 continuation.resume()
             }
         }
 
-        // Update internal vars
+        // After the native stop: a frame it delivered on the way down set dimensions again.
         set(dimensions: nil)
-        // Reset state
         _cameraCapturerState.mutate { $0 = State(options: $0.options) }
-
-        return true
     }
 }
 

@@ -34,12 +34,46 @@ public class MacOSScreenCapturer: ScreenCapturer, @unchecked Sendable {
         super.init(delegate: delegate, options: options)
     }
 
+    /// Runs one start or stop at a time, so a stop never finds a stream half installed and a
+    /// lifetime's stream is released only by that lifetime. Frames never pass through it. A
+    /// cancelled caller still takes its turn, as an unserialized start or stop would.
+    private let lifecycle = SerialRunnerActor<Bool>()
+
     override public func startCapture() async throws -> Bool {
-        let didStart = try await super.startCapture()
+        try await lifecycle.run(checkCancellationBeforeBlock: false) { try await self.startLifetime() }
+    }
 
+    override public func stopCapture() async throws -> Bool {
+        try await lifecycle.run(checkCancellationBeforeBlock: false) { try await self.stopLifetime() }
+    }
+
+    override func stopCapture(endedStream stream: SCStream) async throws -> Bool {
+        // SCStream is not Sendable: the runner only compares its identity.
+        nonisolated(unsafe) let stream = stream
+        return try await lifecycle.run(checkCancellationBeforeBlock: false) {
+            guard self.scStream === stream, let left = await self.takeStop() else { return false }
+            if left == 0 { await self.teardownStream() }
+            return true
+        }
+    }
+
+    private func startLifetime() async throws -> Bool {
         // Already started
-        guard didStart else { return false }
+        guard try await super.startCapture() else { return false }
 
+        try await startStream()
+        return true
+    }
+
+    private func stopLifetime() async throws -> Bool {
+        // Already stopped
+        guard try await super.stopCapture() else { return false }
+
+        await teardownStream()
+        return true
+    }
+
+    private func startStream() async throws {
         guard let captureSource else {
             log("captureSource is nil", .error)
             throw LiveKitError(.invalidState, message: "captureSource is nil")
@@ -85,19 +119,6 @@ public class MacOSScreenCapturer: ScreenCapturer, @unchecked Sendable {
 
         let stream = try makeStream(filter: filter, configuration: configuration)
         try await stream.startCapture()
-
-        return true
-    }
-
-    override public func stopCapture() async throws -> Bool {
-        let didStop = try await super.stopCapture()
-
-        // Already stopped
-        guard didStop else { return false }
-
-        await teardownStream()
-
-        return true
     }
 }
 
