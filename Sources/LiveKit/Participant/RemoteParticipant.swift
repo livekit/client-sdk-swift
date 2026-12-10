@@ -126,7 +126,7 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         let track: Track
 
         guard let publication = trackPublications[trackSid] as? RemoteTrackPublication else {
-            log("track publication not found; retrying: track_sid=\(trackSid)")
+            log("track publication not found; retrying: track_sid=\(trackSid)", .error)
             throw notifyDidFailToSubscribe(trackSid: trackSid, room: room,
                                            message: "Could not find published track with sid: \(trackSid)")
         }

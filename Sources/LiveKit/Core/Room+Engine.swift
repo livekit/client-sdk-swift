@@ -710,7 +710,7 @@ extension Room {
 extension Room {
     func requirePublisher() throws -> Transport {
         guard let publisher = _state.transport?.publisher else {
-            log("Publisher is nil")
+            log("Publisher is nil", .error)
             throw LiveKitError(.invalidState, message: "Publisher is nil")
         }
 

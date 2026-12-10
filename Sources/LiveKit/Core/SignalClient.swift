@@ -91,7 +91,10 @@ actor SignalClient: Loggable {
 
         let webSocket = await socketForQueuedSend
         do {
-            guard let webSocket else { throw LiveKitError(.invalidState, message: "WebSocket is nil") }
+            guard let webSocket else {
+                log("WebSocket is nil", .error)
+                throw LiveKitError(.invalidState, message: "WebSocket is nil")
+            }
             try await webSocket.send(data: data)
         } catch {
             // A socket error can name the server's URL.
@@ -365,7 +368,7 @@ private extension SignalClient {
     // Send request or enqueue while reconnecting
     func _sendRequest(_ request: Livekit_SignalRequest) async throws {
         guard connectionState != .disconnected else {
-            log("connectionState is .disconnected")
+            log("connectionState is .disconnected", .error)
             throw LiveKitError(.invalidState, message: "connectionState is .disconnected")
         }
 
@@ -941,7 +944,7 @@ private extension SignalClient {
         _pingTimeoutTimer.setTimerInterval(TimeInterval(jr.pingTimeout))
         _pingTimeoutTimer.setTimerBlock { [weak self] in
             guard let self else { return }
-            log("signal ping timed out; reconnecting", .warning)
+            log("signal ping timed out; reconnecting", .error)
             await cleanUp(withError: LiveKitError(.serverPingTimedOut))
         }
 
