@@ -158,6 +158,9 @@ public class LiveKitError: NSError, @unchecked Sendable, Loggable {
         [internalError].compactMap(\.self)
     }
 
+    /// The emitting guard already described this failure at its operational severity.
+    @nonobjc let reported: Bool
+
     private static func _userInfo(type: LiveKitErrorType,
                                   message: String?,
                                   internalError: Error?) -> [String: Any]
@@ -184,6 +187,7 @@ public class LiveKitError: NSError, @unchecked Sendable, Loggable {
         self.message = message
         self.internalError = internalError
         statusCode = nil
+        reported = false
 
         super.init(domain: "io.livekit.swift-sdk",
                    code: type.rawValue,
@@ -202,6 +206,7 @@ public class LiveKitError: NSError, @unchecked Sendable, Loggable {
         self.message = message
         self.internalError = internalError
         self.statusCode = statusCode
+        self.reported = reported
 
         super.init(domain: "io.livekit.swift-sdk",
                    code: type.rawValue,

@@ -60,11 +60,7 @@ extension Room: TransportDelegate {
            transport.isPrimary || (_state.hasPublished && transport.target == .publisher), pcState.isDisconnected
         {
             Task {
-                do {
-                    try await startReconnect(reason: .peerConnection(singlePC: transport.singlePCMode, target: transport.target))
-                } catch {
-                    log("Failed calling startReconnect, error: \(error)", .error, exported: "Failed calling startReconnect: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
-                }
+                try? await startReconnect(reason: .peerConnection(singlePC: transport.singlePCMode, target: transport.target), alreadyReconnectingLevel: .error)
             }
         }
     }
@@ -76,7 +72,7 @@ extension Room: TransportDelegate {
                 try await signalClient.sendCandidate(candidate: iceCandidate, target: transport.target)
             } catch {
                 // The disconnected signal guard already reported this candidate.
-                if (error as? LiveKitError)?.type == .invalidState { return }
+                if (error as? LiveKitError)?.reported == true { return }
                 log("Failed to send iceCandidate: target=\(transport.target.logName), error: \(error)", .error,
                     exported: "Failed to send iceCandidate: target=\(transport.target.logName) \(error.logCategory)",
                     toTelemetry: !error.isExpectedLogEnd)

@@ -194,9 +194,8 @@ struct LogSinkProcessTests {
 
     // MARK: - Reconnect
 
-    /// A reconnect request refused at admission: the refusal at its source, and each callback's
-    /// catch at error, in the app's logger and in the Room's trace.
-    @Test func refusedReconnectsLogAtTheSourceAndTheCatch() async throws {
+    /// Each refused callback keeps its historical error and records the admission reason once.
+    @Test func refusedReconnectsLogOncePerCallback() async throws {
         try await TestEnvironment.withRoom { room in
             let window = Window()
             let trace = try #require(room.telemetryScope?.traceId())
@@ -206,21 +205,15 @@ struct LogSinkProcessTests {
             let mode = try #require(room._state.transport)
             let primary = try #require([mode.publisher, mode.subscriber].first { $0.isPrimary })
             room.transport(primary, didUpdateState: .disconnected)
-            let caughtInApp = try await window.app("Failed calling startReconnect", count: 2)
+            let refusal = "[Connect] Reconnect already in progress"
+            let app = try await window.app(refusal, count: 2)
             room._state.mutate { $0.isReconnectingWithMode = nil }
+            #expect(app.map(\.level) == [.error, .error])
+            #expect(try await window.app("Failed calling startReconnect", count: 0).isEmpty)
 
-            // OSLogger writes a warning as a notice.
-            #expect(try await window.app("[Connect] Reconnect already in progress", count: 2).map(\.level) == [.notice, .notice])
-            #expect(caughtInApp.map(\.level) == [.error, .error])
-            #expect(caughtInApp.allSatisfy { $0.message.hasPrefix("Room.") })
-
-            let logs = try await window.exported(["Failed calling startReconnect"], count: 2)
-                .filter { $0.traceId == trace }
-            #expect(Self.records(logs, "[Connect] Reconnect already in progress").map(\.severity) == [Self.warn, Self.warn])
-            let caught = Self.records(logs, "Failed calling startReconnect")
-            #expect(caught.map(\.severity) == [Self.error, Self.error])
-            #expect(caught.allSatisfy { $0.attributes["lk.log.logger"] == "Room" && $0.attributes["lk.log.source"] == "sdk" })
-            #expect(Set(caught.compactMap { $0.attributes["code.function.name"] }).count == 2, "one from each callback")
+            let logs = try await window.exported([refusal], count: 2).filter { $0.traceId == trace }
+            #expect(Self.records(logs, refusal).map(\.severity) == [Self.error, Self.error])
+            #expect(Self.records(logs, "Failed calling startReconnect").isEmpty)
         }
     }
 
@@ -259,6 +252,32 @@ struct LogSinkProcessTests {
             #expect(terminal.isEmpty)
 
             #expect(try !window.raw().contains(host), "the host reached the export")
+        }
+    }
+
+    /// Disconnect during a live retry. Its diagnostic remains in the app at the historical level.
+    @Test func disconnectDuringReconnectKeepsTheAttemptErrorLocal() async throws {
+        let stalled = try FakeWebSocketServer(.upgradeOnly)
+        defer { stalled.cancel() }
+        let url = try await stalled.url()
+        try await TestEnvironment.withRoom { room in
+            let window = Window()
+            let trace = try #require(room.telemetryScope?.traceId())
+            room._state.mutate {
+                $0.connectedUrl = url
+                $0.connectOptions = ConnectOptions(reconnectAttempts: 2)
+            }
+            let retry = Task { try await room.startReconnect(reason: .debug) }
+            try await poll(timeout: 5, for: "the reconnect socket") { !stalled.connections.isEmpty }
+            await room.disconnect()
+            try await retry.value
+            #expect(try await window.app("reconnect attempt failed:").map(\.level) == [.error])
+            let marker = Self.canary("cancelled-reconnect-control")
+            room.log(marker, .warning)
+            let logs = try await window.exported([marker])
+            #expect(Self.records(logs, marker).map(\.traceId) == [trace])
+            #expect(Self.records(logs, "reconnect attempt failed:").isEmpty)
+            #expect(Self.records(logs, "failed to reconnect; disconnecting").isEmpty)
         }
     }
 

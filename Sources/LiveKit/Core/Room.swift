@@ -861,11 +861,7 @@ extension Room: ConnectivityListenerDelegate {
         guard shouldResume(onConnectivity: hasConnectivity) else { return }
 
         Task {
-            do {
-                try await startReconnect(reason: .networkSwitch)
-            } catch {
-                log("Failed calling startReconnect, error: \(error)")
-            }
+            try? await startReconnect(reason: .networkSwitch)
         }
     }
 

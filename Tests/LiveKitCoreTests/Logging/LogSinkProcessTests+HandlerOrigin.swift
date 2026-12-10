@@ -63,8 +63,10 @@ extension LogSinkProcessTests {
             // The held gates still have no errors. An ordinary failure belongs to this Room.
             current.handleByteStreamOpened(Reader(noHandle: .init()), identity: "sender")
             let prefix = "stream handler threw: stream=byte error_type=HandlerFailure"
+            #expect(try await window.app("stream handler threw: stream=byte").map(\.level) == [.error])
             let currentLogs = try await window.exported([prefix]).filter { $0.body == prefix }
             #expect(currentLogs.map(\.traceId) == [trace])
+            withExtendedLifetime(current) {}
             let stale = Window()
             let sid = room.sid
             room._state.mutate { $0.sid = Room.Sid(from: "RM_reused") }

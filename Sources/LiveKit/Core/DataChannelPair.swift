@@ -247,7 +247,9 @@ class DataChannelPair: NSObject, @unchecked Sendable, Loggable, TelemetryScoped 
         let encryptionType = encryptedPacket.encryptionType.toLKType()
 
         do {
-            let decryptedData = try e2eeManager.handle(encryptedData: encryptedPacket.toRTCEncryptedPacket(), participantIdentity: dataPacket.participantIdentity)
+            let decryptedData = try e2eeManager.handle(encryptedData: encryptedPacket.toRTCEncryptedPacket(), participantIdentity: dataPacket.participantIdentity) {
+                LiveKitError(reported: $0, message: $1)
+            }
             let decryptedPayload = try Livekit_EncryptedPacketPayload(serializedBytes: decryptedData)
 
             decryptFailures.flush()

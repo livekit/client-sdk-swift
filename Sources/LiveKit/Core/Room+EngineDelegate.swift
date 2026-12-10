@@ -184,6 +184,7 @@ extension Room {
         do {
             try await task.value
         } catch {
+            guard (error as? LiveKitError)?.reported != true else { return }
             log("addSubscribedMediaTrack failed, error: \(error)", .error, exported: "addSubscribedMediaTrack failed: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
         }
     }

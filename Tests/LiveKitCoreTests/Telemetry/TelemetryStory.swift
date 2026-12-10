@@ -340,6 +340,8 @@ extension TelemetryTests {
         var otlp = try OTLPFile(url: collectorOutput, since: start)
         for _ in 0 ..< 30 where !complete(otlp) {
             try await Task.sleep(nanoseconds: 500_000_000)
+            // Detached callbacks may have submitted their record after the first flush.
+            await telemetryFlush()
             otlp = try OTLPFile(url: collectorOutput, since: start)
         }
         return otlp

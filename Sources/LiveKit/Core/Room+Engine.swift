@@ -427,7 +427,7 @@ extension Room {
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
-    func startReconnect(reason: ReconnectTrigger, nextReconnectMode: ReconnectMode? = nil) async throws {
+    func startReconnect(reason: ReconnectTrigger, nextReconnectMode: ReconnectMode? = nil, alreadyReconnectingLevel: LogLevel = .warning) async throws {
         log("[Connect] Starting, reason: \(reason)")
 
         guard case .connected = _state.connectionState else {
@@ -449,7 +449,7 @@ extension Room {
             } else if $0.transport == nil {
                 rejection = ("[Connect] Transport is nil", .error)
             } else if $0.isReconnectingWithMode != nil {
-                rejection = ("[Connect] Reconnect already in progress...", .warning)
+                rejection = ("[Connect] Reconnect already in progress...", alreadyReconnectingLevel)
             }
             guard rejection == nil else { return }
 
