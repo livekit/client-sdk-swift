@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+internal import LiveKitFFI
 internal import LiveKitWebRTC
 import Foundation
 
@@ -35,7 +36,7 @@ public class TrackStatistics: NSObject, @unchecked Sendable, Loggable {
     public let remoteInboundRtpStream: [RemoteInboundRtpStreamStatistics]
     public let remoteOutboundRtpStream: [RemoteOutboundRtpStreamStatistics]
 
-    init(from stats: [LKRTCStatistics], prevStatistics: TrackStatistics?) {
+    init(from stats: [LKRTCStatistics], prevStatistics: TrackStatistics?, scope: TelemetryScope? = nil) {
         let stats = stats.map { $0.toLKType(prevStatistics: prevStatistics) }.compactMap(\.self)
 
         codec = stats.compactMap { $0 as? CodecStatistics }
@@ -59,15 +60,15 @@ public class TrackStatistics: NSObject, @unchecked Sendable, Loggable {
         super.init()
 
         if transportStatistics.count > 1 {
-            log("More than 1 TransportStatistics exists", .warning)
+            Self.log("More than 1 TransportStatistics exists", .warning, scope: scope)
         }
 
         if localIceCandidates.count > 1 {
-            log("More than 1 LocalIceCandidateStatistics exists", .warning)
+            Self.log("More than 1 LocalIceCandidateStatistics exists", .warning, scope: scope)
         }
 
         if remoteIceCandidates.count > 1 {
-            log("More than 1 RemoteIceCandidateStatistics exists", .warning)
+            Self.log("More than 1 RemoteIceCandidateStatistics exists", .warning, scope: scope)
         }
     }
 }

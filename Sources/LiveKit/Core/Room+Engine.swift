@@ -504,7 +504,7 @@ extension Room {
                 log("[Connect] Subscriber transport connected")
             } catch {
                 log("[Connect] Subscriber transport failed to connect, error: \(error)", .error,
-                    exported: "[Connect] Subscriber transport failed to connect: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
+                    exported: "[Connect] Subscriber transport failed to connect: \(error.logCategory)", toTelemetry: !Task.isCancelled && !error.isExpectedLogEnd)
                 throw error
             }
             try Task.checkCancellation()
@@ -523,7 +523,7 @@ extension Room {
                     log("[Connect] Publisher transport connected")
                 } catch {
                     log("[Connect] Publisher transport failed to connect, error: \(error)", .error,
-                        exported: "[Connect] Publisher transport failed to connect: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
+                        exported: "[Connect] Publisher transport failed to connect: \(error.logCategory)", toTelemetry: !Task.isCancelled && !error.isExpectedLogEnd)
                     throw error
                 }
             }
@@ -616,7 +616,7 @@ extension Room {
                     } catch {
                         // A connect error can quote the server's response body: telemetry gets its category.
                         self.log("reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error)", .error,
-                                 exported: "reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
+                                 exported: "reconnect attempt failed: attempt=\(currentAttempt) mode=\(mode): \(error.logCategory)", toTelemetry: !Task.isCancelled && !error.isExpectedLogEnd)
                         // Re-throw
                         throw error
                     }
@@ -644,8 +644,6 @@ extension Room {
                 }
             } catch {
                 // A disconnect cancels the retry task, not this one: classify by the error.
-                log("failed to reconnect; disconnecting: \(error)", error.isCancellation ? .debug : .error,
-                    exported: "failed to reconnect; disconnecting: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
                 if Task.isCancelled { reconnectSpan?.cancel() } else { reconnectSpan?.end(with: error) }
 
                 // Only clean up if the reconnect task wasn't cancelled — when cancelled,

@@ -316,8 +316,9 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScope
             return
         }
         let participantIdentity = Participant.Identity(from: identity)
-        Task.detached { [weak self] in
-            do { try await handler(reader, participantIdentity) } catch { DataStreams.logHandlerError(error, stream: "byte", .error, scope: self?.telemetryScope) }
+        let origin = HandlerOrigin(self)
+        Task.detached {
+            do { try await handler(reader, participantIdentity) } catch { origin.log(error, stream: "byte", .error) }
         }
     }
 
@@ -331,9 +332,10 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScope
         let handler = entry.handler
         let participantIdentity = Participant.Identity(from: identity)
         let topic = info.topic
+        let origin = HandlerOrigin(self)
         guard entry.isOrdered else {
-            Task.detached { [weak self] in
-                do { try await handler(reader, participantIdentity) } catch { DataStreams.logHandlerError(error, stream: "text", .error, scope: self?.telemetryScope) }
+            Task.detached {
+                do { try await handler(reader, participantIdentity) } catch { origin.log(error, stream: "text", .error) }
             }
             return
         }
@@ -352,7 +354,7 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScope
                 do {
                     try await handler(reader, participantIdentity)
                 } catch {
-                    DataStreams.logHandlerError(error, stream: "ordered_text", .warning, scope: self?.telemetryScope)
+                    origin.log(error, stream: "ordered_text", .warning, topic: topic)
                 }
                 self?.handlerCompleted(topic: topic, streamID: streamID, token: token)
             }
@@ -386,11 +388,43 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable, TelemetryScope
         log("no handler for incoming stream; dropping it")
     }
 
-    /// A handler's error is the app's: its logger gets it, telemetry only its type. A stream's ID
-    /// and its topic are sender text: neither is logged. Static: the handler can outlive this object.
-    private static func logHandlerError(_ error: Error, stream: String, _ level: LogLevel, scope: TelemetryScope?) {
-        log("stream handler threw: stream=\(stream): \(error)", level,
-            exported: "stream handler threw: stream=\(stream) error_type=\(type(of: error))", toTelemetry: !error.isExpectedLogEnd, scope: scope)
+    /// The connection and Room identity at stream-open time. The app handler can outlive either.
+    private struct HandlerOrigin: Sendable {
+        weak var owner: DataStreams?
+        weak var connection: ConnectionDependencies?
+        let hadConnection: Bool
+        let sid: Room.Sid?
+        let roomName: String?
+
+        init(_ owner: DataStreams) {
+            self.owner = owner
+            let session = owner.room?._state.read { ($0.sid, $0.stage.connection, $0.name) }
+            sid = session?.0
+            roomName = session?.2
+            connection = session?.1
+            hadConnection = session?.1 != nil
+        }
+
+        func log(_ error: Error, stream: String, _ level: LogLevel, topic: String? = nil,
+                 file: StaticString = #fileID, function: StaticString = #function, line: UInt = #line)
+        {
+            DataStreams.log("stream handler threw: stream=\(stream)\(topic.map { " topic=\($0)" } ?? ""): \(error)", level,
+                            toTelemetry: false, file: file, function: function, line: line)
+            guard !error.isExpectedLogEnd else { return }
+            let body = "stream handler threw: stream=\(stream) error_type=\(type(of: error))"
+            func export(_ scope: TelemetryScope?) {
+                LKLog.export(body, level, type: DataStreams.self, file: file, function: function, line: line, scope: scope)
+            }
+            // setRoom runs under this same lock. Only submit the preformatted record here;
+            // the app logger and the error's description can call arbitrary code.
+            if let room = owner?.room, let scope = room.telemetryScope, room._state.read({ state in
+                guard state.sid == sid, state.name == roomName, state.stage.connection === connection,
+                      !hadConnection || connection != nil else { return false }
+                export(scope)
+                return true
+            }) { return }
+            export(nil)
+        }
     }
 
     /// Runs `call` on the connection's outgoing manager. A cancel ends the wait at once, since the

@@ -57,6 +57,9 @@ private enum ErrorLogProbe {
                  file _: StaticString, type: Any.Type, function _: StaticString, line _: UInt, metaData _: ScopedMetadataContainer)
         {
             let line = Line(type: String(describing: type), level: level, text: message().description)
+            if line.text.hasPrefix("Created Invalid parameter: A-") {
+                _ = LiveKitError(.unknown, message: "nested logger construction")
+            }
             lines.mutate { $0.append(line) }
         }
 
@@ -156,6 +159,7 @@ private enum ErrorLogProbe {
             !telemetry || otlp.logs.contains { $0.body == joinText && $0.traceId == trace }
         }
         let join = otlp.logs.filter { $0.body == joinText && (trace == nil || $0.traceId == trace) }
+        try expect(!logger.since(0).contains { $0.text.contains("nested logger construction") }, "recursive initializer breadcrumb")
         let fromInit = otlp.logs.filter { $0.attributes["lk.log.logger"] == "LiveKitError" }
         try expect(fromInit.isEmpty, "the initializer exported: \(fromInit.map(\.body))")
         try expect(join.map(\.severity) == (telemetry ? [17] : []), "exported JOIN records: \(join.map { ($0.severity, $0.traceId) })")
@@ -211,6 +215,7 @@ private enum ErrorLogProbe {
             mark = logger.lines.copy().count
         }
         mine = logger.since(mark)
+        try expect(logger.since(0).contains { $0.level == .debug && $0.text.hasPrefix("Created Network error: Closed by the peer (1000)") }, "expected an orderly peer close during reconnect/disconnect")
         found.append("summary disconnect LiveKitError lines=\(mine.count) \(mine.map(\.text))")
         // A connect that succeeds builds no error for a transport coming up or a valid participant update.
         try expect(!logger.since(0).contains { $0.text.contains(joinText) }, "delayed duplicate JOIN")
@@ -228,6 +233,8 @@ private enum ErrorLogProbe {
             try await Room().connect(url: "ws://127.0.0.1:1", token: "closed-port")
             throw Failure(description: "the connect to a closed port succeeded")
         } catch is LiveKitError {}
+        let failedStart = mark
+        try await poll(for: "failed connect diagnostic") { !logger.since(failedStart).isEmpty }
         mine = logger.since(mark)
         try expect(!mine.isEmpty && mine.allSatisfy { $0.level == .debug }, "failed connect: \(mine)")
         summary.append("summary failed-connect LiveKitError lines=\(mine.count) \(mine.map(\.text))")

@@ -41,7 +41,7 @@ extension Room: SignalClientDelegate {
                 do {
                     try await startReconnect(reason: .websocket)
                 } catch {
-                    log("Failed calling startReconnect, error: \(error)", .error)
+                    log("Failed calling startReconnect, error: \(error)", .error, exported: "Failed calling startReconnect: \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
                 }
             }
         }

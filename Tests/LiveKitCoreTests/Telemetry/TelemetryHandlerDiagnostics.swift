@@ -77,7 +77,7 @@ extension TelemetryTests {
             ("stream handler threw: stream=ordered_text error_type=HandlerError", 13, "DataStreams", "DataStreams.swift"),
             ("stream handler threw: stream=text error_type=HandlerError", 17, "DataStreams", "DataStreams.swift"),
             ("stream handler threw: stream=byte error_type=HandlerError", 17, "DataStreams", "DataStreams.swift"),
-            ("failed to send queued signal request: request=updateMetadata: error_type=LiveKitError.", 13, "SignalClient", "SignalClient.swift"),
+            ("failed to send queued signal request: request=updateMetadata: error_type=LiveKitError.", 17, "SignalClient", "SignalClient.swift"),
         ] {
             let records = logs.filter { $0.body?.hasPrefix(body) == true }
             #expect(records.count == 1, "\(body): \(records)")

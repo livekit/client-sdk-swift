@@ -231,7 +231,7 @@ struct LogSinkProcessTests {
         #expect(try await window.app("[Connect] Must be called with connected state").map(\.level) == [.error])
     }
 
-    /// Two attempts that fail: each is an error, as before telemetry, and the cycle ends in one more.
+    /// Each failed attempt produces one error, including the last attempt.
     /// Telemetry gets the error's category: a connect error can name the host.
     @Test func failedReconnectAttemptsAreErrors() async throws {
         try await TestEnvironment.withRoom { room in
@@ -248,18 +248,16 @@ struct LogSinkProcessTests {
 
             #expect(try await window.app("reconnect attempt failed: attempt=1").map(\.level) == [.error])
             #expect(try await window.app("reconnect attempt failed: attempt=2").map(\.level) == [.error])
-            let failed = try await window.app("failed to reconnect; disconnecting")
-            #expect(failed.map(\.level) == [.error])
-            #expect(failed.allSatisfy { !$0.message.contains("error_type=") }, "the app's logger keeps the error itself")
+            #expect(try await window.app("failed to reconnect; disconnecting", count: 0).isEmpty)
 
-            let logs = try await window.exported(["reconnect attempt failed", "failed to reconnect"]).filter { $0.traceId == trace }
+            let logs = try await window.exported(["reconnect attempt failed"], count: 2).filter { $0.traceId == trace }
             let attempts = Self.records(logs, "reconnect attempt failed:")
             #expect(attempts.map(\.severity) == [Self.error, Self.error])
             #expect(["attempt=1 ", "attempt=2 "].allSatisfy { number in attempts.contains { $0.body?.contains(number) == true } })
             #expect(attempts.allSatisfy { $0.body?.contains("error_type=") == true })
-            let terminal = Self.records(logs, "failed to reconnect; disconnecting: error_type=")
-            #expect(terminal.map(\.severity) == [Self.error])
-            #expect(terminal.allSatisfy { $0.attributes["lk.log.logger"] == "Room" })
+            let terminal = Self.records(logs, "failed to reconnect; disconnecting")
+            #expect(terminal.isEmpty)
+
             #expect(try !window.raw().contains(host), "the host reached the export")
         }
     }
@@ -323,6 +321,15 @@ struct LogSinkProcessTests {
             let fetches = try await Self.records(window.exported([fetch], count: 3), fetch + ": error_type=")
             #expect(fetches.map(\.severity) == [Self.error, Self.error, Self.error])
             #expect(fetches.filter { $0.spanId.isEmpty }.map(\.traceId) == [trace], "the unscoped fetch is filed under its Room")
+            MockURLProtocol.setRequestHandler { _ in throw URLError(.cancelled) }
+            let cancelled = Window()
+            await #expect(throws: (any Error).self) { _ = try await scoped.resolveBest(token: "token") }
+            #expect(try await cancelled.app(fetch).map(\.level) == [.error])
+            let control = Self.canary("after-cancelled-fetch")
+            room.log(control, .warning)
+            let afterCancellation = try await cancelled.exported([control])
+            #expect(Self.records(afterCancellation, control).count == 1)
+            #expect(Self.records(afterCancellation, fetch).isEmpty)
             let raw = try window.raw()
             #expect(!raw.contains(host) && !raw.contains(body), "the lookup error reached the export")
         }
@@ -330,15 +337,8 @@ struct LogSinkProcessTests {
 
     // MARK: - ICE send
 
-    /// A connected Room whose signal socket is gone gathers a candidate: the queue's catch is the
-    /// one report, an error with the target and the category. The same loss while the session ends
-    /// (the socket cleared by `cleanUp()`) warns, as every failed queued send did before telemetry.
-    /// Another request failing the same way still warns. Each send has a phase of its own, checked in both sinks, and its candidate's
-    /// text reaches neither.
-    ///
-    /// The Room's own peer connection gathers on after connect (a STUN server's late answer, a
-    /// regather), and its candidates lost meanwhile report the same way: each is one line in either
-    /// sink. They target the publisher, so this case's go to the subscriber, unused in single PC.
+    /// One diagnostic per missing socket. The app sees the error even during teardown.
+    /// Only active losses reach the collector. Subscriber candidates isolate the injected sends.
     @Test func aFailedActiveIceSendIsOneError() async throws {
         let canaries = [Self.canary("ice-teardown"), Self.canary("ice-active")]
         try await TestEnvironment.withRoom { room in
@@ -368,21 +368,23 @@ struct LogSinkProcessTests {
             // Waits out the export for a second record of this case's candidates.
             let logs = try await teardown.exported([own, mute], count: 2)
             // Each phase between the window it opened and the next: this case's candidate reports only in the active one.
-            let phases: [(OSLogEntryLog.Level, Int?)?] = [(.notice, nil), (.error, Self.error), nil]
+            let phases: [(OSLogEntryLog.Level, Int?)?] = [(.error, nil), (.error, Self.error), nil]
             for ((phase, next), reports) in zip([(teardown, active), (active, unrelated), (unrelated, end)], phases) {
                 let app = try await phase.app(own, until: next), exported = Self.records(logs, own, from: phase, to: next)
                 #expect(app.map(\.level) == (reports.map { [$0.0] } ?? []), "app, phase from \(phase.marker): \(app.map(\.message))")
                 #expect(exported.map(\.severity) == (reports?.1.map { [$0] } ?? []), "export, phase from \(phase.marker): \(exported.map(\.body))")
                 #expect(exported.allSatisfy { $0.body == "\(own) error_type=LiveKitError.104 code=104" })
             }
-            #expect(try await unrelated.app(mute, until: end).map(\.level) == [.notice], "an unrelated request still warns")
-            #expect(Self.records(logs, mute, from: unrelated, to: end).map(\.severity) == [Self.warn])
+            #expect(try await unrelated.app(mute, until: end).map(\.level) == [.error], "a missing socket also fails unrelated requests")
+            #expect(Self.records(logs, mute, from: unrelated, to: end).map(\.severity) == [Self.error])
 
-            // The Room's own lost candidates, if any: each a warning or an error, once in each sink.
+            #expect(try await teardown.app("WebSocket is nil", count: 0, until: end).isEmpty)
+            #expect(Self.records(logs, "WebSocket is nil").isEmpty)
+            // Any additional candidates in the active phase are genuine send errors.
             let app = try await teardown.app(prefix, until: end), exported = Self.records(logs, prefix, from: teardown, to: end)
             #expect(app.allSatisfy { [.notice, .error].contains($0.level) } && exported.allSatisfy { [Self.warn, Self.error].contains($0.severity) },
                     "\(app.map(\.level))")
-            #expect(app.count(where: { $0.level == .error }) == exported.count, "one export per unexpected loss")
+            #expect(try await exported.count == (active.app(prefix, until: end)).count, "one export per active socket loss")
             #expect(app.allSatisfy { line in canaries.allSatisfy { !line.message.contains($0) } }, "a candidate reached the app's logger")
             let raw = try teardown.raw()
             #expect(canaries.allSatisfy { !raw.contains($0) }, "a candidate reached the export")
@@ -533,9 +535,7 @@ struct LogSinkProcessTests {
         }
     }
 
-    /// A candidate gathered after the signal closed has nowhere to go: expected, so it stays at
-    /// debug, below what the default logger keeps, and the export gets nothing. The filter skips
-    /// lines a previous case's failed send left in the window.
+    /// A candidate gathered after signal close reports a local error.
     @Test func anIceSendAfterCloseIsQuiet() async throws {
         let window = Window()
         let room = Room()
@@ -544,7 +544,11 @@ struct LogSinkProcessTests {
 
         let app = try await window.app("Failed to send iceCandidate").filter { $0.message.contains("connectionState is .disconnected") }
         #expect(app.map(\.level) == [.error], "the app retains the failed send")
-        #expect(try !window.raw().contains("Failed to send iceCandidate"))
+        let control = Self.canary("after-close")
+        LKLog.log(control, .warning, type: Self.self)
+        let logs = try await window.exported([control])
+        #expect(Self.records(logs, control).count == 1)
+        #expect(Self.records(logs, "Failed to send iceCandidate").isEmpty)
         await transport.close()
     }
 
@@ -604,8 +608,9 @@ struct LogSinkProcessTests {
                 "\(logs.map(\.body))")
         #expect(try !window.raw().contains(canary), "the system's text reached the export")
 
-        // The second stop of each pair releases its stream.
+        // These streams never started in ScreenCaptureKit. Remove the fixtures before the final stop.
         for capturer in [failing, userStopped] {
+            capturer._screenCapturerState.mutate { $0.scStream = nil }
             #expect(try await capturer.stopCapture())
             #expect(capturer.captureState == .stopped && capturer.scStream == nil)
         }

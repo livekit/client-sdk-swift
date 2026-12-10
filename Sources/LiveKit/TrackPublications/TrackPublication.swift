@@ -56,6 +56,7 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
     let queue = DispatchQueue(label: "LiveKitSDK.publication", qos: .default)
 
     /// Reference to the ``Participant`` this publication belongs to.
+    private let scope: WeakScope
     weak var participant: Participant?
 
     struct State: Equatable, Hashable {
@@ -92,6 +93,7 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
     let _state: StateSync<State>
 
     init(info: Livekit_TrackInfo, participant: Participant) {
+        scope = WeakScope(scope: participant.telemetryScope)
         _state = StateSync(State(
             sid: Track.Sid(from: info.sid),
             kind: info.type.toLKType(),
@@ -244,5 +246,5 @@ extension TrackPublication {
 }
 
 extension TrackPublication: TelemetryScoped {
-    var telemetryScope: TelemetryScope? { participant?._room?.telemetryScope }
+    var telemetryScope: TelemetryScope? { scope.scope }
 }

@@ -16,11 +16,15 @@
 
 // swiftlint:disable file_length
 
+internal import LiveKitFFI
 internal import LiveKitWebRTC
 import Foundation
 
 @RTC
-final class Transport: NSObject, Loggable {
+final class Transport: NSObject, Loggable, TelemetryScoped {
+    private nonisolated let scope: WeakScope
+    nonisolated var telemetryScope: TelemetryScope? { scope.scope }
+
     // MARK: - Types
 
     typealias OnOfferBlock = @Sendable (LKRTCSessionDescription, UInt32) async throws -> Void
@@ -122,6 +126,7 @@ final class Transport: NSObject, Loggable {
             throw LiveKitError(.webRTC, message: "Failed to create PeerConnection")
         }
 
+        scope = WeakScope(scope: (delegate as? Room)?.telemetryScope)
         self.target = target
         isPrimary = primary
         self.singlePCMode = singlePCMode

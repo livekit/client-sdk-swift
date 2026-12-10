@@ -125,7 +125,8 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         let track: Track
 
         guard let publication = trackPublications[trackSid] as? RemoteTrackPublication else {
-            log("track publication not found; retrying: track_sid=\(trackSid)", .error, exported: "track publication not found; retrying")
+            log("track publication not found; retrying: track_sid=\(trackSid), existing sids: \(trackPublications.keys)", .error,
+                exported: "track publication not found; retrying")
             throw notifyDidFailToSubscribe(trackSid: trackSid, room: room,
                                            error: LiveKitError(reported: .invalidState, message: "Could not find published track with sid: \(trackSid)"))
         }

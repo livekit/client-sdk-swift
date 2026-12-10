@@ -246,7 +246,7 @@ public class Track: NSObject, @unchecked Sendable, Loggable {
         try await _startStopSerialRunner.run { [weak self] in
             guard let self else { return }
             guard _state.trackState != .stopped else {
-                log("Already stopped", .warning)
+                Self.log("Already stopped", .warning, scope: _state.transport?.telemetryScope)
                 return
             }
             try await stopCapture()
@@ -459,11 +459,11 @@ extension Track {
         }
 
         guard let statisticsReport else {
-            log("statisticsReport is nil", .error)
+            Self.log("statisticsReport is nil", .error, scope: transport.telemetryScope)
             return
         }
 
-        let trackStatistics = TrackStatistics(from: Array(statisticsReport.statistics.values), prevStatistics: prevStatistics)
+        let trackStatistics = TrackStatistics(from: Array(statisticsReport.statistics.values), prevStatistics: prevStatistics, scope: transport.telemetryScope)
 
         // Simulcast statistics
 
@@ -473,7 +473,7 @@ extension Track {
         for _sender in simulcastRtpSenders {
             let _report = await transport.statistics(for: _sender.value)
             _simulcastStatistics[_sender.key] = TrackStatistics(from: Array(_report.statistics.values),
-                                                                prevStatistics: prevSimulcastStatistics[_sender.key])
+                                                                prevStatistics: prevSimulcastStatistics[_sender.key], scope: transport.telemetryScope)
         }
 
         _state.mutate {

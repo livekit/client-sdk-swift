@@ -101,18 +101,18 @@ actor SignalClient: Loggable, TelemetryScoped {
             try await webSocket.send(data: data)
         } catch {
             // A socket error can name the server's URL.
+            let isExpected = _state.isAwaitingConnectResponse || _state.socket !== webSocket || webSocket?.isClosedByPeer == true
             if case let .trickle(trickle) = request.message {
                 // The candidate's sender never sees this failure: it is the one report of a lost candidate.
                 // Expected, at warning as every failed queued send: the session is ending (`cleanUp()` clears
                 // the socket and sets this flag in one step), a reconnect replaced the socket, or the server
                 // closed it and the read loop reports that. A failed socket, or a send that fails on an open
                 // one, loses it unexpectedly.
-                let isExpected = _state.isAwaitingConnectResponse || _state.socket !== webSocket || webSocket?.isClosedByPeer == true
-                log("Failed to send iceCandidate: target=\(trickle.target.logName), error: \(error)", isExpected ? .warning : .error,
-                    exported: "Failed to send iceCandidate: target=\(trickle.target.logName) \(error.logCategory)", toTelemetry: !isExpected && !error.isExpectedLogEnd)
+                log("Failed to send iceCandidate: target=\(trickle.target.logName), error: \(error)", isExpected && webSocket != nil ? .warning : .error,
+                    exported: "Failed to send iceCandidate: target=\(trickle.target.logName) \(error.logCategory)", toTelemetry: !isExpected && !Task.isCancelled)
             } else {
-                log("failed to send queued signal request: request=\(request.messageName): \(error)", .warning,
-                    exported: "failed to send queued signal request: request=\(request.messageName): \(error.logCategory)", toTelemetry: !error.isExpectedLogEnd)
+                log("failed to send queued signal request: request=\(request.messageName): \(error)", webSocket == nil ? .error : .warning,
+                    exported: "failed to send queued signal request: request=\(request.messageName): \(error.logCategory)", toTelemetry: !isExpected && !Task.isCancelled)
             }
         }
     })
