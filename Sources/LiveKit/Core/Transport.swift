@@ -337,9 +337,11 @@ final class Transport: NSObject, Loggable {
             try await _onOffer(offer, _latestOfferId)
         }
 
-        if signalingState == .haveLocalOffer, iceRestart, let sd = remoteDescription {
+        if signalingState == .haveLocalOffer, iceRestart, remoteDescription != nil {
             _reNegotiate = false // Clear flag to prevent double offer
-            try await set(remoteDescription: sd)
+            // The answer we hold belongs to an earlier offer; if the pending one added a section,
+            // re-applying it is rejected. Rolling back keeps the section for the restart offer.
+            try await set(localDescription: LKRTCSessionDescription(type: .rollback, sdp: ""))
             return try await _negotiateSequence()
         }
 
