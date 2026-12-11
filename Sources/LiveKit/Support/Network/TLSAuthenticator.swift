@@ -88,7 +88,7 @@ extension TLSAuthenticator {
     func install(on options: sec_protocol_options_t, host: String, queue: DispatchQueue) {
         sec_protocol_options_set_verify_block(options, { _, trust, complete in
             let handshake = Unchecked((trust: sec_trust_copy_ref(trust).takeRetainedValue(), complete: complete))
-            Task { handshake.value.complete(await self.evaluate(serverTrust: handshake.value.trust, host: host)) }
+            Task { await handshake.value.complete(self.evaluate(serverTrust: handshake.value.trust, host: host)) }
         }, queue)
         sec_protocol_options_set_challenge_block(options, { _, complete in
             let complete = Unchecked(complete)
