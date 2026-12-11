@@ -121,7 +121,9 @@ struct ResumeWithUnansweredOfferTests {
             let lostOfferMade = await Self.lose(lost, nextOfferOf: publisher, in: room)
             let (second, secondFeeder) = try await Self.feedingTrack("second", source: .screenShareVideo)
             defer { secondFeeder.cancel() }
-            let publishing = Task { try await room.localParticipant.publish(videoTrack: second) }
+            // The publish completes without its offer being answered. Resuming while it is still
+            // in flight would cancel it and stop its sender, which is a different case.
+            try await room.localParticipant.publish(videoTrack: second)
             try await poll(timeout: 30, for: "the second publish makes its offer") { lostOfferMade.copy() }
             if lost == .answer {
                 // The server announces a track once it has applied the offer that carries it.
@@ -134,7 +136,6 @@ struct ResumeWithUnansweredOfferTests {
             // The resume.
             let sid = room.localParticipant.sid
             try await room.startReconnect(reason: .debug)
-            _ = try? await publishing.value
 
             #expect(room.connectionState == .connected)
             #expect(room.localParticipant.sid == sid, "the resume failed and the room rejoined from scratch")
@@ -143,6 +144,10 @@ struct ResumeWithUnansweredOfferTests {
             #expect(await Self.waitForStable(resumedPublisher), "the restart offer was never answered")
 
             try await Self.expectBothDecode(from: room, at: watcherRoom, identity: identity)
+
+            // Still the resumed session: no further reconnect happened during the waits.
+            #expect(room.localParticipant.sid == sid, "the room rejoined from scratch after the resume")
+            #expect(room._state.transport?.publisher === publisher, "the publisher connection was replaced after the resume")
         }
     }
 }
