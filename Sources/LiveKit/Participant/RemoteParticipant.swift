@@ -95,16 +95,22 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
             }
         }
 
-        let unpublishRemoteTrackPublications = _state.trackPublications.values
-            .filter { validTrackPublications[$0.sid] == nil }
-            .compactMap { $0 as? RemoteTrackPublication }
+        let unpublishRemoteTrackPublications = _state.mutate { state in
+            let retired = state.trackPublications.values
+                .filter { validTrackPublications[$0.sid] == nil }
+                .compactMap { $0 as? RemoteTrackPublication }
+            for publication in retired {
+                state.trackPublications.removeValue(forKey: publication.sid)
+            }
+            return retired
+        }
 
         for unpublishRemoteTrackPublication in unpublishRemoteTrackPublications {
             Task.detached {
                 do {
-                    try await self.unpublish(publication: unpublishRemoteTrackPublication)
+                    try await self.finishUnpublish(publication: unpublishRemoteTrackPublication)
                 } catch {
-                    self.log("Failed to unpublish with error: \(error)")
+                    self.log("Failed to unpublish with error: \(error)", .warning)
                 }
             }
         }
@@ -155,6 +161,8 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
                                            message: "Unsupported type: \(mediaTrack.kind)")
         }
 
+        guard trackPublications[trackSid] === publication else { return }
+
         await publication.set(track: track)
         publication.set(subscriptionAllowed: true)
 
@@ -164,9 +172,15 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
             log("Transport is nil", .error)
         }
 
-        add(publication: publication)
-
         try await track.start()
+
+        // Attachment suspends while unpublish can retire this publication. Metadata owns the
+        // publication map; an old attachment must neither restore it nor announce a subscription.
+        guard trackPublications[trackSid] === publication else {
+            try await track.stop()
+            await track.set(transport: nil, rtpReceiver: nil)
+            return
+        }
 
         delegates.notify(label: { "participant.didSubscribe \(publication)" }) {
             $0.participant?(self, didSubscribeTrack: publication)
@@ -208,6 +222,16 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
     }
 
     func unpublish(publication: RemoteTrackPublication, notify _notify: Bool = true) async throws {
+        let removed = _state.mutate { state in
+            guard state.trackPublications[publication.sid] === publication else { return false }
+            state.trackPublications.removeValue(forKey: publication.sid)
+            return true
+        }
+        guard removed else { return }
+        try await finishUnpublish(publication: publication, notify: _notify)
+    }
+
+    private func finishUnpublish(publication: RemoteTrackPublication, notify _notify: Bool = true) async throws {
         let room = try requireRoom()
 
         func _notifyUnpublish() async {
@@ -219,9 +243,6 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
                 $0.room?(room, participant: self, didUnpublishTrack: publication)
             }
         }
-
-        // Remove the publication
-        _state.mutate { $0.trackPublications.removeValue(forKey: publication.sid) }
 
         // Continue if the publication has a track
         guard let track = publication.track else {
