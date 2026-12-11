@@ -337,9 +337,14 @@ final class Transport: NSObject, Loggable {
             try await _onOffer(offer, _latestOfferId)
         }
 
-        if signalingState == .haveLocalOffer, iceRestart, let sd = remoteDescription {
+        if signalingState == .haveLocalOffer, iceRestart, remoteDescription != nil {
             _reNegotiate = false // Clear flag to prevent double offer
-            try await set(remoteDescription: sd)
+            // Offer again over the unanswered offer rather than returning to `stable` first.
+            // The answer we hold belongs to an earlier offer, and re-applying it is rejected
+            // when the pending offer added a section. Rolling the pending offer back is no
+            // better: it frees that section's MID, the restart offer numbers it anew, and a
+            // server that applied the pending offer drops the track it bound to the old MID.
+            // A new offer from `have-local-offer` keeps every MID the pending offer assigned.
             return try await _negotiateSequence()
         }
 
