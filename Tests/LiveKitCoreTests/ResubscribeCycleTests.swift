@@ -16,8 +16,10 @@
 
 import Foundation
 @testable import LiveKit
-import LiveKitTestSupport
 import Testing
+#if canImport(LiveKitTestSupport)
+import LiveKitTestSupport
+#endif
 
 /// Repeated unsubscribe/resubscribe of one track in single peer connection mode.
 @Suite(.tags(.e2e), TestLimits.e2e)
