@@ -314,7 +314,7 @@ final class Transport: NSObject, Loggable {
         }
 
         // Actually negotiate
-        func _negotiateSequence(restoring senderSettings: [SenderSettings] = []) async throws {
+        func _negotiateSequence() async throws {
             _latestOfferId += 1
             var offer = try await createOffer(for: constraints)
             let kbpsBySenderId = _startBitrateKbpsBySenderId
@@ -334,48 +334,21 @@ final class Transport: NSObject, Loggable {
             if !_hasAppliedVideoStartBitrate, Self.carriesVideoStartBitrate(offer.sdp) {
                 _hasAppliedVideoStartBitrate = true
             }
-            senderSettings.forEach { $0.apply() }
             try await _onOffer(offer, _latestOfferId)
         }
 
         if signalingState == .haveLocalOffer, iceRestart, remoteDescription != nil {
             _reNegotiate = false // Clear flag to prevent double offer
-            // The answer we hold belongs to an earlier offer; if the pending one added a section,
-            // re-applying it is rejected. Rolling back keeps the section for the restart offer.
-            let senderSettings = try await rollbackPendingOffer()
-            return try await _negotiateSequence(restoring: senderSettings)
+            // Offer again over the unanswered offer rather than returning to `stable` first.
+            // The answer we hold belongs to an earlier offer, and re-applying it is rejected
+            // when the pending offer added a section. Rolling the pending offer back is no
+            // better: it frees that section's MID, the restart offer numbers it anew, and a
+            // server that applied the pending offer drops the track it bound to the old MID.
+            // A new offer from `have-local-offer` keeps every MID the pending offer assigned.
+            return try await _negotiateSequence()
         }
 
         try await _negotiateSequence()
-    }
-
-    /// The settings a publish puts on a sender before its first offer.
-    struct SenderSettings {
-        let sender: RTCSender
-        let degradationPreference: NSNumber?
-        let fecProtection: LKRTCRtpFecProtection?
-
-        @RTC
-        func apply() {
-            let parameters = sender.raw.parameters
-            parameters.degradationPreference = degradationPreference
-            parameters.fecProtection = fecProtection
-            sender.raw.parameters = parameters
-        }
-    }
-
-    /// Rolling back discards the send channel of a sender the pending offer added, and with it the
-    /// degradation preference and FlexFEC protection set before that offer. Returns them, to be
-    /// applied once the next offer has created the new channel and before it is sent.
-    private func rollbackPendingOffer() async throws -> [SenderSettings] {
-        let settings = _pc.senders.compactMap { sender -> SenderSettings? in
-            let parameters = sender.parameters
-            guard parameters.degradationPreference != nil || parameters.fecProtection != nil else { return nil }
-            return SenderSettings(sender: RTCSender(sender), degradationPreference: parameters.degradationPreference,
-                                  fecProtection: parameters.fecProtection)
-        }
-        try await set(localDescription: LKRTCSessionDescription(type: .rollback, sdp: ""))
-        return settings
     }
 
     func close() async {
