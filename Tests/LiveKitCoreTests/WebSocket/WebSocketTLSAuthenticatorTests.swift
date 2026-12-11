@@ -86,12 +86,12 @@ struct WebSocketTLSAuthenticatorTests {
     }
 
     @Test func theAuthenticatorsIdentityAnswersAClientCertificateRequest() async throws {
-        let authenticator = RecordingAuthenticator(trusts: true, identity: TLSClientIdentity(identity: try Self.identity(Self.clientP12)))
+        let authenticator = try RecordingAuthenticator(trusts: true, identity: TLSClientIdentity(identity: Self.identity(Self.clientP12)))
         LiveKitSDK.setTLSAuthenticator(authenticator)
         defer { LiveKitSDK.setTLSAuthenticator(nil) }
         let server = try FakeWebSocketServer(
             .idle,
-            tls: .init(identity: Self.identity(Self.serverP12), requireClientCertificate: true)
+            tls: .init(identity: Self.identity(Self.serverP12), requireClientCertificate: true),
         )
         defer { server.cancel() }
         let url = try await server.url()
