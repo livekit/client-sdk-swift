@@ -187,13 +187,17 @@ actor RegionManager: Loggable {
 
     // MARK: - Static helpers (non-isolated)
 
-    private nonisolated static func fetchRegionSettings(providedUrl: URL, token: String) async throws -> Data {
+    nonisolated static func fetchRegionSettings(providedUrl: URL, token: String) async throws -> Data {
         var request = URLRequest(url: providedUrl.regionSettingsUrl(),
                                  cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
         request.addValue("Bearer \(token)", forHTTPHeaderField: "authorization")
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
+        // On the SDK's session, so a `TLSAuthenticator` decides who receives the token.
+        let data: Data
+        let httpResponse: HTTPURLResponse
+        do {
+            (data, httpResponse) = try await HTTP.request(request, timeoutInterval: request.timeoutInterval)
+        } catch let error as URLError where error.code == .badServerResponse {
             throw LiveKitError(.regionManager, message: "Failed to fetch region settings")
         }
 

@@ -31,8 +31,10 @@ struct WebSocketUpgradeFailure: Error, Sendable {
 extension WebSocket {
     /// - Parameter clientIdentityURL: Called when the server asks for a client certificate, for the URL whose preferred
     ///   identity answers it in place of `url`'s; nil answers with none.
+    /// - Parameter handshakes: Owns the ``TLSAuthenticator``'s handshake tasks; the caller ends it with the connection's
+    ///   handshake.
     static func makeParameters(url: URL, timeoutInterval: TimeInterval,
-                               clientIdentityURL: (@Sendable () -> URL?)? = nil) -> NWParameters
+                               clientIdentityURL: (@Sendable () -> URL?)? = nil, handshakes: TLSHandshakes) -> NWParameters
     {
         #if targetEnvironment(simulator)
         if #available(iOS 26.0, *) {
@@ -49,12 +51,16 @@ extension WebSocket {
             sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
             sec_protocol_options_append_tls_ciphersuite_group(tls.securityProtocolOptions, .ats)
             sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "http/1.1")
-            #if os(macOS)
-            sec_protocol_options_set_challenge_block(tls.securityProtocolOptions, { @Sendable _, complete in
-                guard let identityURL = clientIdentityURL == nil ? url : clientIdentityURL?() else { return complete(nil) }
-                complete(SecIdentityCopyPreferred(identityURL.absoluteString as CFString, nil, nil).flatMap(sec_identity_create))
-            }, queue)
-            #endif
+            if let authenticator = LiveKitSDK.tlsAuthenticator {
+                authenticator.install(on: tls.securityProtocolOptions, host: url.host ?? "", queue: queue, handshakes: handshakes)
+            } else {
+                #if os(macOS)
+                sec_protocol_options_set_challenge_block(tls.securityProtocolOptions, { @Sendable _, complete in
+                    guard let identityURL = clientIdentityURL == nil ? url : clientIdentityURL?() else { return complete(nil) }
+                    complete(SecIdentityCopyPreferred(identityURL.absoluteString as CFString, nil, nil).flatMap(sec_identity_create))
+                }, queue)
+                #endif
+            }
         }
         let parameters = NWParameters(tls: tls, tcp: tcp)
         // As `.callSignaling` on the URLSession configuration this replaces.
