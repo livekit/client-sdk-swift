@@ -19,9 +19,26 @@ import Foundation
 class HTTP: NSObject {
     private static let operationQueue = OperationQueue()
 
-    private static let session: URLSession = .init(configuration: .default,
-                                                   delegate: TLSAuthenticatorSessionDelegate(),
-                                                   delegateQueue: operationQueue)
+    private static let _session = StateSync(makeSession(protocolClasses: []))
+
+    private static var session: URLSession { _session.copy() }
+
+    private static func makeSession(protocolClasses: [AnyClass]) -> URLSession {
+        let configuration = URLSessionConfiguration.default
+        configuration.protocolClasses = protocolClasses + (configuration.protocolClasses ?? [])
+        return URLSession(configuration: configuration,
+                          delegate: TLSAuthenticatorSessionDelegate(),
+                          delegateQueue: operationQueue)
+    }
+
+    /// Tries `protocolClasses` before the system's on the SDK's session, for tests that stub its
+    /// requests: `URLProtocol.registerClass(_:)` reaches only `URLSession.shared`.
+    static func useProtocolClasses(_ protocolClasses: [AnyClass]) {
+        _session.mutate { session in
+            session.finishTasksAndInvalidate()
+            session = makeSession(protocolClasses: protocolClasses)
+        }
+    }
 
     /// Perform one request on the shared session.
     ///

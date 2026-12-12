@@ -22,6 +22,8 @@ struct PreparedConnection {
     let id: UUID
     let endpoint: String
     let connection: NWConnection
+    /// Its TLS handshake's authenticator tasks, ended once it is ready or dropped.
+    let handshakes: TLSHandshakes
     /// When it was prepared, in `CLOCK_MONOTONIC` nanoseconds, which count while the device sleeps.
     let created = clock_gettime_nsec_np(CLOCK_MONOTONIC)
     /// When no socket takes it any more, on the same clock.
@@ -68,17 +70,20 @@ extension WebSocket {
         guard let endpoint = endpoint(of: url) else { return nil }
         let id = UUID()
         let read = StateSync(ParkedRead.idle)
+        let handshakes = TLSHandshakes()
         // The client identity depends on the socket's whole URL: untaken, there is none to pick by.
         let parameters = makeParameters(url: url, timeoutInterval: .defaultSocketConnect,
-                                        clientIdentityURL: { discardPrepared(id) ? nil : read.copy().takenBy })
+                                        clientIdentityURL: { discardPrepared(id) ? nil : read.copy().takenBy },
+                                        handshakes: handshakes)
         let connection = NWConnection(to: .url(url), using: parameters)
-        let entry = PreparedConnection(id: id, endpoint: endpoint, connection: connection,
+        let entry = PreparedConnection(id: id, endpoint: endpoint, connection: connection, handshakes: handshakes,
                                        expiry: clock_gettime_nsec_np(CLOCK_MONOTONIC) + UInt64(lifetime * 1_000_000_000), read: read)
         let replaced = preparedConnection.mutate { prepared in
             defer { prepared = entry }
             connection.stateUpdateHandler = { [weak connection] state in
                 switch state {
                 case .ready:
+                    handshakes.end()
                     read.mutate { state in
                         guard case .idle = state, let connection else { return }
                         connection.receive(minimumIncompleteLength: 1, maximumLength: upgradeResponseLimit) { content, _, isComplete, error in
@@ -106,9 +111,9 @@ extension WebSocket {
                 }
             }
             connection.start(queue: queue)
-            return prepared?.connection
+            return prepared
         }
-        if let replaced { cancel(replaced) }
+        if let replaced { discard(replaced) }
         // Dispatch has no timer on a clock that counts sleep: the wall clock does, and uptime bounds a clock set back.
         queue.asyncAfter(deadline: .now() + lifetime) { discardPrepared(id) }
         queue.asyncAfter(wallDeadline: .now() + lifetime) { discardPrepared(id) }
@@ -120,7 +125,7 @@ extension WebSocket {
     /// and cancels it. One that goes where `url` does but is of no use is cancelled.
     static func takePrepared(for url: URL) -> PreparedConnection? {
         guard let endpoint = endpoint(of: url) else { return nil }
-        let (taken, rejected) = preparedConnection.mutate { prepared -> (PreparedConnection?, NWConnection?) in
+        let (taken, rejected) = preparedConnection.mutate { prepared -> (PreparedConnection?, PreparedConnection?) in
             guard let entry = prepared, entry.endpoint == endpoint else { return (nil, nil) }
             prepared = nil
             // ponytail: a close still in flight passes these checks; the request then fails as on a fresh connection.
@@ -131,9 +136,9 @@ extension WebSocket {
                     state = .taken(by: url, replay: nil)
                     return true
                 }
-            return usable ? (entry, nil) : (nil, entry.connection)
+            return usable ? (entry, nil) : (nil, entry)
         }
-        if let rejected { cancel(rejected) }
+        if let rejected { discard(rejected) }
         return taken
     }
 
@@ -165,13 +170,19 @@ extension WebSocket {
     /// Whether the connection was still the prepared one, untaken: it is then cancelled.
     @discardableResult
     private static func discardPrepared(_ id: UUID) -> Bool {
-        let discarded = preparedConnection.mutate { prepared -> NWConnection? in
+        let discarded = preparedConnection.mutate { prepared -> PreparedConnection? in
             guard let entry = prepared, entry.id == id else { return nil }
             prepared = nil
-            return entry.connection
+            return entry
         }
-        if let discarded { cancel(discarded) }
+        if let discarded { discard(discarded) }
         return discarded != nil
+    }
+
+    /// Ends its handshake and cancels it.
+    private static func discard(_ entry: PreparedConnection) {
+        entry.handshakes.end()
+        cancel(entry.connection)
     }
 
     /// The scheme as the socket uses it, the host, and the port the scheme implies when the URL names none.
