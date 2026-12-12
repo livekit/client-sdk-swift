@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.22.0
+
+### Minor Changes
+
+- Add `LiveKitSDK.setFlexFECEnabled` and `VideoPublishOptions.fecProtection` to send FlexFEC for a published video track without simulcast with the same modes and levels as subscriber FEC protection, disabled by default, and `fecPacketsSent` and `fecBytesSent` to `OutboundRtpStreamStatistics` - [#1220](https://github.com/livekit/client-sdk-swift/pull/1220) ([@cloudwebrtc](https://github.com/cloudwebrtc))
+- Add `RemoteTrackPublication.set(fecProtection:)` to request FlexFEC protection (disabled, adaptive, fixed or minimum, at a low, medium or high level) from the server for a subscribed video track - [#1220](https://github.com/livekit/client-sdk-swift/pull/1220) ([@cloudwebrtc](https://github.com/cloudwebrtc))
+
+### Patch Changes
+
+- Publishing a track now registers it with the server before negotiating. - [#1224](https://github.com/livekit/client-sdk-swift/pull/1224) ([@xianshijing-lk](https://github.com/xianshijing-lk))
+- prepareConnection now opens the network connection that the next connect to the same server uses for its signal connection, so that connect skips the TCP and TLS handshakes. It throws `LiveKitError(.cancelled)` when the calling task is cancelled, at entry or, with LiveKit Cloud and a token, after the region lookup. - [#1256](https://github.com/livekit/client-sdk-swift/pull/1256) ([@pblazej](https://github.com/pblazej))
+- Prevent an in-flight subscription from restoring a retired remote publication or leaving its track started after unpublish. - [#1224](https://github.com/livekit/client-sdk-swift/pull/1224) ([@xianshijing-lk](https://github.com/xianshijing-lk))
+- Republishing a track after unpublishing it no longer reports the removed publication's SID. - [#1224](https://github.com/livekit/client-sdk-swift/pull/1224) ([@xianshijing-lk](https://github.com/xianshijing-lk))
+- Fix RemoteTrackPublication.set(enabled:) and set(preferredFPS:) lowering a subscribed simulcast track to its lowest layer when adaptive stream is off, since the server starts such a subscription at high quality - [#1220](https://github.com/livekit/client-sdk-swift/pull/1220) ([@cloudwebrtc](https://github.com/cloudwebrtc))
+- Keep the track settings set on a remote track without adaptive stream, such as a pause, when the track is resubscribed or its access is restored, instead of resetting them to defaults - [#1220](https://github.com/livekit/client-sdk-swift/pull/1220) ([@cloudwebrtc](https://github.com/cloudwebrtc))
+- Update LiveKitWebRTC to 150.7871.09, which fixes a crash in send statistics when FlexFEC is negotiated on a simulcast sender - [#1220](https://github.com/livekit/client-sdk-swift/pull/1220) ([@cloudwebrtc](https://github.com/cloudwebrtc))
+
 ## 2.21.0
 
 ### Minor Changes
