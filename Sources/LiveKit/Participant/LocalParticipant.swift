@@ -655,23 +655,14 @@ extension LocalParticipant {
         }
         log("[Publish] Added transceiver...")
 
-        do {
-            // Request a new track to the server
-            let trackInfo = try await room.signalClient.sendAddTrack(cid: sender.senderId,
-                                                                     name: track.name,
-                                                                     type: track.kind.toPBType(),
-                                                                     source: track.source.toPBType())
-            {
-                $0.sid = localTrackPublication.sid.stringValue
-                $0.simulcastCodecs = [
-                    Livekit_SimulcastCodec.with { sc in
-                        sc.cid = sender.senderId
-                        sc.codec = videoCodec.name
-                    },
-                ]
+        // Request a new track to the server. The backup codec always negotiates after its
+        // acknowledgement, so this is the sequential order spelled out.
+        let request = Self.backupCodecRequest(senderId: sender.senderId, track: track, videoCodec: videoCodec,
+                                              publicationSid: localTrackPublication.sid, layers: layers)
 
-                $0.layers = layers
-            }
+        do {
+            try await room.signalClient.sendAddTrack(request)
+            let trackInfo = try await room.signalClient.waitForTrack(cid: request.cid)
 
             log("[Publish] server responded trackInfo: \(trackInfo)")
 
@@ -685,9 +676,32 @@ extension LocalParticipant {
 
             try await room.publisherShouldNegotiate()
         } catch {
+            // No-op once the acknowledgement was consumed; releases the registration when the
+            // attempt died between the send and the wait.
+            await room.signalClient.cancelTrackPublication(cid: request.cid)
             setAdditionalVideoSender(nil, qualities: nil, for: videoCodec, on: track)
             await rollback(sender: sender, publisher: publisher, room: room)
             throw error
+        }
+    }
+
+    /// The AddTrack a backup codec registers for an already-published track.
+    private static func backupCodecRequest(senderId: String, track: LocalVideoTrack, videoCodec: VideoCodec,
+                                           publicationSid: Track.Sid, layers: [Livekit_VideoLayer]) -> Livekit_AddTrackRequest
+    {
+        Livekit_AddTrackRequest.with {
+            $0.cid = senderId
+            $0.name = track.name
+            $0.type = track.kind.toPBType()
+            $0.source = track.source.toPBType()
+            $0.sid = publicationSid.stringValue
+            $0.simulcastCodecs = [
+                Livekit_SimulcastCodec.with { sc in
+                    sc.cid = senderId
+                    sc.codec = videoCodec.name
+                },
+            ]
+            $0.layers = layers
         }
     }
 
@@ -869,17 +883,6 @@ extension LocalParticipant {
             transInit.direction = .sendOnly
             transInit.sendEncodings = sendEncodings
 
-            let addTrackName = publishName ?? track.name
-            // Request a new track to the server
-            let addTrackFunc: @Sendable () async throws -> Livekit_TrackInfo = {
-                try await room.signalClient.sendAddTrack(cid: track.mediaTrack.trackId,
-                                                         name: addTrackName,
-                                                         type: track.kind.toPBType(),
-                                                         source: track.source.toPBType(),
-                                                         encryption: room.e2eeManager?.frameEncryptionType.toPBType() ?? .none,
-                                                         populatorFunc)
-            }
-
             let negotiateFunc: @Sendable () async throws -> Void = {
                 let sender = try await RTC.run {
                     let startBitrateKbps = (track is LocalVideoTrack)
@@ -918,22 +921,16 @@ extension LocalParticipant {
                 try await room.publisherShouldNegotiate()
             }
 
-            let trackInfo = try await {
-                log("[publish] Fast publish mode: \(isFastPublishMode ? "true" : "false")")
-
-                if isFastPublishMode {
-                    // Concurrent
-                    async let trackInfoPromise = addTrackFunc()
-                    async let negotiatePromise: () = negotiateFunc()
-                    let (trackInfo, _) = try await (trackInfoPromise, negotiatePromise)
-                    return trackInfo
-                } else {
-                    // Sequential
-                    let trackInfoPromise = try await addTrackFunc()
-                    try await negotiateFunc()
-                    return trackInfoPromise
-                }
-            }()
+            let request = try Livekit_AddTrackRequest.with {
+                $0.cid = track.mediaTrack.trackId
+                $0.name = publishName ?? track.name
+                $0.type = track.kind.toPBType()
+                $0.source = track.source.toPBType()
+                $0.encryption = room.e2eeManager?.frameEncryptionType.toPBType() ?? .none
+                try populatorFunc(&$0)
+            }
+            let trackInfo = try await Self.publishTrackInfo(request, client: room.signalClient,
+                                                            fast: isFastPublishMode, negotiate: negotiateFunc)
 
             // At this point at least 1 audio frame should be generated to continue
             if let track = track as? LocalAudioTrack {
@@ -995,6 +992,22 @@ extension LocalParticipant {
             try await room.publisherShouldNegotiate()
         } catch {
             log("[publish] failed to roll back sender, error: \(error)", .warning)
+        }
+    }
+
+    /// Keep registration ordering and negotiation policy together in the publish pipeline.
+    static func publishTrackInfo(_ request: Livekit_AddTrackRequest, client: SignalClient,
+                                 fast: Bool, negotiate: @Sendable () async throws -> Void) async throws -> Livekit_TrackInfo
+    {
+        try await client.sendAddTrack(request)
+        do {
+            if fast { try await negotiate() }
+            let info = try await client.waitForTrack(cid: request.cid)
+            if !fast { try await negotiate() }
+            return info
+        } catch {
+            await client.cancelTrackPublication(cid: request.cid)
+            throw error
         }
     }
 

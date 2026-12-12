@@ -27,6 +27,10 @@ actor CompleterMapActor<T: Sendable> {
     private let _defaultTimeout: TimeInterval
     private var _completerMap = [String: AsyncCompleter<T>]()
     private var _rejection: Error?
+    /// Why a registration ended before anyone waited for it, kept until that wait arrives or a
+    /// new attempt replaces it. Without this a reset during negotiation would surface as
+    /// "No operation pending" rather than the reason the connection went away.
+    private var _failed = [String: Error]()
 
     init(label: String, defaultTimeout: TimeInterval) {
         self.label = label
@@ -48,6 +52,41 @@ actor CompleterMapActor<T: Sendable> {
         return newCompleter
     }
 
+    /// Register one pending operation without reusing a previous operation's result.
+    func register(for key: String) throws {
+        if let _rejection { throw _rejection }
+        guard _completerMap[key] == nil else {
+            throw LiveKitError(.invalidState, message: "Operation already pending for \(key)")
+        }
+        // A new attempt supersedes the reason the last one ended.
+        _failed.removeValue(forKey: key)
+        _completerMap[key] = AsyncCompleter<T>(label: label, defaultTimeout: _defaultTimeout)
+    }
+
+    /// Consume the registered operation, including cancellation and failure.
+    func wait(for key: String) async throws -> T {
+        if let _rejection { throw _rejection }
+        guard let completer = _completerMap[key] else {
+            if let failure = _failed.removeValue(forKey: key) { throw failure }
+            throw LiveKitError(.invalidState, message: "No operation pending for \(key)")
+        }
+        defer {
+            if _completerMap[key] === completer { _completerMap.removeValue(forKey: key) }
+        }
+        return try await completer.wait()
+    }
+
+    /// Ignore unsolicited or late responses instead of caching them for a future operation.
+    func resumeIfPresent(returning value: T, for key: String) {
+        _completerMap[key]?.resume(returning: value)
+    }
+
+    /// Discard an operation that failed before its consumer could wait.
+    func discard(for key: String) {
+        _failed.removeValue(forKey: key)
+        _completerMap.removeValue(forKey: key)?.reset()
+    }
+
     func resume(returning value: T, for key: String) {
         let completer = completer(for: key)
         completer.resume(returning: value)
@@ -63,15 +102,19 @@ actor CompleterMapActor<T: Sendable> {
     func reset(throwing error: Error? = nil, rejectingNew: Bool = false) {
         let rejection = rejectingNew ? error ?? LiveKitError(.cancelled) : nil
         // Reset call completers...
-        for (_, value) in _completerMap {
+        for (key, value) in _completerMap {
             if let rejection {
                 value.resume(with: .failure(rejection))
             } else {
                 value.reset(throwing: error)
+                // Keep the reason for a registration whose wait has not arrived yet, so the
+                // caller learns why rather than that nothing was pending.
+                if let error { _failed[key] = error }
             }
         }
         // Clear all completers...
         _completerMap.removeAll()
+        if error == nil { _failed.removeAll() }
         _rejection = rejection
     }
 }

@@ -415,6 +415,7 @@ extension SignalClient {
         // not reconnect a participant the server removed.
         // In its own task: the delegate's cleanup cancels this message loop, which must not cancel the cleanup.
         // Awaiting `.value` keeps the ordering and does not forward that cancellation.
+        // Leave cleanup must not await another signal message: this loop cannot read it until cleanup returns.
         if case .leave = response.message {
             await Task { await self._process(response, encoded: rawData) }.value
             return
@@ -507,7 +508,7 @@ private extension SignalClient {
         case let .trackPublished(trackPublished):
             log("[publish] resolving completer for cid: \(trackPublished.cid)")
             // Complete
-            await _addTrackCompleters.resume(returning: trackPublished.track, for: trackPublished.cid)
+            await _addTrackCompleters.resumeIfPresent(returning: trackPublished.track, for: trackPublished.cid)
 
         case let .trackUnpublished(trackUnpublished):
             _delegate.notifyDetached { await $0.signalClient(self, didUnpublishLocalTrack: trackUnpublished) }
@@ -526,6 +527,8 @@ private extension SignalClient {
             if [.disconnect, .resume, .reconnect].contains(leave.action) {
                 await _addTrackCompleters.reset(throwing: LiveKitError.from(reason: leave.reason), rejectingNew: true)
             }
+            // The delegate is nonthrowing. notifyAsync can only fail on cancellation; the
+            // WebSocket loop shields this call, and connect() always clears rejection via cleanUp().
             try? await _delegate.notifyAsync {
                 await $0.signalClient(self,
                                       didReceiveLeave: leave.action,
@@ -700,34 +703,25 @@ extension SignalClient {
         try await _sendRequest(r)
     }
 
-    func sendAddTrack(cid: String,
-                      name: String,
-                      type: Livekit_TrackType,
-                      source: Livekit_TrackSource = .unknown,
-                      encryption: Livekit_Encryption.TypeEnum = .none,
-                      _ populator: AddTrackRequestPopulator) async throws -> Livekit_TrackInfo
-    {
-        let addTrackRequest = try Livekit_AddTrackRequest.with {
-            $0.cid = cid
-            $0.name = name
-            $0.type = type
-            $0.source = source
-            $0.encryption = encryption
-            try populator(&$0)
+    /// Register before sending; the caller must consume waitForTrack or cancelTrackPublication on failure.
+    func sendAddTrack(_ request: Livekit_AddTrackRequest) async throws {
+        try await _addTrackCompleters.register(for: request.cid)
+        do {
+            try await _sendRequest(.with { $0.addTrack = request })
+        } catch {
+            await _addTrackCompleters.discard(for: request.cid)
+            throw error
         }
+    }
 
-        let request = Livekit_SignalRequest.with {
-            $0.addTrack = addTrackRequest
-        }
+    /// Consume this publication attempt's acknowledgement.
+    func waitForTrack(cid: String) async throws -> Livekit_TrackInfo {
+        try await _addTrackCompleters.wait(for: cid)
+    }
 
-        // Get completer for this add track request...
-        let completer = await _addTrackCompleters.completer(for: cid)
-
-        // Send the request to server...
-        try await _sendRequest(request)
-
-        // Wait for the trackInfo...
-        return try await completer.wait()
+    /// Release a registration when negotiation failed before waiting for its acknowledgement.
+    func cancelTrackPublication(cid: String) async {
+        await _addTrackCompleters.discard(for: cid)
     }
 
     /// Sends `settings` together with `fecProtection`, which is omitted when `nil` so the server keeps its value.

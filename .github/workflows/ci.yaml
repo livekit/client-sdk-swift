@@ -249,7 +249,7 @@ jobs:
         with:
           name: symbol-graph-${{ matrix.platform }}
           path: symbol-graph
-          retention-days: 1
+          retention-days: 7
   lint:
     name: Lint
     runs-on: xcode-27
