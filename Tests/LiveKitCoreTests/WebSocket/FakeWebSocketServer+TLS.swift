@@ -21,10 +21,12 @@ import Security
 
 extension FakeWebSocketServer {
     /// Serve TLS with `identity`; with `requireClientCertificate`, the handshake fails unless the client presents one,
-    /// and ``FakeWebSocketServer/clientCertificatePresented`` records that it did.
-    struct TLS: @unchecked Sendable { // SecIdentity is immutable
+    /// and ``FakeWebSocketServer/clientCertificatePresented`` records that it did. With `clientCertificateAnchor`, the
+    /// client's chain must also lead to that anchor, through the intermediates the client sends.
+    struct TLS: @unchecked Sendable { // Security types are immutable
         let identity: SecIdentity
         var requireClientCertificate = false
+        var clientCertificateAnchor: SecCertificate?
     }
 
     static func makeParameters(tls: TLS?, clientCertificatePresented: StateSync<Bool>) -> NWParameters {
@@ -33,9 +35,18 @@ extension FakeWebSocketServer {
         sec_protocol_options_set_local_identity(options.securityProtocolOptions, identity)
         if tls.requireClientCertificate {
             sec_protocol_options_set_peer_authentication_required(options.securityProtocolOptions, true)
-            sec_protocol_options_set_verify_block(options.securityProtocolOptions, { _, _, complete in
-                clientCertificatePresented.mutate { $0 = true }
-                complete(true)
+            let anchor = tls.clientCertificateAnchor
+            sec_protocol_options_set_verify_block(options.securityProtocolOptions, { _, trust, complete in
+                var valid = true
+                if let anchor {
+                    let trust = sec_trust_copy_ref(trust).takeRetainedValue()
+                    SecTrustSetPolicies(trust, SecPolicyCreateBasicX509())
+                    SecTrustSetAnchorCertificates(trust, [anchor] as CFArray)
+                    SecTrustSetAnchorCertificatesOnly(trust, true)
+                    valid = SecTrustEvaluateWithError(trust, nil)
+                }
+                clientCertificatePresented.mutate { $0 = valid }
+                complete(valid)
             }, queue)
         }
         return NWParameters(tls: options)

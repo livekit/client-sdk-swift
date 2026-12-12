@@ -107,7 +107,11 @@ actor WebSocket: Loggable, AsyncSequence {
         // Rejects a header with a line break before any socket opens.
         _ = try Self.upgradeRequest(url: url, key: key, headers: headers)
         let prepared = takePrepared(for: url)
-        let connection = prepared?.connection ?? NWConnection(to: .url(url), using: Self.makeParameters(url: url, timeoutInterval: timeoutInterval))
+        // Done with the open: by then the handshake is over, or the connection is dropped.
+        let handshakes = TLSHandshakes()
+        defer { handshakes.end() }
+        let connection = prepared?.connection
+            ?? NWConnection(to: .url(url), using: Self.makeParameters(url: url, timeoutInterval: timeoutInterval, handshakes: handshakes))
         let core = Core(connection: connection, closeWait: closing.wait, onEvent: closing.onEvent)
 
         let opening = AsyncCompleter<UpgradeResponse>(label: "WebSocket.open", defaultTimeout: timeoutInterval)
