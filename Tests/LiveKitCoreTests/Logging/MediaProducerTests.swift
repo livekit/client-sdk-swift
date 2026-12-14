@@ -308,6 +308,28 @@ struct MediaProducerTests {
     }
 }
 
+extension MediaProducerTests {
+    @Test func mixerKeepsEachDropCauseInItsOwnEpisode() throws {
+        let output = Output()
+        let owner = MixerEngineObserver(mediaLogs: output.logs())
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+        buffer.frameLength = 480
+        owner._state.mutate { $0.playerNodeFormat = format }
+        owner.capture(appAudio: buffer)
+        // Attached to an engine that never starts: the input is connected, the engine stopped.
+        let engine = AVAudioEngine()
+        engine.attach(owner.appAudioNode)
+        owner._state.mutate { $0.isInputConnected = true }
+        owner.capture(appAudio: buffer)
+        let records = output.records.copy()
+        #expect(records.map(\.0.event) == [.inputDisconnected, .engineStopped])
+        #expect(records.map(\.1) == ["dropping audio buffer: reason=input_disconnected", "dropping audio buffer: reason=engine_stopped"])
+        #expect(records.allSatisfy { $0.0.event.level == .warning })
+        withExtendedLifetime(engine) {}
+    }
+}
+
 #if os(macOS) // exit tests run only there
 extension MediaProducerTests {
     /// The same overlap with the stop held in the app's logger at its counter line: the new

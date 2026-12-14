@@ -356,7 +356,7 @@ extension MixerEngineObserver {
         }
 
         guard isInputConnected else {
-            mediaLogs.record(.engineUnavailable, "dropping audio buffer: reason=input_disconnected")
+            mediaLogs.record(.inputDisconnected, "dropping audio buffer: reason=input_disconnected")
             return
         }
         guard let engine = appNode.engine else {
@@ -364,7 +364,7 @@ extension MixerEngineObserver {
             return
         }
         guard engine.isRunning else {
-            mediaLogs.record(.engineUnavailable, "dropping audio buffer: reason=engine_stopped")
+            mediaLogs.record(.engineStopped, "dropping audio buffer: reason=engine_stopped")
             return
         }
 
