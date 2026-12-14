@@ -16,19 +16,26 @@
 
 import Foundation
 
-/// A serial queue that holds at most `limit` items waiting to run. Work offered while it is full
-/// is dropped and counted, and the next item that runs receives that count.
+/// A serial queue for log work that holds at most `limit` items waiting to start.
+///
+/// The item that is running does not count, so at most `limit + 1` closures are retained. While
+/// `limit` items wait, ``submit(_:)`` drops the work: it never runs, and only a counter grows. The
+/// next item to start receives that count and resets it. A drop happens only while items wait, so
+/// with `limit > 0` a later item always reports it. Work may call ``submit(_:)`` again: no lock is
+/// held while it runs.
 final class BoundedLogQueue: Sendable {
     private let queue: DispatchQueue
     private let limit: Int
     private let counts = StateSync((waiting: 0, skipped: 0))
 
     init(label: String, limit: Int, qos: DispatchQoS = .utility) {
+        precondition(limit > 0, "A drop count needs a waiting item to report it")
         queue = DispatchQueue(label: label, qos: qos)
         self.limit = limit
     }
 
-    /// Runs `work` on the queue, unless `limit` items are already waiting.
+    /// Runs `work` on the queue, unless `limit` items are already waiting. `work` receives the
+    /// number of items dropped since the previous item started.
     func submit(_ work: @escaping @Sendable (_ skipped: Int) -> Void) {
         let admitted = counts.mutate { counts in
             guard counts.waiting < limit else {

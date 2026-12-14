@@ -239,7 +239,10 @@ public class LiveKitError: NSError, @unchecked Sendable, Loggable {
         }
     }
 
-    /// Bounds the creation records waiting for the app's logger, whatever the error rate or logger speed.
+    /// Bounds the creation records waiting for the app's logger, whatever the error rate or logger
+    /// speed. When 64 records wait, a new error's record is dropped: the app's logger then gets a
+    /// debug line with the number dropped, after the next record that runs. Only these debug
+    /// records can drop. Warnings, errors and telemetry never pass through this queue.
     private static let creationLog = BoundedLogQueue(label: "io.livekit.error-creation", limit: 64)
 
     @nonobjc private static func cause(_ error: Error?) -> String {

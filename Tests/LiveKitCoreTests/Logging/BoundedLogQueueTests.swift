@@ -19,8 +19,9 @@ import Foundation
 import Testing
 
 struct BoundedLogQueueTests {
-    /// A stalled logger holds at most `limit` waiting records. The rest are counted and reported
-    /// by the next record that runs, and the queue accepts work again once it drains.
+    /// A stalled logger holds at most `limit` waiting records plus the one running. Dropped work never
+    /// runs. The next record that starts reports the drop count, and the queue accepts work again
+    /// once it drains.
     @Test func aStalledLoggerHoldsOnlyTheLimit() throws {
         let queue = BoundedLogQueue(label: "test.bounded-log", limit: 4)
         let entered = DispatchSemaphore(value: 0)
@@ -52,4 +53,77 @@ struct BoundedLogQueueTests {
         try #require(done.wait(timeout: .now() + 10) == .success)
         #expect(ran.copy() == [0, 6, 0, 0, 0, 0])
     }
+
+    /// Work that submits again does not deadlock: no lock is held while work runs.
+    @Test func workCanSubmitAgain() throws {
+        let queue = BoundedLogQueue(label: "test.bounded-log.reentrant", limit: 1)
+        let done = DispatchSemaphore(value: 0)
+        queue.submit { _ in
+            queue.submit { _ in done.signal() }
+        }
+        try #require(done.wait(timeout: .now() + 10) == .success)
+    }
 }
+
+#if os(macOS) // exit tests run only there
+extension BoundedLogQueueTests {
+    /// Error creation records under saturation, and a logger that builds an error while it logs.
+    /// A process of its own: the SDK keeps the first logger it uses.
+    @Test func errorCreationRecordsUnderSaturationAndRecursion() async {
+        let result = await #expect(processExitsWith: .success, observing: [\.standardErrorContent]) {
+            final class HeldLogger: Logger, @unchecked Sendable {
+                let lines = StateSync<[String]>([])
+                let entered = DispatchSemaphore(value: 0)
+                let release = DispatchSemaphore(value: 0)
+
+                // swiftlint:disable:next function_parameter_count
+                func log(_ message: @autoclosure () -> CustomStringConvertible, _ level: LogLevel, source _: @autoclosure () -> String?,
+                         file _: StaticString, type _: Any.Type, function _: StaticString, line _: UInt, metaData _: ScopedMetadataContainer)
+                {
+                    let text = message().description
+                    guard text.hasPrefix("Created") || text.hasPrefix("Skipped") else { return }
+                    lines.mutate { $0.append("\(level) \(text)") }
+                    if text.hasSuffix("hold") {
+                        entered.signal()
+                        _ = release.wait(timeout: .now() + 10)
+                    }
+                    // A logger that builds an error while logging: the guard must keep it out.
+                    if text.hasSuffix("recurse") { _ = LiveKitError(.unknown, message: "nested") }
+                }
+            }
+            let logger = HeldLogger()
+            LiveKitSDK.setLogger(logger)
+            LiveKitSDK.disableTelemetry()
+
+            _ = LiveKitError(.unknown, message: "hold")
+            let held = logger.entered.wait(timeout: .now() + 10) == .success
+            for index in 0 ..< 200 {
+                _ = LiveKitError(.unknown, message: "burst \(index)")
+            }
+            logger.release.signal()
+            // Drained once the 64 waiting burst records are logged; only then is there room again.
+            for _ in 0 ..< 200 where logger.lines.copy().count(where: { $0.contains(": burst ") }) < 64 {
+                usleep(50000)
+            }
+            _ = LiveKitError(.unknown, message: "recurse")
+            for _ in 0 ..< 100 where !logger.lines.copy().contains(where: { $0.hasSuffix("recurse") }) {
+                usleep(50000)
+            }
+            usleep(200_000) // a nested record, if any, would follow within this time
+            let lines = logger.lines.copy()
+            let burst = lines.count { $0.contains(": burst ") }
+            let skipped = lines.compactMap { line -> Int? in
+                guard let range = line.range(of: "Skipped ") else { return nil }
+                return Int(line[range.upperBound...].prefix { $0.isNumber })
+            }
+            let report = "held=\(held) burst=\(burst) skipped=\(skipped) nested=\(lines.count { $0.contains("nested") }) "
+                + "recurse=\(lines.count { $0.hasSuffix("recurse") }) levels=\(Set(lines.map { $0.split(separator: " ")[0] }).sorted())"
+            FileHandle.standardError.write(Data("probe \(report)\n".utf8))
+        }
+        let output = result.flatMap { String(bytes: $0.standardErrorContent, encoding: .utf8) } ?? ""
+        // 64 burst records waited while "hold" ran; the other 136 dropped and were reported once.
+        #expect(output.contains("probe held=true burst=64 skipped=[136] nested=0 recurse=1 levels=[\"Debug\"]"),
+                "\(output.split(separator: "\n").filter { $0.hasPrefix("probe") })")
+    }
+}
+#endif
