@@ -173,7 +173,10 @@ final class AsyncCompleter<T: Sendable>: @unchecked Sendable, Loggable {
     func resume(throwing error: Error) {
         // Only the kind: an error's text can carry a participant identity.
         let kind = (error as? LiveKitError).map { "\($0.type)" } ?? "\(type(of: error))"
-        log("completer failed: label=\(label) error=\(error)", .error, exported: "completer failed: error=\(kind)", toTelemetry: !error.isExpectedLogEnd)
+        // An RPC error's message and payload come from the peer's app; its caller receives them in
+        // the thrown error, so the logger gets the code only.
+        let detail = (error as? RpcError).map { "RpcError(code: \($0.code))" } ?? "\(error)"
+        log("completer failed: label=\(label) error=\(detail)", .error, exported: "completer failed: error=\(kind)", toTelemetry: !error.isExpectedLogEnd)
         resume(with: .failure(error))
     }
 
