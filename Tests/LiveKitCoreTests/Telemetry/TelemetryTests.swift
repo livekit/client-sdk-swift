@@ -172,7 +172,7 @@ struct TelemetryTests {
         room._state.onDidMutate = { newState, oldState in
             observer?(newState, oldState)
             guard newState.token != nil, newState.token != oldState.token else { return }
-            let span = newState.connectSpan?.telemetry
+            let span = newState.connectAttempt?.span
             atSetServer.mutate { $0.append((span, span.map { !$0.isEnded() } ?? false)) }
             // The observer runs synchronously on the connecting task, inside its mutation.
             if cancelled { withUnsafeCurrentTask { $0?.cancel() } }

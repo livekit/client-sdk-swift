@@ -204,6 +204,12 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
     // MARK: - State
 
+    /// A connect's telemetry attempt, compared by identity.
+    struct ConnectAttempt: Equatable {
+        let span: TelemetrySpan
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.span === rhs.span }
+    }
+
     struct State: Equatable {
         // Options
         var connectOptions: ConnectOptions
@@ -250,6 +256,9 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
 
         // Timing
         var connectSpan: Span?
+        /// The staged connect's telemetry attempt, from the mutation that stages it: the app's
+        /// `connectSpan` joins it only after the lock is released.
+        var connectAttempt: ConnectAttempt?
 
         // Agents
         var transcriptionReceivedTimes: [String: Date] = [:]
@@ -492,31 +501,8 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         // options): carried across full reconnects, released on disconnect.
         let dependencies = ConnectionDependencies(idle: state.stage.idle, room: self, roomOptions: state.roomOptions)
 
-        // One connect() = one attempt; reconnect cycles get their own spans. The tracer is app code
-        // and may read this Room's state, so it runs before the state lock is taken.
-        let span = sharedTracing.beginSpan("connect")
-
-        // The attempt starts once staging succeeds (a refused one has none), in the same mutation
-        // and so before the observer hands the URL and token to `setServer`: an open `lk.connect`
-        // holds cached uploads. The catch below is what ends it. `start` is a core call made under
-        // this Room's state lock, as the observer's `setServer` and `setRoom` already are.
-        let attempt: TelemetrySpan?
-        do {
-            attempt = try _state.mutate {
-                try $0.stage.begin(dependencies)
-                let attempt = telemetryScope?.start(name: .connect, parent: nil)
-                span.telemetry = attempt
-                $0.connectSpan = span
-                $0.providedUrl = providedUrl
-                $0.token = token
-                $0.connectionState = .connecting
-                return attempt
-            }
-        } catch {
-            // Staging refused this connect: end the app's span, outside the lock, so it is not left open.
-            span.end()
-            throw error
-        }
+        // One connect() = one attempt; reconnect cycles get their own spans.
+        let (span, attempt) = try beginConnectAttempt(dependencies, url: providedUrl, token: token)
 
         // E2EE wiring: delegate registration and cryptors, then the pairs' manager — installed
         // for every options branch: sending consults the manager's data-channel toggle, but
@@ -585,14 +571,14 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
                 // Final check if cancelled, don't fire connected events
                 try Task.checkCancellation()
 
-                connectSpan?.record("room_connected")
+                span.record("room_connected")
 
                 _state.mutate {
                     $0.connectedUrl = finalUrl
                     $0.connectionState = .connected
                 }
 
-                connectSpan?.end()
+                span.end()
 
                 // Publish mic if mic task was created (its own span: `lk.connect` has ended)
                 if let createMicrophoneTrackTask, !createMicrophoneTrackTask.isCancelled {
@@ -603,7 +589,8 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
                 }
             } catch {
                 log("Failed to resolve a region or connect: \(error)")
-                attempt?.end(with: error)
+                // The telemetry attempt with the error, then the app's span: each begun span ends once.
+                span.end(with: error)
                 // Stop the track if it was created but not published
                 if let createMicrophoneTrackTask, !createMicrophoneTrackTask.isCancelled,
                    case let .success(track) = await createMicrophoneTrackTask.result
@@ -617,6 +604,37 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         }
 
         log("Connected to \(String(describing: self))", .info)
+    }
+
+    /// Admits one `connect()`: stages its dependencies and starts the telemetry attempt, then opens the
+    /// app's span. A refused connect (another one is staged) throws before the tracer is called.
+    ///
+    /// The attempt starts in the staging mutation, before the observer hands the URL and token to
+    /// `setServer`: an open `lk.connect` holds cached uploads. `start` is a core call made under this
+    /// Room's state lock, as the observer's `setServer` and `setRoom` already are. The tracer is app
+    /// code that can read this Room, so it runs after the lock is released. Its span becomes the
+    /// Room's `connectSpan` only while this attempt is still the staged one: a concurrent connect
+    /// that took over meanwhile keeps its own. The caller ends the returned span, outside the lock.
+    func beginConnectAttempt(_ dependencies: ConnectionDependencies,
+                             url: URL,
+                             token: String,
+                             tracing: any Tracing = sharedTracing) throws -> (span: Span, attempt: TelemetrySpan?)
+    {
+        let attempt = try _state.mutate {
+            try $0.stage.begin(dependencies)
+            let attempt = telemetryScope?.start(name: .connect, parent: nil)
+            $0.connectAttempt = attempt.map(ConnectAttempt.init)
+            $0.providedUrl = url
+            $0.token = token
+            $0.connectionState = .connecting
+            return attempt
+        }
+        let span = tracing.beginSpan("connect")
+        span.telemetry = attempt
+        _state.mutate {
+            if $0.stage.connection === dependencies { $0.connectSpan = span }
+        }
+        return (span, attempt)
     }
 
     public func disconnect() async {
