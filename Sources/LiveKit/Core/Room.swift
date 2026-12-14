@@ -613,8 +613,10 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
     /// `setServer`: an open `lk.connect` holds cached uploads. `start` is a core call made under this
     /// Room's state lock, as the observer's `setServer` and `setRoom` already are. The tracer is app
     /// code that can read this Room, so it runs after the lock is released. Its span becomes the
-    /// Room's `connectSpan` only while this attempt is still the staged one: a concurrent connect
-    /// that took over meanwhile keeps its own. The caller ends the returned span, outside the lock.
+    /// Room's `connectSpan` only while this attempt is still the staged one. If a concurrent connect
+    /// took over meanwhile (its `cleanUp()` retired this stage), this attempt ends its span and
+    /// throws a cancellation before it can reach E2EE, the shared signal client or `cleanUp()`,
+    /// which now belong to the other connect. The caller ends the returned span, outside the lock.
     func beginConnectAttempt(_ dependencies: ConnectionDependencies,
                              url: URL,
                              token: String,
@@ -631,8 +633,15 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         }
         let span = tracing.beginSpan("connect")
         span.telemetry = attempt
-        _state.mutate {
-            if $0.stage.connection === dependencies { $0.connectSpan = span }
+        let owned = _state.mutate {
+            guard $0.stage.connection === dependencies else { return false }
+            $0.connectSpan = span
+            return true
+        }
+        guard owned else {
+            let error = LiveKitError(.cancelled, message: "Another connect took over this Room")
+            span.end(with: error)
+            throw error
         }
         return (span, attempt)
     }

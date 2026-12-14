@@ -70,9 +70,9 @@ struct ConnectAdmissionTests {
     }
 
     /// A concurrent connect takes over while the tracer runs (its `cleanUp` retires this attempt's
-    /// stage, then it stages its own): the tracer can read the Room, and this attempt's span does
-    /// not replace the other connect's.
-    @Test func aConnectOvertakenDuringTheTracerKeepsTheOtherSpan() throws {
+    /// stage, then it stages its own): the tracer can read the Room, this attempt ends its span and
+    /// stops, and the other connect keeps its span and stage.
+    @Test func aConnectOvertakenDuringTheTracerStopsAndKeepsTheOtherSpan() {
         let room = Room()
         let tracer = CountingTracer()
         let other = dependencies(room)
@@ -83,13 +83,14 @@ struct ConnectAdmissionTests {
             try? room._state.mutate { try $0.stage.begin(other) }
             room._state.mutate { $0.connectSpan = otherSpan }
         }
-        let (span, _) = try room.beginConnectAttempt(dependencies(room), url: #require(URL(string: "ws://127.0.0.1:1")), token: "t", tracing: tracer)
+        let error = #expect(throws: LiveKitError.self) {
+            try room.beginConnectAttempt(dependencies(room), url: URL(string: "ws://127.0.0.1:1")!, token: "t", tracing: tracer)
+        }
+        #expect(error?.type == .cancelled)
         #expect(tracer.began.copy() == 1)
-        #expect(span !== otherSpan)
+        #expect(tracer.ended.copy() == 1)
         #expect(room.connectSpan === otherSpan)
         #expect(room._state.stage.connection === other)
-        span.end()
-        #expect(tracer.ended.copy() == 1)
     }
 }
 
