@@ -492,22 +492,30 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         // options): carried across full reconnects, released on disconnect.
         let dependencies = ConnectionDependencies(idle: state.stage.idle, room: self, roomOptions: state.roomOptions)
 
+        // One connect() = one attempt; reconnect cycles get their own spans. The tracer is app code
+        // and may read this Room's state, so it runs before the state lock is taken.
+        let span = sharedTracing.beginSpan("connect")
+
         // The attempt starts once staging succeeds (a refused one has none), in the same mutation
         // and so before the observer hands the URL and token to `setServer`: an open `lk.connect`
         // holds cached uploads. The catch below is what ends it. `start` is a core call made under
         // this Room's state lock, as the observer's `setServer` and `setRoom` already are.
-        let attempt = try _state.mutate {
-            try $0.stage.begin(dependencies)
-            // One connect() = one attempt; reconnect cycles get their own spans. The app's tracer
-            // opens it only once staging succeeded, so a refused connect leaves no span unended.
-            let span = sharedTracing.beginSpan("connect")
-            let attempt = telemetryScope?.start(name: .connect, parent: nil)
-            span.telemetry = attempt
-            $0.connectSpan = span
-            $0.providedUrl = providedUrl
-            $0.token = token
-            $0.connectionState = .connecting
-            return attempt
+        let attempt: TelemetrySpan?
+        do {
+            attempt = try _state.mutate {
+                try $0.stage.begin(dependencies)
+                let attempt = telemetryScope?.start(name: .connect, parent: nil)
+                span.telemetry = attempt
+                $0.connectSpan = span
+                $0.providedUrl = providedUrl
+                $0.token = token
+                $0.connectionState = .connecting
+                return attempt
+            }
+        } catch {
+            // Staging refused this connect: end the app's span, outside the lock, so it is not left open.
+            span.end()
+            throw error
         }
 
         // E2EE wiring: delegate registration and cryptors, then the pairs' manager — installed
