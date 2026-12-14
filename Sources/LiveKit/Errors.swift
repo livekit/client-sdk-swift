@@ -229,12 +229,18 @@ public class LiveKitError: NSError, @unchecked Sendable, Loggable {
         guard !isCancellation, !Self.reportingCreation else { return }
         // Construction can occur under an SDK or caller lock. Invoke arbitrary app code after
         // leaving that stack. A logger that itself constructs an error must not feed back here.
-        DispatchQueue.global(qos: .utility).async { [self] in
+        Self.creationLog.submit { [self] skipped in
             Self.$reportingCreation.withValue(true) {
                 log("Created \(type)\(message.map { ": \($0)" } ?? "")\(Self.cause(internalError))", .debug)
+                if skipped > 0 {
+                    log("Skipped \(skipped) error creation records: the logger fell behind", .debug)
+                }
             }
         }
     }
+
+    /// Bounds the creation records waiting for the app's logger, whatever the error rate or logger speed.
+    private static let creationLog = BoundedLogQueue(label: "io.livekit.error-creation", limit: 64)
 
     @nonobjc private static func cause(_ error: Error?) -> String {
         switch error {
