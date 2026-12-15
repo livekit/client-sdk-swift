@@ -20,19 +20,55 @@ import AVFoundation
 
 internal import LiveKitWebRTC
 
+/// Controls who configures and activates `AVAudioSession` on iOS, tvOS, and visionOS.
+public enum AudioSessionManagementMode: Sendable, Equatable {
+    /// The SDK configures the session category and mode and activates or deactivates it automatically.
+    case automatic
+    /// The SDK configures and restores the session category and mode (such as `.playAndRecord` after
+    /// a media services reset), while an external call system (such as CallKit) owns session activation.
+    case externalCallSystem
+    /// The app owns both audio session configuration and activation. The SDK does not touch `AVAudioSession`.
+    case manual
+}
+
 /// An ``AudioEngineObserver`` that configures the `AVAudioSession` based on the state of the audio engine.
 public class AudioSessionEngineObserver: AudioEngineObserver, Loggable, @unchecked Sendable {
+    /// Controls who configures and activates `AVAudioSession`.
+    ///
+    /// Changing this mode automatically aligns ``AudioManager/mediaServicesResetRecovery`` and
+    /// ``AudioManager/interruptionRecovery`` unless either policy was set explicitly:
+    /// `.automatic` selects `.automatic`, while `.externalCallSystem` and `.manual` select `.manual`.
+    ///
+    /// > Note: Set this before connecting to a room or activating a CallKit call.
+    ///
+    /// Default value: ``AudioSessionManagementMode/automatic``
+    public var managementMode: AudioSessionManagementMode {
+        get { _state.managementMode }
+        set {
+            let result = _state.mutate { state -> (oldMode: AudioSessionManagementMode, observer: (@Sendable (AudioSessionManagementMode) -> Void)?)? in
+                guard state.managementMode != newValue else { return nil }
+                let oldMode = state.managementMode
+                state.managementMode = newValue
+                return (oldMode, state.onManagementModeDidChange)
+            }
+            if let result {
+                log("AudioSession managementMode changed: \(result.oldMode) -> \(newValue)", .info)
+                result.observer?(newValue)
+            }
+        }
+    }
+
     /// Controls automatic configuration of the `AVAudioSession` based on audio engine state.
     ///
-    /// - When `true`: The `AVAudioSession` is automatically configured based on the audio engine state
-    /// - When `false`: Manual configuration of the `AVAudioSession` is required
+    /// Bridges to ``managementMode``: `true` maps to ``AudioSessionManagementMode/automatic``
+    /// and setting `false` switches to ``AudioSessionManagementMode/manual``.
     ///
     /// > Note: It is recommended to set this value before connecting to a room.
     ///
     /// Default value: `true`
     public var isAutomaticConfigurationEnabled: Bool {
-        get { _state.isAutomaticConfigurationEnabled }
-        set { _state.mutate { $0.isAutomaticConfigurationEnabled = newValue } }
+        get { managementMode == .automatic }
+        set { managementMode = newValue ? .automatic : .manual }
     }
 
     /// Controls whether the audio session is deactivated when the audio engine stops.
@@ -67,9 +103,14 @@ public class AudioSessionEngineObserver: AudioEngineObserver, Loggable, @uncheck
     struct State {
         var next: (any AudioEngineObserver)?
 
-        var isAutomaticConfigurationEnabled: Bool = true
+        var managementMode: AudioSessionManagementMode = .automatic
         var isAutomaticDeactivationEnabled: Bool = true
         var isSpeakerOutputPreferred: Bool = true
+        var needsActivation: Bool = false
+        var preserveSessionOnNextEngineDisable: Bool = false
+        var hasExplicitMediaServicesResetRecoveryPolicy: Bool = false
+        var hasExplicitInterruptionRecoveryPolicy: Bool = false
+        var onManagementModeDidChange: (@Sendable (AudioSessionManagementMode) -> Void)?
 
         // Whether the next capture is expected to use Apple's voice processing
         // path. Updated by AudioManager before recording starts, since the ADM
@@ -86,7 +127,7 @@ public class AudioSessionEngineObserver: AudioEngineObserver, Loggable, @uncheck
 
     let _state = StateSync(State())
 
-    private let sessionRequirementId = UUID()
+    let sessionRequirementId = UUID()
 
     public var next: (any AudioEngineObserver)? {
         get { _state.next }
@@ -97,13 +138,18 @@ public class AudioSessionEngineObserver: AudioEngineObserver, Loggable, @uncheck
         _state.onDidMutate = { [weak self] new, old in
             guard let self,
                   new.isSpeakerOutputPreferred != old.isSpeakerOutputPreferred ||
-                  new.isPlatformVoiceProcessingExpected != old.isPlatformVoiceProcessingExpected else { return }
+                  new.isPlatformVoiceProcessingExpected != old.isPlatformVoiceProcessingExpected ||
+                  (new.managementMode != old.managementMode && new.managementMode != .manual) else { return }
             do {
                 try configureIfNeeded(oldState: old, newState: new)
             } catch {
                 log("Failed to configure audio session after configuration preference change: \(error)", .error)
             }
         }
+    }
+
+    func setOnManagementModeDidChange(_ handler: @escaping @Sendable (AudioSessionManagementMode) -> Void) {
+        _state.mutate { $0.onManagementModeDidChange = handler }
     }
 
     /// Updates the expected voice processing implementation for the next capture.
@@ -153,15 +199,20 @@ public class AudioSessionEngineObserver: AudioEngineObserver, Loggable, @uncheck
             block(&$0.sessionRequirements)
             guard $0.sessionRequirements != oldState.sessionRequirements else { return nil }
 
+            let isEngineStop = ($0.sessionRequirements[sessionRequirementId] == nil)
+            let isResetTeardown = isEngineStop && oldState.preserveSessionOnNextEngineDisable
             if $0.isRecordingEnabled {
                 $0.hasRecorded = true
-            } else if $0.sessionRequirements[sessionRequirementId] == nil {
-                // The WebRTC engine stopped, so the next one starts a fresh
-                // session. Keyed on the engine's own requirement rather than on
-                // all of them: an externally held playout requirement (a
-                // prepared `SoundPlayer` sound, say) outlives the call and
-                // must not pin the category to `.playAndRecord`.
-                $0.hasRecorded = false
+            } else if isEngineStop {
+                $0.preserveSessionOnNextEngineDisable = false
+                if !isResetTeardown {
+                    // The WebRTC engine stopped, so the next one starts a fresh
+                    // session. Keyed on the engine's own requirement rather than on
+                    // all of them: an externally held playout requirement (a
+                    // prepared `SoundPlayer` sound, say) outlives the call and
+                    // must not pin the category to `.playAndRecord`.
+                    $0.hasRecorded = false
+                }
             }
 
             // Every requirement stayed or shrank, so this is a release. Rolling a
@@ -173,6 +224,12 @@ public class AudioSessionEngineObserver: AudioEngineObserver, Loggable, @uncheck
 
             do {
                 try configureIfNeeded(oldState: oldState, newState: $0)
+                if $0.managementMode == .automatic,
+                   AudioManager.shared._state.customConfigureFunc == nil,
+                   $0.isRecordingEnabled || $0.isPlayoutEnabled
+                {
+                    $0.needsActivation = false
+                }
                 return nil
             } catch {
                 if !isRelease {
@@ -190,7 +247,7 @@ public class AudioSessionEngineObserver: AudioEngineObserver, Loggable, @uncheck
     // MARK: - Audio Session Configuration
 
     func configureIfNeeded(oldState: State, newState: State) throws {
-        guard newState.isAutomaticConfigurationEnabled else { return }
+        guard newState.managementMode != .manual else { return }
 
         // Deprecated: `customConfigureAudioSessionFunc` overrides the default configuration.
         // This path does not support error propagation since the legacy func returns Void.
@@ -205,75 +262,70 @@ public class AudioSessionEngineObserver: AudioEngineObserver, Loggable, @uncheck
         try configureAudioSession(oldState: oldState, newState: newState)
     }
 
-    @Sendable private func configureAudioSession(oldState: State, newState: State) throws {
+    func applyAudioSessionCategory(_ config: AudioSessionConfiguration, ioBufferDuration: TimeInterval) throws {
         let session = AVAudioSession.sharedInstance()
+        try session.setCategory(config.category, mode: config.mode, options: config.categoryOptions)
+        // Request WebRTC's preferred IO buffer duration (0.02s / 20ms, defined as
+        // RTCAudioSessionHighPerformanceIOBufferDuration in RTCAudioSessionConfiguration.m).
+        // WebRTC also sets this internally via RTCAudioSession+Configuration.mm when
+        // configuring the audio session, but we set it here as well since we manage the
+        // session category ourselves. This is only a hint, iOS may ignore it and negotiate
+        // a larger buffer on some devices, causing kAudioUnitErr_TooManyFramesToProcess (-10874).
+        // As a fallback, MixerEngineObserver sets maximumFramesToRender on its nodes to
+        // handle larger-than-expected buffer sizes.
+        // See: https://developer.apple.com/documentation/avfaudio/avaudiosession/setpreferrediobufferduration(_:)
+        // See: https://developer.apple.com/library/archive/qa/qa1631/_index.html
+        try session.setPreferredIOBufferDuration(ioBufferDuration)
+    }
 
-        log("configure isRecordingEnabled: \(newState.isRecordingEnabled), isPlayoutEnabled: \(newState.isPlayoutEnabled)")
+    func applyAudioSessionActive(_ active: Bool) throws {
+        let session = AVAudioSession.sharedInstance()
+        if active {
+            try session.setActive(true)
+        } else {
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    @Sendable private func configureAudioSession(oldState: State, newState: State) throws {
+        log("configure isRecordingEnabled: \(newState.isRecordingEnabled), isPlayoutEnabled: \(newState.isPlayoutEnabled), mode: \(newState.managementMode), needsActivation: \(oldState.needsActivation), preserveOnReset: \(oldState.preserveSessionOnNextEngineDisable)")
 
         if !newState.isPlayoutEnabled, !newState.isRecordingEnabled, oldState.isPlayoutEnabled || oldState.isRecordingEnabled {
-            if newState.isAutomaticDeactivationEnabled {
+            if newState.managementMode == .automatic,
+               newState.isAutomaticDeactivationEnabled,
+               !oldState.preserveSessionOnNextEngineDisable
+            {
                 do {
                     log("AudioSession deactivating...")
-                    try session.setActive(false, options: .notifyOthersOnDeactivation)
+                    try applyAudioSessionActive(false)
                 } catch {
                     log("AudioSession failed to deactivate with error: \(error)", .error)
                     throw error
                 }
             } else {
-                log("AudioSession deactivation skipped...")
+                log("AudioSession deactivation skipped (mode: \(newState.managementMode), autoDeactivate: \(newState.isAutomaticDeactivationEnabled), preserveOnReset: \(oldState.preserveSessionOnNextEngineDisable))")
             }
         } else if newState.isRecordingEnabled || newState.isPlayoutEnabled {
             let config = Self.selectConfiguration(state: newState)
+            let ioBufferDuration = LKRTCAudioSessionConfiguration.webRTC().ioBufferDuration
 
             do {
                 log("AudioSession configuring category to: \(config.category), mode: \(config.mode)")
-                try session.setCategory(config.category, mode: config.mode, options: config.categoryOptions)
-                // Request WebRTC's preferred IO buffer duration (0.02s / 20ms, defined as
-                // RTCAudioSessionHighPerformanceIOBufferDuration in RTCAudioSessionConfiguration.m).
-                // WebRTC also sets this internally via RTCAudioSession+Configuration.mm when
-                // configuring the audio session, but we set it here as well since we manage the
-                // session category ourselves. This is only a hint, iOS may ignore it and negotiate
-                // a larger buffer on some devices, causing kAudioUnitErr_TooManyFramesToProcess (-10874).
-                // As a fallback, MixerEngineObserver sets maximumFramesToRender on its nodes to
-                // handle larger-than-expected buffer sizes.
-                // See: https://developer.apple.com/documentation/avfaudio/avaudiosession/setpreferrediobufferduration(_:)
-                // See: https://developer.apple.com/library/archive/qa/qa1631/_index.html
-                try session.setPreferredIOBufferDuration(LKRTCAudioSessionConfiguration.webRTC().ioBufferDuration)
+                try applyAudioSessionCategory(config, ioBufferDuration: ioBufferDuration)
             } catch {
                 log("AudioSession failed to configure with error: \(error)", .error)
                 throw error
             }
 
-            if !oldState.isPlayoutEnabled, !oldState.isRecordingEnabled {
+            if Self.requiresActivation(oldState: oldState, newState: newState) {
                 do {
-                    log("AudioSession activating...")
-                    try session.setActive(true)
+                    log("AudioSession activating... (needsActivation: \(oldState.needsActivation || newState.needsActivation))")
+                    try applyAudioSessionActive(true)
                 } catch {
                     log("AudioSession failed to activate AudioSession with error: \(error)", .error)
                     throw error
                 }
             }
-        }
-    }
-
-    /// Picks the audio session configuration for the given state.
-    ///
-    /// `.playAndRecord` is selected while recording is active and stays selected
-    /// until the audio engine stops (`hasRecorded`), so muting the microphone no
-    /// longer flips the category back to `.playback` — a mid-session category
-    /// change tears down Apple's Voice Processing I/O and leaves echo
-    /// cancellation off until the session ends.
-    ///
-    /// The chat modes engage iOS's call-tuned speaker gain and are only kept when
-    /// Apple voice processing provides its compensating loudness stage. With
-    /// software processing the media-tuned presets keep remote audio at media
-    /// playback loudness.
-    static func selectConfiguration(state: State) -> AudioSessionConfiguration {
-        guard state.isRecordingEnabled || state.hasRecorded else { return .playback }
-        return if state.isPlatformVoiceProcessingExpected {
-            state.isSpeakerOutputPreferred ? .playAndRecordSpeaker : .playAndRecordReceiver
-        } else {
-            state.isSpeakerOutputPreferred ? .playAndRecordSpeakerMedia : .playAndRecordReceiverMedia
         }
     }
 
