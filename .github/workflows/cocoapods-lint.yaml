@@ -18,6 +18,10 @@ jobs:
         include:
           - os: macos-26
             xcode: 26.6
+            swift: "6.2"
+          - os: macos-26
+            xcode: 26.6
+            swift: "5.9"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -41,10 +45,11 @@ jobs:
             --no-clean \
             --allow-warnings \
             --verbose \
+            --swift-version=${{ matrix.swift }} \
             --sources=https://github.com/livekit/podspecs.git/,https://cdn.cocoapods.org/
       - name: Upload Validation Directory (Failure Only)
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           path: ${{ steps.lib-lint.outputs.validation_dir }}
-          name: validation-xcode${{ matrix.xcode }}
+          name: validation-xcode${{ matrix.xcode }}-swift${{ matrix.swift }}
