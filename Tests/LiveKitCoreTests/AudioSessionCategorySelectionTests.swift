@@ -126,9 +126,7 @@ struct AudioSessionCategorySelectionTests {
 
     /// Replaces the session configuration so a test can make it fail on demand.
     ///
-    /// Overrides `configureIfNeeded` and not the `AVAudioSession` calls below it. That step returns early
-    /// while `AudioManager.shared` has a custom configure function, which another suite sets, so an
-    /// override below it would be skipped when the suites run in parallel.
+    /// Overrides `configureIfNeeded` instead of touching `AVAudioSession` in unit tests.
     private final class FailingObserver: AudioSessionEngineObserver, @unchecked Sendable {
         struct Failure: Error {}
 
@@ -242,6 +240,48 @@ struct AudioSessionCategorySelectionTests {
         #expect(result == kAudioEngineErrorFailedToConfigureAudioSession)
         #expect(observer._state.isPlayoutEnabled)
         #expect(!observer._state.isRecordingEnabled)
+    }
+
+    // MARK: - Legacy configuration hook
+
+    @Test func legacyConfigureHookMapsEngineTransitions() {
+        struct Transition: Equatable {
+            let oldLocal: Int
+            let oldRemote: Int
+            let newLocal: Int
+            let newRemote: Int
+            let newTrackState: AudioManager.TrackState
+        }
+
+        let observer = Observer()
+        let engine = AVAudioEngine()
+        let transitions = StateSync<[Transition]>([])
+
+        observer._legacyState.mutate {
+            $0.customConfigureFunc = { newState, oldState in
+                transitions.mutate {
+                    $0.append(Transition(
+                        oldLocal: oldState.localTracksCount,
+                        oldRemote: oldState.remoteTracksCount,
+                        newLocal: newState.localTracksCount,
+                        newRemote: newState.remoteTracksCount,
+                        newTrackState: newState.trackState,
+                    ))
+                }
+            }
+        }
+
+        #expect(observer.engineWillEnable(engine, isPlayoutEnabled: true, isRecordingEnabled: false) == 0)
+        #expect(observer.engineWillEnable(engine, isPlayoutEnabled: true, isRecordingEnabled: true) == 0)
+        #expect(observer.engineDidDisable(engine, isPlayoutEnabled: true, isRecordingEnabled: false) == 0)
+        #expect(observer.engineDidDisable(engine, isPlayoutEnabled: false, isRecordingEnabled: false) == 0)
+
+        #expect(transitions.copy() == [
+            Transition(oldLocal: 0, oldRemote: 0, newLocal: 0, newRemote: 1, newTrackState: .remoteOnly),
+            Transition(oldLocal: 0, oldRemote: 1, newLocal: 1, newRemote: 1, newTrackState: .localAndRemote),
+            Transition(oldLocal: 1, oldRemote: 1, newLocal: 0, newRemote: 1, newTrackState: .remoteOnly),
+            Transition(oldLocal: 0, oldRemote: 1, newLocal: 0, newRemote: 0, newTrackState: .none),
+        ])
     }
 }
 

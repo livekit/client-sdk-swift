@@ -85,6 +85,7 @@ public class AudioSessionEngineObserver: AudioEngineObserver, Loggable, @uncheck
     }
 
     let _state = StateSync(State())
+    let _legacyState = StateSync(LegacyState())
 
     private let sessionRequirementId = UUID()
 
@@ -192,13 +193,7 @@ public class AudioSessionEngineObserver: AudioEngineObserver, Loggable, @uncheck
     func configureIfNeeded(oldState: State, newState: State) throws {
         guard newState.isAutomaticConfigurationEnabled else { return }
 
-        // Deprecated: `customConfigureAudioSessionFunc` overrides the default configuration.
-        // This path does not support error propagation since the legacy func returns Void.
-        // Use `set(engineObservers:)` with a custom `AudioEngineObserver` instead.
-        if let legacyConfigFunc = AudioManager.shared._state.customConfigureFunc {
-            let oldLegacy = AudioManager.State(localTracksCount: oldState.isRecordingEnabled ? 1 : 0, remoteTracksCount: oldState.isPlayoutEnabled ? 1 : 0)
-            let newLegacy = AudioManager.State(localTracksCount: newState.isRecordingEnabled ? 1 : 0, remoteTracksCount: newState.isPlayoutEnabled ? 1 : 0)
-            legacyConfigFunc(newLegacy, oldLegacy)
+        if invokeLegacyConfigureIfNeeded(oldState: oldState, newState: newState) {
             return
         }
 

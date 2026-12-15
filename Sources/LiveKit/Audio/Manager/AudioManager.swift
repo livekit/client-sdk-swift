@@ -120,26 +120,6 @@ public class AudioManager: Loggable {
     public typealias OnSpeechActivity = @Sendable (_ audioManager: AudioManager, _ event: SpeechActivityEvent) -> Void
 
     #if os(iOS) || os(visionOS) || os(tvOS)
-
-    @available(*, deprecated)
-    public typealias ConfigureAudioSessionFunc = @Sendable (_ newState: State,
-                                                            _ oldState: State) -> Void
-
-    /// Use this to provide a custom function to configure the audio session, overriding the default behavior
-    /// provided by ``defaultConfigureAudioSessionFunc(newState:oldState:)``.
-    ///
-    /// - Important: This method should return immediately and must not block.
-    /// - Note: Once set, the following properties will no longer be effective:
-    ///   - ``sessionConfiguration``
-    ///   - ``isSpeakerOutputPreferred``
-    ///
-    /// If you want to revert to default behavior, set this to `nil`.
-    @available(*, deprecated, message: "Use `set(engineObservers:)` instead. See `AudioSessionEngineObserver` for example.")
-    public var customConfigureAudioSessionFunc: ConfigureAudioSessionFunc? {
-        get { _state.customConfigureFunc }
-        set { _state.mutate { $0.customConfigureFunc = newValue } }
-    }
-
     /// Determines whether the device's built-in speaker or receiver is preferred for audio output.
     ///
     /// - Defaults to `true`, indicating that the speaker is preferred.
@@ -151,48 +131,12 @@ public class AudioManager: Loggable {
         get { audioSession.isSpeakerOutputPreferred }
         set { audioSession.isSpeakerOutputPreferred = newValue }
     }
-
-    /// Specifies a fixed configuration for the audio session, overriding dynamic adjustments.
-    ///
-    /// If this property is set, it will take precedence over any dynamic configuration logic, including
-    /// the value of ``isSpeakerOutputPreferred``.
-    ///
-    /// This property is ignored if ``customConfigureAudioSessionFunc`` is set.
-    public var sessionConfiguration: AudioSessionConfiguration? {
-        get { _state.sessionConfiguration }
-        set { _state.mutate { $0.sessionConfiguration = newValue } }
-    }
-
-    @available(*, deprecated)
-    public enum TrackState {
-        case none
-        case localOnly
-        case remoteOnly
-        case localAndRemote
-    }
     #endif
 
-    public struct State: @unchecked Sendable {
+    struct InternalState: @unchecked Sendable {
         var engineObservers = [any AudioEngineObserver]()
         var onDevicesDidUpdate: OnDevicesDidUpdate?
         var onMutedSpeechActivity: OnSpeechActivity?
-
-        #if os(iOS) || os(visionOS) || os(tvOS)
-        // Keep this var within State so it's protected by UnfairLock
-        public var localTracksCount: Int = 0
-        public var remoteTracksCount: Int = 0
-        public var customConfigureFunc: ConfigureAudioSessionFunc?
-        public var sessionConfiguration: AudioSessionConfiguration?
-
-        public var trackState: TrackState {
-            switch (localTracksCount > 0, remoteTracksCount > 0) {
-            case (true, false): .localOnly
-            case (false, true): .remoteOnly
-            case (true, true): .localAndRemote
-            default: .none
-            }
-        }
-        #endif
     }
 
     // MARK: - AudioProcessingModule
@@ -554,7 +498,7 @@ public class AudioManager: Loggable {
 
     // MARK: - Internal
 
-    let _state: StateSync<State>
+    let _state: StateSync<InternalState>
 
     let _admDelegateAdapter = AudioDeviceModuleDelegateAdapter()
 
@@ -564,7 +508,7 @@ public class AudioManager: Loggable {
         #else
         let engineObservers: [any AudioEngineObserver] = [mixer]
         #endif
-        _state = StateSync(State(engineObservers: engineObservers))
+        _state = StateSync(InternalState(engineObservers: engineObservers))
         _admDelegateAdapter.audioManager = self
         RTC.audioDeviceModule.observer = _admDelegateAdapter
     }
