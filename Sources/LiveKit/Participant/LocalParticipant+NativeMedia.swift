@@ -64,11 +64,11 @@ extension LocalParticipant {
             source = existing
         } else {
             try await LiveKitSDK.ensureMicrophoneAccessForRecording()
-            source = try await session.createMicrophoneTrack(name: options.name ?? audio.name, deviceId: nil)
+            source = try await NativeLocalAudioTrack.microphone(name: options.name ?? audio.name, deviceId: nil)
             audio.nativeAudio.mutate { $0 = source }
         }
         do {
-            let native = try await source.publish(options: ffiOptions)
+            let native = try await source.publish(room: session, options: ffiOptions)
             audio.nativePublication.mutate { $0 = native }
             try Task.checkCancellation()
             guard room.nativeRoom.copy() === session else { throw CancellationError() }
@@ -90,7 +90,7 @@ extension LocalParticipant {
             return publication
         } catch {
             if let native = audio.nativePublication.copy() { try? await session.unpublish(publication: native) }
-            try? await source.release()
+            await source.release()
             await audio.detachNativeSource()
             throw LiveKitError.mappingNative(error)
         }
@@ -109,14 +109,14 @@ extension LocalParticipant {
             let source: NativeLocalVideoTrack = if let existing = track.nativeVideo.copy(), (try? existing.info()) != nil {
                 existing
             } else {
-                try await session.createVideoTrack(name: options.name ?? track.name, width: UInt32(dimensions.width), height: UInt32(dimensions.height), screencast: track.source == .screenShareVideo)
+                try await NativeLocalVideoTrack(name: options.name ?? track.name, width: UInt32(dimensions.width), height: UInt32(dimensions.height), screencast: track.source == .screenShareVideo)
             }
             track.nativeVideo.mutate { $0 = source }
             do {
                 let bridge = NativeVideoCapture(source: source)
                 track.nativeCapture.mutate { $0 = bridge }
                 track.add(videoRenderer: bridge)
-                let native = try await source.publish(options: ffiOptions)
+                let native = try await source.publish(room: session, options: ffiOptions)
                 track.nativePublication.mutate { $0 = native }
                 try Task.checkCancellation()
                 guard room.nativeRoom.copy() === session else { throw CancellationError() }
@@ -132,7 +132,7 @@ extension LocalParticipant {
                 return publication
             } catch {
                 if let native = track.nativePublication.copy() { try? await session.unpublish(publication: native) }
-                try? await source.release()
+                await source.release()
                 await track.detachNativeSource()
                 throw LiveKitError.mappingNative(error)
             }

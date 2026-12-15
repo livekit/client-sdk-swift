@@ -85,7 +85,7 @@ extension NativeRoomTests {
     private func publishAudio(_ sender: Room, microphone: Bool) async throws -> (LocalTrackPublication, NativeLocalAudioTrack?) {
         if microphone { return try (#require(try await sender.localParticipant.setMicrophone(enabled: true)), nil) }
         let track = await LocalAudioTrack.createTrack(reportStatistics: true)
-        let source = try await sender.requireNativeRoom().createAudioTrack(name: track.name, channels: 1)
+        let source = try await NativeLocalAudioTrack(name: track.name, channels: 1)
         track.nativeAudio.mutate { $0 = source }
         let publication = try await sender.localParticipant.publish(audioTrack: track)
         #expect(publication.track === track)
@@ -103,41 +103,17 @@ extension NativeRoomTests {
         #expect(track.videoFrame?.timeStampNs == 1000)
     }
 
-    @Test func unpublishCommitsEvenWhenSourceCleanupThrows() async throws {
-        let room = Room(roomOptions: RoomOptions(stopLocalTrackOnUnpublish: true))
-        let closing = FfiRoom()
-        do {
-            try await room.connect(url: url, token: token("sender", room: "cleanup-\(UUID())"))
-            let (publication, source) = try await publishAudio(room, microphone: false)
-            let owned = try #require(source)
-            let audio = try #require(publication.track as? LocalAudioTrack)
-            // Deterministically present the cleanup path with a closed source after a real core unpublish.
-            let closed = try await closing.createAudioTrack(name: "closed", channels: 1)
-            try await closing.disconnect()
-            audio.nativeAudio.mutate { $0 = closed }
-            await #expect(throws: LiveKitError.self) { try await room.localParticipant.unpublish(publication: publication) }
-            #expect(room.localParticipant.trackPublications[publication.sid] == nil)
-            #expect(publication.track == nil && audio.publishState == .unpublished && audio.nativePublication.copy() == nil)
-            try await owned.release()
-            await room.disconnect()
-        } catch {
-            try? await closing.disconnect()
-            await room.disconnect()
-            throw error
-        }
-    }
-
     @Test func delayedUnsubscribeUsesTheEventTrack() async throws {
         let sender = Room()
-        let core = FfiRoom()
         let projection = Room()
         let name = "queued-subscription-\(UUID())"
         do {
             try await sender.connect(url: url, token: token("sender", room: name))
             _ = try await publishAudio(sender, microphone: false)
-            let snapshot = try await core.connect(url: url, token: token("receiver", room: name), options: defaultRoomOptions())
+            let connection = try await connectRoom(url: url, token: token("receiver", room: name), options: defaultRoomOptions(), tracks: [], cancel: NativeStateWait())
+            let core = connection.room
             projection.nativeRoom.mutate { $0 = core }
-            let initial = NativeRoomState(snapshot)
+            let initial = NativeRoomState(connection.state)
             await projection.applyNativeSnapshot(initial)
             let publication = try #require(projection.remoteParticipants.values.first?.audioTracks.first as? RemoteTrackPublication)
             let handle = try #require(publication.nativeAssociation)
@@ -159,10 +135,11 @@ extension NativeRoomTests {
             #expect(replacement !== oldWrapper)
             await projection.applyNativeSubscription(handle, track: nil, removing: old, session: core)
             #expect(publication.track === replacement)
-            try await core.disconnect()
+            core.shutdown()
+            await core.closed()
             await sender.disconnect()
         } catch {
-            try? await core.disconnect()
+            projection.nativeRoom.copy()?.shutdown()
             await sender.disconnect()
             throw error
         }
@@ -218,8 +195,11 @@ extension NativeRoomTests {
             try await session.unpublish(publication: retired)
             var options = defaultTrackPublishOptions()
             options.source = .microphone
-            let current = try await source.publish(options: options)
-            await room.localParticipant.replaceNativePublication(previous: old.sid.stringValue, association: current, session: FfiRoom())
+            let current = try await source.publish(room: session, options: options)
+            let other = try await connectNative("other").room
+            await room.localParticipant.replaceNativePublication(previous: old.sid.stringValue, association: current, session: other)
+            other.shutdown()
+            await other.closed()
             #expect(old.track === track && room.localParticipant.trackPublications[old.sid] === old)
             await room.localParticipant.replaceNativePublication(previous: old.sid.stringValue, association: current, session: session)
             let replacement = try #require(room.localParticipant.audioTracks.first as? LocalTrackPublication)

@@ -18,10 +18,13 @@ internal import LiveKitFFI
 internal import LiveKitTransport
 import Foundation
 
-/// Removable v2 state/delegate adapter; FfiRoom owns connection, commands and teardown.
+/// Removable v2 state/delegate adapter. `FfiRoom` is the Rust core room: it owns connection, commands and teardown.
 actor NativeRoomDriver {
     private var session: FfiRoom?
-    private var cursor: NativeRoomEventCursor?
+    private(set) var events: FfiRoomEvents?
+    /// The cancel of a connect in progress. No room exists before the connection.
+    private var connecting: NativeStateWait?
+    private var connectAbandoned = false
     private var eventLoop: AnyTaskCancellable?
     private var stateLoop: AnyTaskCancellable?
     private var projection: NativeRoomState?
@@ -41,17 +44,18 @@ actor NativeRoomDriver {
     init() { LiveKitTransport.initialize() }
 
     deinit {
-        let session = session
-        let cursor = cursor
+        let events = events
+        let connecting = connecting
         // UniFFI cancellation must not run synchronously on Swift's task cancellation stack.
+        // The Rust core closes the room when its last handle is released.
         Task.detached {
-            cursor?.cancel()
-            session?.cancel()
+            events?.cancel()
+            connecting?.cancel()
         }
     }
 
     func connect(room: Room, url: String, token: String, connectOptions: ConnectOptions?, roomOptions: RoomOptions?) async throws {
-        guard session == nil, !closing else {
+        guard session == nil, connecting == nil, !closing else {
             throw LiveKitError(.invalidState, message: "A native session is already active")
         }
         guard let parsed = URL(string: url), parsed.isValidForConnect else {
@@ -67,12 +71,10 @@ actor NativeRoomDriver {
             room.nativeE2EE.mutate { $0 = E2EEManager(e2eeOptions: encryption) }
         }
         try Task.checkCancellation()
-        let native = FfiRoom()
-        let events = native.events(options: .init())
-        session = native
+        let cancel = NativeStateWait()
+        connecting = cancel
+        connectAbandoned = false
         reportedPacketMetadataGap = false
-        cursor = events
-        room.nativeRoom.mutate { $0 = native }
         room._state.mutate {
             $0.connectOptions = connect
             $0.roomOptions = options
@@ -80,32 +82,60 @@ actor NativeRoomDriver {
             $0.token = token
             $0.connectionState = .connecting
         }
+        let connection: FfiRoomConnection
         do {
-            let connected = try await cancellingNative({ native.cancel() }) {
-                try await native.connect(url: url, token: token, options: nativeOptions)
+            connection = try await cancellingNative({ cancel.cancel() }) {
+                try await connectRoom(url: url, token: token, options: nativeOptions, tracks: [], cancel: cancel)
             }
-            let snapshot = Self.initialState(native, connected: connected)
-            try Task.checkCancellation()
-            guard session === native, !closing else { throw CancellationError() }
-            projection = snapshot
-            room.applyNativeRoomValues(snapshot.room, includingOrderedValues: true)
-            await room.applyNativeSnapshot(snapshot, restoreDataTracks: true)
-            guard session === native, !closing else { throw CancellationError() }
-            try await synchronizeRpcMethods(on: native)
-            guard session === native, !closing else { throw CancellationError() }
-            room._state.mutate { $0.connectedUrl = parsed; $0.connectionState = .connected }
-            await room.applyNativeMedia(snapshot)
-            guard session === native, !closing else { throw CancellationError() }
-            startObservation(native, events: events, room: room)
+            connecting = nil
+        } catch {
+            // No room exists. The Rust core closes a connection that completes after the cancel.
+            await room.resetNativeState(error: connectAbandoned ? nil : error)
+            connecting = nil
+            resumeCloseWaiters()
+            throw LiveKitError.from(error: error) ?? LiveKitError(.invalidState, message: String(describing: error))
+        }
+        let native = connection.room
+        session = native
+        events = connection.events
+        room.nativeRoom.mutate { $0 = native }
+        do {
+            try await adopt(connection, room: room, url: parsed)
         } catch {
             if session === native, !closing { await disconnect(room: room, error: error) }
             throw LiveKitError.from(error: error) ?? LiveKitError(.invalidState, message: String(describing: error))
         }
     }
 
+    /// Applies the state of a new connection to the v2 room and starts the event loops.
+    private func adopt(_ connection: FfiRoomConnection, room: Room, url: URL) async throws {
+        let native = connection.room
+        let snapshot = NativeRoomState(connection.state)
+        try Task.checkCancellation()
+        guard session === native, !closing else { throw CancellationError() }
+        projection = snapshot
+        room.applyNativeRoomValues(snapshot.room, includingOrderedValues: true)
+        await room.applyNativeSnapshot(snapshot)
+        guard session === native, !closing else { throw CancellationError() }
+        try await synchronizeRpcMethods(on: native)
+        guard session === native, !closing else { throw CancellationError() }
+        room._state.mutate { $0.connectedUrl = url; $0.connectionState = .connected }
+        await room.applyNativeMedia(snapshot)
+        guard session === native, !closing else { throw CancellationError() }
+        startObservation(native, events: connection.events, room: room)
+    }
+
     func disconnect(room: Room, error: Error? = nil) async {
         if closing {
             await withCheckedContinuation { closeWaiters.append($0) }
+            return
+        }
+        if let connecting {
+            // Ends connect(), which resets the room state and resumes this call.
+            connectAbandoned = true
+            await Task.detached { connecting.cancel() }.value
+            // connect() can end during the line above. Then nothing remains to wait for.
+            if self.connecting != nil { await withCheckedContinuation { closeWaiters.append($0) } }
             return
         }
         guard let native = session else { return }
@@ -115,22 +145,21 @@ actor NativeRoomDriver {
         eventLoop = nil
         stateLoop = nil
         rpcTasks.removeAll()
-        let events = cursor
+        let events = events
         await Task.detached { events?.cancel() }.value
-        var disconnectError = error
-        do {
-            try await native.disconnect()
-        } catch {
-            // Rust retains the driver until actual teardown, even after its wait times out.
-            room.log("Native room cleanup has not completed: \(error)", .warning)
-            disconnectError = disconnectError ?? LiveKitError.mappingNative(error)
-        }
-        await room.resetNativeState(error: disconnectError)
+        native.shutdown()
+        // ponytail: no time limit on this wait. Race it with a timeout if a core close ever hangs.
+        await native.closed()
+        await room.resetNativeState(error: error)
         session = nil
-        cursor = nil
+        self.events = nil
         projection = nil
         confirmedRpcMethods.removeAll()
         closing = false
+        resumeCloseWaiters()
+    }
+
+    private func resumeCloseWaiters() {
         let waiters = closeWaiters
         closeWaiters.removeAll()
         for waiter in waiters {
@@ -138,7 +167,7 @@ actor NativeRoomDriver {
         }
     }
 
-    private func startObservation(_ native: FfiRoom, events: NativeRoomEventCursor, room: Room) {
+    private func startObservation(_ native: FfiRoom, events: FfiRoomEvents, room: Room) {
         startEvents(events, session: native, room: room)
         stateLoop = native.states.subscribe(self) { [weak room] driver, state in
             guard let room else { return }
@@ -148,46 +177,20 @@ actor NativeRoomDriver {
         }
     }
 
-    private func startEvents(_ events: NativeRoomEventCursor, session native: FfiRoom, room: Room) {
-        cursor = events
-        // events() replaces the session's previous cursor; this loop owns this cursor only.
+    private func startEvents(_ events: FfiRoomEvents, session native: FfiRoom, room: Room) {
         eventLoop = Task { [weak self, weak room] in
-            var failure: Error?
-            do {
-                // Pulls on demand, so the bound and the coalescing of the native cursor stay intact.
-                while let update = try await cancellingNative({ events.cancel() }, { try await events.next() }) {
-                    guard let self, let room else { break }
-                    await receive(update, session: native, room: room)
-                }
-            } catch {
-                failure = error
+            // Pulls on demand, in core order. The stream ends when the room closed.
+            while let event = try? await cancellingNative({ events.cancel() }, { await events.next() }) {
+                guard let self, let room else { break }
+                await receive(event, session: native, room: room)
             }
             // Also close on EOF or early exit. Join outside Swift's cancellation handler lock.
             await Task.detached { events.cancel() }.value
-            if let failure, !Task.isCancelled, let self, let room {
-                await eventFailure(failure, session: native, room: room)
-            }
         }.cancellable()
     }
 
-    private func eventFailure(_ error: Error, session native: FfiRoom, room: Room) async {
-        guard session === native, !closing else { return }
-        if case FfiRoomError.Overflow = error {
-            let replacement = native.events(options: .init())
-            let snapshot = NativeRoomState(replacement.startState())
-            projection = snapshot
-            // The existing observation loop remains the sole room-value writer.
-            if let info = snapshot.room { room.applyNativeRoomEventValues(info) }
-            await room.applyNativeSnapshot(snapshot, restoreDataTracks: true, restoreMedia: true)
-            guard session === native, !closing else { return }
-            startEvents(replacement, session: native, room: room)
-        } else {
-            await disconnect(room: room, error: error)
-        }
-    }
-
     private func receiveTransient(_ event: NativeRoomEvent, room: Room) -> Bool {
-        // Transient packets are not represented by snapshots, even when their revision precedes it.
+        // Transient packets are not represented by snapshots.
         switch event {
         case let .dataReceived(packet):
             #warning("TODO: Preserve per-packet encryption metadata in native data events")
@@ -221,12 +224,10 @@ actor NativeRoomDriver {
     // Coalescing observations cannot replace it: an A→B→A name change must still
     // deliver both event-owned values. Core values come from immutable observations.
     // swiftlint:disable:next cyclomatic_complexity
-    private func receive(_ update: NativeRoomUpdate, session native: FfiRoom, room: Room) async {
+    private func receive(_ event: NativeRoomEvent, session native: FfiRoom, room: Room) async {
         guard session === native, !closing, var snapshot = projection else { return }
-        if receiveTransient(update.event, room: room) { return }
-        guard update.revision > snapshot.revision else { return }
-        snapshot.revision = update.revision
-        switch update.event {
+        if receiveTransient(event, room: room) { return }
+        switch event {
         case let .connectionStateChanged(state): snapshot.connection = state
         case let .disconnected(reason):
             await disconnect(room: room, error: reason == .clientInitiated ? nil : LiveKitError(reason.lkErrorType))
@@ -257,17 +258,17 @@ actor NativeRoomDriver {
             if let participant = room.remoteParticipants[Participant.Identity(from: identity)] {
                 room.delegates.notify { $0.room?(room, participant: participant, didFailToSubscribeTrackWithSid: Track.Sid(from: sid), error: LiveKitError(.invalidState, message: String(describing: error))) }
             }
-        default: snapshot.applyParticipantEvent(update.event)
+        default: snapshot.applyParticipantEvent(event)
         }
         projection = snapshot
         // Commit ordered fields synchronously on this actor, before any suspension.
         // applyNativeSnapshot deliberately never writes room information.
         if let info = snapshot.room { room.applyNativeRoomEventValues(info) }
-        if case let .localTrackRepublished(previous, association, _) = update.event {
+        if case let .localTrackRepublished(previous, association, _) = event {
             await room.localParticipant.replaceNativePublication(previous: previous, association: association, session: native)
         }
         await room.applyNativeSnapshot(snapshot)
-        switch update.event {
+        switch event {
         case let .trackSubscribed(publication, track):
             await room.applyNativeSubscription(publication, track: track, session: native)
         case let .trackUnsubscribed(publication, track):
@@ -296,10 +297,10 @@ actor NativeRoomDriver {
 
 extension NativeRoomDriver {
     private func receiveRoomValues(_ values: NativeRoomValues, native: FfiRoom, room: Room) {
-        guard session === native, !closing, let info = values.room, projection != nil else { return }
+        guard session === native, !closing, projection != nil else { return }
         // Do not copy observed values into the event projection. That older copy
         // can resume after an await; it must never overwrite this authority.
-        room.applyNativeRoomValues(info)
+        room.applyNativeRoomValues(values.room)
     }
 
     func registerRpcMethod(_ method: String, handler: @escaping RpcHandler) async throws {
@@ -338,7 +339,8 @@ extension NativeRoomDriver {
                 confirmedRpcMethods.remove(method)
             } else if let (method, registration) = handlers.first(where: { !confirmedRpcMethods.contains($0.key) }) {
                 do {
-                    try await native.registerRpcMethod(method: method)
+                    guard let events else { return }
+                    try await native.registerRpcMethod(method: method, events: events)
                 } catch {
                     if handlers[method]?.id == registration.id { handlers[method] = nil }
                     throw LiveKitError.mappingNative(error)

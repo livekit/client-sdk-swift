@@ -124,12 +124,12 @@ public class LocalParticipant: Participant, @unchecked Sendable {
     private func releaseNativeSource(of track: Track?) async -> Error? {
         var cleanupError: Error?
         if let audio = track as? LocalAudioTrack {
-            do { try await audio.nativeAudio.copy()?.release() } catch { cleanupError = error }
+            await audio.nativeAudio.copy()?.release()
             audio.nativeAudio.mutate { $0 = nil }
         }
         if let video = track as? LocalVideoTrack {
             video.nativeCapture.mutate { $0 = nil }
-            do { try await video.nativeVideo.copy()?.release() } catch { cleanupError = error }
+            await video.nativeVideo.copy()?.release()
             video.nativeVideo.mutate { $0 = nil }
             do { try await video.stop() } catch { cleanupError = cleanupError ?? error }
         }

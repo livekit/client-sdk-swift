@@ -75,23 +75,19 @@ public class RemoteAudioTrack: Track, RemoteTrackProtocol, AudioTrackProtocol, @
         let adapter = _adapter
         nativeFrames.mutate {
             let task = Task {
-                do {
-                    try await withTaskCancellationHandler {
-                        while !Task.isCancelled, let frame = try await frames.next(), !Task.isCancelled {
-                            guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(frame.sampleRate), channels: frame.numChannels, interleaved: true),
-                                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frame.samplesPerChannel),
-                                  let data = buffer.int16ChannelData?[0] else { continue }
-                            buffer.frameLength = frame.samplesPerChannel
-                            frame.samples.withUnsafeBufferPointer { samples in
-                                if let base = samples.baseAddress { data.update(from: base, count: samples.count) }
-                            }
-                            adapter.render(pcmBuffer: buffer)
+                await withTaskCancellationHandler {
+                    while !Task.isCancelled, let frame = await frames.next(), !Task.isCancelled {
+                        guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(frame.sampleRate), channels: frame.numChannels, interleaved: true),
+                              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frame.samplesPerChannel),
+                              let data = buffer.int16ChannelData?[0] else { continue }
+                        buffer.frameLength = frame.samplesPerChannel
+                        frame.samples.withUnsafeBufferPointer { samples in
+                            if let base = samples.baseAddress { data.update(from: base, count: samples.count) }
                         }
-                    } onCancel: {
-                        Task.detached { frames.cancel() }
+                        adapter.render(pcmBuffer: buffer)
                     }
-                } catch {
-                    if !Task.isCancelled { adapter.log("Native audio sink ended: \(error)") }
+                } onCancel: {
+                    Task.detached { frames.cancel() }
                 }
             }
             $0 = (task.cancellable(), frames)

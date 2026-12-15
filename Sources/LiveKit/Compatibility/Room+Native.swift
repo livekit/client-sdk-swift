@@ -59,7 +59,7 @@ extension Room {
         }
     }
 
-    @nonobjc func applyNativeSnapshot(_ snapshot: NativeRoomState, restoreDataTracks: Bool = false, restoreMedia: Bool = false) async {
+    @nonobjc func applyNativeSnapshot(_ snapshot: NativeRoomState, restoreMedia: Bool = false) async {
         guard let native = nativeRoom.copy() else { return }
         let identities = Set(snapshot.remoteParticipants.map { Participant.Identity(from: $0.identity) })
         for identity in remoteParticipants.keys where !identities.contains(identity) {
@@ -85,37 +85,17 @@ extension Room {
             }
         }
         if restoreMedia { await applyNativeMedia(snapshot) }
-        if restoreDataTracks { restoreNativeDataTracks(snapshot) }
         applyNativeConnection(snapshot.connection)
     }
 
     private func applyNativeConnection(_ connection: NativeConnectionState) {
         _state.mutate {
             switch connection {
-            case .idle, .connecting: break
             case .connected: if $0.connectionState == .reconnecting { $0.connectionState = .connected }
             case .reconnecting: $0.connectionState = .reconnecting
             case .disconnected: break // Teardown is owned by the driver, before the terminal delegate.
             @unknown default:
                 $0.disconnectError = LiveKitError(.invalidState, message: "Unknown native connection state")
-            }
-        }
-    }
-
-    private func restoreNativeDataTracks(_ snapshot: NativeRoomState) {
-        // Data-track events update the live handles separately. Snapshot recovery is only needed
-        // at join or cursor replacement; the native lookup never creates a second transport.
-        if let session = nativeRoom.copy() {
-            let sids = Set(snapshot.dataTracks.map(\.info.sid))
-            for participant in remoteParticipants.values {
-                for track in participant._localState.dataTracks where !sids.contains(track.info.sid.stringValue) {
-                    nativeDataTrackUnpublished(sid: track.info.sid.stringValue, identity: track.publisherIdentity.stringValue)
-                }
-            }
-            for publication in snapshot.dataTracks {
-                if let track = session.remoteDataTrack(sid: publication.info.sid) {
-                    nativeDataTrackPublished(track, identity: publication.publisherIdentity)
-                }
             }
         }
     }

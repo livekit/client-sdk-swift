@@ -151,54 +151,28 @@ struct TransportRegistryTests {
             LiveKitTransport.initialize() // Losing registrations must leave the original clients in place.
             _ = try await selfTestHttpGet(url: url)
             #expect(http.calls == 2)
-        } else if mode == "shutdown-timeout" {
-            try await checkShutdownTimeout(ws)
         } else if mode == "pending-connect" || mode == "foreign-timeout" {
             try await checkPendingConnect(ws, cancelSession: mode == "pending-connect")
         } else {
-            let native = FfiRoom()
             do {
-                _ = try await native.connect(url: "ws://127.0.0.1:1", token: "test", options: defaultRoomOptions())
+                _ = try await connectRoom(url: "ws://127.0.0.1:1", token: "test", options: defaultRoomOptions(), tracks: [], cancel: NativeStateWait())
                 Issue.record("Missing client unexpectedly connected")
             } catch {
                 #expect(error as? FfiRoomError == .Signal(failure: .transportNotConfigured))
             }
-            try await native.disconnect()
         }
     }
 
-    private func checkShutdownTimeout(_ ws: CountingWSClient) async throws {
-        let native = FfiRoom()
-        let source = try await native.createAudioTrack(name: "preconnect", channels: 1)
-        var options = defaultRoomOptions()
-        options.joinRetries = 0
-        options.connectTimeout = 30
-        let connect = Task { try await native.connect(url: "ws://127.0.0.1:1", token: "test", options: options) }
-        _ = try await ws.started.value()
-        let requested = ContinuousClock.now
-        await #expect(throws: FfiRoomError.ShutdownTimeout) { try await native.disconnect() }
-        let elapsed = requested.duration(to: .now)
-        #expect(elapsed >= .seconds(10) && elapsed < .seconds(12))
-        #expect(native.observation().values.connection == .disconnected)
-        await #expect(throws: FfiRoomError.Closed) { _ = try await connect.value }
-        #expect(throws: FfiRoomError.Closed) { try source.info() }
-        #expect(!ffiRoomErrorIsShutdown(error: .ShutdownTimeout))
-        // The callback is still owned after timeout; release it explicitly, then join cleanup.
-        ws.pending.resolve(.failure(TransportError.Closed))
-        try await native.disconnect()
-        #expect(ws.calls == 1)
-    }
-
     private func checkPendingConnect(_ ws: CountingWSClient, cancelSession: Bool) async throws {
-        let native = FfiRoom()
+        let cancel = NativeStateWait()
         var options = defaultRoomOptions()
         options.joinRetries = 0
         options.connectTimeout = Double(CountingWSClient.connectTimeoutMs) / 1000
-        let connect = Task { try await native.connect(url: "ws://127.0.0.1:1", token: "test", options: options) }
+        let connect = Task { try await connectRoom(url: "ws://127.0.0.1:1", token: "test", options: options, tracks: [], cancel: cancel) }
         let callbackStarted = try await ws.started.value()
         if cancelSession {
             let requested = ContinuousClock.now
-            await Task.detached { native.cancel() }.value
+            await Task.detached { cancel.cancel() }.value
             await #expect(throws: FfiRoomError.Cancelled) { _ = try await connect.value }
             let publicLatency = requested.duration(to: .now)
             print("Session cancel to public connect result: \(publicLatency)")
@@ -207,7 +181,7 @@ struct TransportRegistryTests {
 
         // Session cancellation deliberately leaves core connect alive. Its signaling deadline
         // drops the foreign future; that drop must cancel the generated Swift callback Task.
-        // foreign-timeout exercises the same drop without calling native.cancel() at all.
+        // foreign-timeout exercises the same drop without a cancel at all.
         let callbackCancelled = try await ws.cancelled.value()
         let callbackLatency = callbackStarted.duration(to: callbackCancelled)
         let signalingDeadline = Duration.milliseconds(Int64(CountingWSClient.connectTimeoutMs))
@@ -217,8 +191,6 @@ struct TransportRegistryTests {
         if !cancelSession {
             await #expect(throws: FfiRoomError.self) { _ = try await connect.value }
         }
-        // Join the session's owned work, not an asserted all-descendant destruction barrier.
-        try await native.disconnect()
         #expect(ws.calls == 1)
     }
 }
@@ -240,7 +212,7 @@ private final class CountingWSClient: WsClient, @unchecked Sendable {
     var calls: Int { lock.withLock { count } }
     // Longer than the public-return bound, so that bound cannot pass by waiting for timeout.
     static var connectTimeoutMs: UInt64 {
-        ProcessInfo.processInfo.environment["LIVEKIT_TRANSPORT_REGISTRY_CASE"] == "shutdown-timeout" ? 30000 : 2000
+        2000
     }
 
     let pending = Completion<WsConnectResult>()
@@ -249,7 +221,7 @@ private final class CountingWSClient: WsClient, @unchecked Sendable {
     func connect(url: String, headers: [Header], timeoutMs: UInt64) async throws -> WsConnectResult {
         lock.withLock { count += 1 }
         let mode = ProcessInfo.processInfo.environment["LIVEKIT_TRANSPORT_REGISTRY_CASE"]
-        if mode == "pending-connect" || mode == "foreign-timeout" || mode == "shutdown-timeout" {
+        if mode == "pending-connect" || mode == "foreign-timeout" {
             #expect(timeoutMs == Self.connectTimeoutMs)
             // Deliberately suspended foreign callback: unlike the production adapter, this
             // fake has no timer. Rust's signaling timeout owns the drop under test.

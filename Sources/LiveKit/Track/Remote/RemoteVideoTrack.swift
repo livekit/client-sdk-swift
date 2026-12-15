@@ -95,16 +95,14 @@ extension RemoteVideoTrack {
     func receiveNativeVideo(_ frames: NativeVideoFrames) {
         nativeFrames.mutate {
             let task = Task { [weak self] in
-                do {
-                    try await withTaskCancellationHandler {
-                        while !Task.isCancelled, let frame = try await frames.next(), !Task.isCancelled {
-                            guard let self else { return }
-                            self.receiveNativeFrame(frame)
-                        }
-                    } onCancel: {
-                        Task.detached { frames.cancel() }
+                await withTaskCancellationHandler {
+                    while !Task.isCancelled, let frame = await frames.next(), !Task.isCancelled {
+                        guard let self else { return }
+                        self.receiveNativeFrame(frame)
                     }
-                } catch { if !Task.isCancelled { self?.log("Native video sink ended: \(error)", .warning) } }
+                } onCancel: {
+                    Task.detached { frames.cancel() }
+                }
             }
             $0 = (task.cancellable(), frames)
         }

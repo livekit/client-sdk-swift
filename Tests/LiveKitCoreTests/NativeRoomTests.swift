@@ -273,10 +273,10 @@ struct NativeRoomTests {
 extension NativeRoomTests {
     private func checkEventValues(_ session: FfiRoom) throws {
         let observation = session.observation()
-        var state = NativeRoomState(dataTracks: [], revision: 0, connection: observation.values.connection,
-                                    room: observation.values.room, localParticipant: observation.localParticipant?.observation().values,
+        var state = NativeRoomState(connection: observation.values.connection,
+                                    room: observation.values.room, localParticipant: session.local().observation().values,
                                     remoteParticipants: observation.remoteParticipants.map { $0.observation().values }, publications: [])
-        let participant = try #require(observation.localParticipant)
+        let participant = session.local()
         state.applyParticipantEvent(.participantMetadataChanged(participant: participant, oldMetadata: "earlier", metadata: "event metadata"))
         #expect(state.localParticipant?.metadata == "event metadata")
         #expect(participant.observation().values.metadata != "event metadata")

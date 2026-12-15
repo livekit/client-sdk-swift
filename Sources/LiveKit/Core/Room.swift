@@ -187,9 +187,12 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         }
     }
 
-    typealias State = LiveKitFFI.NativeRoomValues
+    struct State: Equatable, Sendable {
+        var room: NativeRoomInfo?
+    }
+
     // Current room info only; LocalState owns lifecycle and ordered metadata/recording, so those envelope fields are not authoritative.
-    let _nativeState = StateSync<State>(.init(connection: .idle, disconnectReason: nil, room: nil))
+    let _nativeState = StateSync<State>(.init())
     let _state: StateSync<LocalState>
 
     private let _sidCompleter = AsyncCompleter<Sid>(label: "sid", defaultTimeout: .resolveSid)
@@ -311,7 +314,7 @@ extension Room {
         nativeE2EE.mutate { $0 = nil }
         nativeEncryptionRequested.mutate { $0 = false }
         _state.mutate {
-            _nativeState.mutate { $0 = .init(connection: .idle, disconnectReason: nil, room: nil) }
+            _nativeState.mutate { $0 = .init() }
             $0 = LocalState(connectOptions: $0.connectOptions, roomOptions: $0.roomOptions,
                             connectionState: .disconnected, disconnectError: LiveKitError.from(error: error))
         }

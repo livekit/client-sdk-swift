@@ -56,10 +56,7 @@ extension NativeTrackPublication {
 }
 
 struct NativeRoomState: Equatable, Sendable {
-    var dataTracks: [NativeDataTrackPublication]
-    var revision: UInt64
     var connection: NativeConnectionState
-    var disconnectReason: NativeDisconnectReason?
     var room: NativeRoomInfo?
     var localParticipant: LiveKitFFI.ParticipantInfo?
     var remoteParticipants: [LiveKitFFI.ParticipantInfo]
@@ -67,31 +64,13 @@ struct NativeRoomState: Equatable, Sendable {
 }
 
 extension NativeRoomState {
-    // Revision is the only excluded field; add every future content field here.
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.dataTracks == rhs.dataTracks && lhs.connection == rhs.connection
-            && lhs.disconnectReason == rhs.disconnectReason && lhs.room == rhs.room
-            && lhs.localParticipant == rhs.localParticipant && lhs.remoteParticipants == rhs.remoteParticipants
-            && lhs.publications == rhs.publications
-    }
-}
-
-extension NativeRoomState {
     init(_ ffi: FfiRoomState) {
-        dataTracks = ffi.dataTracks.map { NativeDataTrackPublication(info: $0.info(), publisherIdentity: $0.publisherIdentity()) }
-        revision = ffi.revision
-        connection = ffi.connection
-        disconnectReason = ffi.disconnectReason
+        connection = .connected
         room = ffi.room
-        localParticipant = ffi.localParticipant.map { $0.observation().values }
+        localParticipant = ffi.localParticipant.observation().values
         remoteParticipants = ffi.remoteParticipants.map { $0.observation().values }
         publications = ffi.publications.map(NativeTrackPublication.init)
     }
-}
-
-struct NativeDataTrackPublication: Equatable, Sendable {
-    var info: LiveKitFFI.DataTrackInfo
-    var publisherIdentity: String
 }
 
 extension NativeRoomState {

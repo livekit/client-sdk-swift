@@ -148,7 +148,7 @@ extension NativeRoomTests {
     private func checkResidualRpcRegistration(caller: Room, receiver: Room) async throws {
         await receiver.unregisterRpcMethod("duplicate")
         // A native-only registration represents a handler left behind by an unconfirmed removal.
-        try await receiver.requireNativeRoom().registerRpcMethod(method: "duplicate")
+        try await receiver.requireNativeRoom().registerRpcMethod(method: "duplicate", events: #require(await receiver.nativeDriver.events))
         do {
             _ = try await caller.localParticipant.performRpc(destinationIdentity: .init(from: "bob"), method: "duplicate", payload: "")
             Issue.record("Residual native handler must not reach an unregistered Swift handler")
