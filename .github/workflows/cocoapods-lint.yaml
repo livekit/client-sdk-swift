@@ -18,10 +18,12 @@ jobs:
         include:
           - os: macos-26
             xcode: 26.6
-            swift: "6.2"
+          # The specs list both language modes and lint picks the newest, so no other row builds
+          # in Swift 5 mode. CocoaPods applies the override to the LiveKitClient pod only, as for
+          # an app whose Podfile excludes Swift 6.
           - os: macos-26
             xcode: 26.6
-            swift: "5.9"
+            swift-version: "5.9"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -40,16 +42,28 @@ jobs:
         run: |
           validation_dir=$(mktemp -d)
           echo "validation_dir=${validation_dir}" >> $GITHUB_OUTPUT
+          set -o pipefail
           pod lib lint \
             --validation-dir="${validation_dir}" \
             --no-clean \
             --allow-warnings \
             --verbose \
-            --swift-version=${{ matrix.swift }} \
-            --sources=https://github.com/livekit/podspecs.git/,https://cdn.cocoapods.org/
+            ${{ matrix.swift-version && format('--swift-version={0}', matrix.swift-version) || '' }} \
+            --sources=https://github.com/livekit/podspecs.git/,https://cdn.cocoapods.org/ 2>&1 \
+            | tee "$RUNNER_TEMP/lint.log"
+
+      # The SDK module must carry the expected -swift-version on its driver lines: the override on
+      # the Swift 5 row, the specs' newest version everywhere else. grep -c reads to the end, so a
+      # closed pipe cannot fail the check the way grep -q would.
+      - name: Check Swift Language Mode
+        env:
+          EXPECTED: ${{ matrix.swift-version && '5' || '6' }}
+        run: |
+          grep -- "-swift-version $EXPECTED " "$RUNNER_TEMP/lint.log" | grep -c -E -- "-module-name LiveKitClient( |$)" > /dev/null \
+            || { echo "::error::LiveKitClient was not compiled in Swift $EXPECTED mode"; exit 1; }
       - name: Upload Validation Directory (Failure Only)
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           path: ${{ steps.lib-lint.outputs.validation_dir }}
-          name: validation-xcode${{ matrix.xcode }}-swift${{ matrix.swift }}
+          name: validation-xcode${{ matrix.xcode }}${{ matrix.swift-version && format('-swift{0}', matrix.swift-version) || '' }}
