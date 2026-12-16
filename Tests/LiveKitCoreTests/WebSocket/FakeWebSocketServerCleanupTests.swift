@@ -16,9 +16,11 @@
 
 import Foundation
 @testable import LiveKit
-import LiveKitTestSupport
 import Network
 import Testing
+#if canImport(LiveKitTestSupport)
+import LiveKitTestSupport
+#endif
 
 @Suite(.tags(.networking), TestLimits.unit)
 struct FakeWebSocketServerCleanupTests {

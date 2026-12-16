@@ -16,8 +16,10 @@
 
 import Foundation
 @testable import LiveKit
-import LiveKitTestSupport
 import Testing
+#if canImport(LiveKitTestSupport)
+import LiveKitTestSupport
+#endif
 
 extension DataTrackRejoinTests {
     @Test func joinSnapshotPrecedesQueuedNewPublisher() async throws {

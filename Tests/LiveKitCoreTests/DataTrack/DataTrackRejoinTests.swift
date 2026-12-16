@@ -16,8 +16,10 @@
 
 import Foundation
 @testable import LiveKit
-import LiveKitTestSupport
 import Testing
+#if canImport(LiveKitTestSupport)
+import LiveKitTestSupport
+#endif
 
 struct DataTrackRejoinTests {
     let identity = Participant.Identity(from: "remote")
