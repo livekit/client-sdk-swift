@@ -24,6 +24,7 @@ final class Transport: NSObject, Loggable {
     // MARK: - Types
 
     typealias OnOfferBlock = @Sendable (LKRTCSessionDescription, UInt32) async throws -> Void
+    typealias LocalDescriptionSetter = @RTC @Sendable (LKRTCPeerConnection, LKRTCSessionDescription) async throws -> Void
 
     // MARK: - Public
 
@@ -55,6 +56,7 @@ final class Transport: NSObject, Loggable {
 
     private let _delegate = MulticastDelegate<TransportDelegate>(label: "TransportDelegate")
     private let _debounce = Debounce(delay: 0.02) // 20ms
+    private let _setLocalDescription: LocalDescriptionSetter
 
     private var _reNegotiate: Bool = false
 
@@ -114,7 +116,18 @@ final class Transport: NSObject, Loggable {
          target: Livekit_SignalTarget,
          primary: Bool,
          singlePCMode: Bool = false,
-         delegate: TransportDelegate) throws
+         delegate: TransportDelegate,
+         setLocalDescription: @escaping LocalDescriptionSetter = { pc, sd in
+             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                 pc.setLocalDescription(sd) { @Sendable error in
+                     if let error {
+                         continuation.resume(throwing: error)
+                     } else {
+                         continuation.resume()
+                     }
+                 }
+             }
+         }) throws
     {
         // try create peerConnection
         guard let pc = RTC.createPeerConnection(config, constraints: .defaultPCConstraints) else {
@@ -125,6 +138,7 @@ final class Transport: NSObject, Loggable {
         self.target = target
         isPrimary = primary
         self.singlePCMode = singlePCMode
+        _setLocalDescription = setLocalDescription
         _pcBox = RTCBox(pc)
 
         super.init()
@@ -292,6 +306,7 @@ final class Transport: NSObject, Loggable {
     }
 
     func createAndSendOffer(iceRestart: Bool = false) async throws {
+        guard !_isClosed else { return }
         guard let _onOffer else {
             log("_onOffer is nil", .error)
             return
@@ -315,8 +330,10 @@ final class Transport: NSObject, Loggable {
 
         // Actually negotiate
         func _negotiateSequence() async throws {
+            guard !_isClosed else { return }
             _latestOfferId += 1
             var offer = try await createOffer(for: constraints)
+            guard !_isClosed else { return }
             let kbpsBySenderId = _startBitrateKbpsBySenderId
             let hasAppliedStartBitrate = _hasAppliedVideoStartBitrate
             let startBitrate: (String) -> String = {
@@ -329,6 +346,7 @@ final class Transport: NSObject, Loggable {
             offer = try await set(localDescription: offer, munging: singlePCMode
                 ? [Self.mungeOpusStereoForAllAudio, Self.mungeOpusNackForAllAudio, startBitrate, Self.conformBundledCodecFmtp]
                 : [startBitrate, Self.conformBundledCodecFmtp])
+            guard !_isClosed else { return }
             // A rejected munge is dropped and the offer retried without it, so the one-shot
             // hint is consumed only once the description that carries it has been accepted.
             if !_hasAppliedVideoStartBitrate, Self.carriesVideoStartBitrate(offer.sdp) {
@@ -855,15 +873,7 @@ extension Transport {
     }
 
     func set(localDescription sd: LKRTCSessionDescription) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            _pc.setLocalDescription(sd) { @Sendable error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume()
-                }
-            }
-        }
+        try await _setLocalDescription(_pc, sd)
     }
 
     /// `startBitrateKbps` (see ``startBitrateKbps(targetBps:isScreenShare:connectionSetupTime:)``) is recorded
