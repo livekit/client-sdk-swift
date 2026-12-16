@@ -37,8 +37,9 @@ public extension AudioManager {
     ///   Return quickly and dispatch any work to another queue. Do not call `AVAudioSession` APIs or
     ///   ``AudioManager``'s synchronous methods (for example ``setEngineAvailability(_:)``) from this callback.
     /// - Note: Engine observers set with ``set(engineObservers:)`` receive the same events, before this is called.
-    ///   When ``AudioSessionEngineObserver/isAutomaticConfigurationEnabled`` is `false`, the SDK does not touch
-    ///   the audio session in response to these events; reconfigure and reactivate it yourself.
+    ///   When ``AudioSessionEngineObserver/managementMode`` is ``AudioSessionManagementMode/manual``, the SDK
+    ///   does not touch the audio session in response to these events; reconfigure and reactivate it yourself
+    ///   and call ``recoverAudioEngine()``.
     var onAudioSessionEvent: OnAudioSessionEvent? {
         get { _state.onAudioSessionEvent }
         set { _state.mutate { $0.onAudioSessionEvent = newValue } }
@@ -65,7 +66,7 @@ extension AudioManager {
         }
 
         let session = audioSession._state.copy()
-        log("Audio session event: \(event), session observer: automaticConfiguration: \(session.isAutomaticConfigurationEnabled), isPlayoutEnabled: \(session.isPlayoutEnabled), isRecordingEnabled: \(session.isRecordingEnabled), isInChain: \(isAudioSessionObserverInChain)", .info)
+        log("Audio session event: \(event), session observer: managementMode: \(session.managementMode), isPlayoutEnabled: \(session.isPlayoutEnabled), isRecordingEnabled: \(session.isRecordingEnabled), isInChain: \(isAudioSessionObserverInChain)", .info)
 
         if let entryPoint = buildEngineObserverChain() {
             switch event {

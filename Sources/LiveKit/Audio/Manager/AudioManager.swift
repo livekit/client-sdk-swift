@@ -115,15 +115,7 @@ public class AudioManager: Loggable {
         _ = shared
     }
 
-    public typealias OnDevicesDidUpdate = @Sendable (_ audioManager: AudioManager) -> Void
-
-    public typealias OnSpeechActivity = @Sendable (_ audioManager: AudioManager, _ event: SpeechActivityEvent) -> Void
-
     #if os(iOS) || os(visionOS) || os(tvOS)
-
-    @available(*, deprecated)
-    public typealias ConfigureAudioSessionFunc = @Sendable (_ newState: State,
-                                                            _ oldState: State) -> Void
 
     /// Use this to provide a custom function to configure the audio session, overriding the default behavior
     /// provided by ``defaultConfigureAudioSessionFunc(newState:oldState:)``.
@@ -179,10 +171,11 @@ public class AudioManager: Loggable {
 
         #if os(iOS) || os(visionOS) || os(tvOS)
         // Keep this var within State so it's protected by UnfairLock
-        public var localTracksCount: Int = 0
-        public var remoteTracksCount: Int = 0
+        // Instance
         public var customConfigureFunc: ConfigureAudioSessionFunc?
         public var sessionConfiguration: AudioSessionConfiguration?
+        public var localTracksCount: Int = 0
+        public var remoteTracksCount: Int = 0
         var onAudioSessionEvent: OnAudioSessionEvent?
         var isAudioSessionInterrupted: Bool = false
 
@@ -569,10 +562,21 @@ public class AudioManager: Loggable {
         _state = StateSync(State(engineObservers: engineObservers))
         _admDelegateAdapter.audioManager = self
         RTC.audioDeviceModule.observer = _admDelegateAdapter
+        configureRecoveryPolicyObserver()
     }
 }
 
 public extension AudioManager {
+    typealias OnDevicesDidUpdate = @Sendable (_ audioManager: AudioManager) -> Void
+
+    typealias OnSpeechActivity = @Sendable (_ audioManager: AudioManager, _ event: SpeechActivityEvent) -> Void
+
+    #if os(iOS) || os(visionOS) || os(tvOS)
+    @available(*, deprecated)
+    typealias ConfigureAudioSessionFunc = @Sendable (_ newState: State,
+                                                     _ oldState: State) -> Void
+    #endif
+
     /// Add an ``AudioRenderer`` to receive pcm buffers from local input (mic).
     /// Only ``AudioRenderer/render(pcmBuffer:)`` will be called.
     /// Usage: `AudioManager.shared.add(localAudioRenderer: localRenderer)`
