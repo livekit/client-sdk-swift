@@ -23,13 +23,27 @@ extension TLSOptionsTests {
     /// The SDK's own HTTP requests use the options of the host they go to. Nested, so they run serialized with the
     /// socket tests that register options for the same host.
     struct HTTPRequests {
-        @Test func anHTTPRequestUsesTheHostsAnchors() async throws {
-            let server = try TLSOptionsTests.hostServer(behavior: .reject(status: 404))
+        static func https(_ url: URL) throws -> URL {
+            var components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            components.scheme = "https"
+            return try #require(components.url)
+        }
+
+        /// A server presenting `p12` that answers every request with a 404, and its https URL at 127.0.0.1.
+        static func notFound(_ p12: String, chain: [SecCertificate] = [],
+                             requireClientCertificate: Bool = false) async throws -> (FakeWebSocketServer, URL)
+        {
+            let server = try TLSOptionsTests.server(p12, chain: chain, requireClientCertificate: requireClientCertificate,
+                                                    behavior: .reject(status: 404))
+            return try await (server, https(server.url()))
+        }
+
+        @Test func anHTTPRequestUsesTheHostsTrustRoots() async throws {
+            let (server, url) = try await Self.notFound(serverP12)
             defer { server.cancel() }
-            let url = try await Self.https(server.url())
 
             await #expect(throws: (any Error).self) { try await HTTP.request(URLRequest(url: url)) }
-            let (_, response) = try await TLSOptionsTests.with(TLSOptions(additionalTrustAnchors: [TLSOptionsTests.certificate(TLSOptionsTests.deviceCADER)])) {
+            let (_, response) = try await with(TLSOptions(trustRoots: rootCA())) {
                 try await HTTP.request(URLRequest(url: url))
             }
             #expect(response.statusCode == 404)
@@ -37,27 +51,45 @@ extension TLSOptionsTests {
 
         /// A server the evaluator refuses never receives the request, or the token it carries.
         @Test func anHTTPRequestToARefusedServerIsNotSent() async throws {
-            let server = try TLSOptionsTests.hostServer(behavior: .reject(status: 404))
+            let (server, url) = try await Self.notFound(serverP12)
             defer { server.cancel() }
-            let url = try await Self.https(server.url())
             let evaluator = RecordingEvaluator(refuses: true)
 
-            try await TLSOptionsTests.with(TLSOptions(additionalTrustAnchors: [TLSOptionsTests.certificate(TLSOptionsTests.deviceCADER)],
-                                                      evaluator: evaluator.evaluate))
-            {
+            try await with(TLSOptions(trustRoots: rootCA(), evaluator: evaluator.evaluate)) {
                 await #expect(throws: (any Error).self) { try await HTTP.request(URLRequest(url: url)) }
             }
             #expect(evaluator.hosts.copy() == ["127.0.0.1"])
             #expect(server.requests.copy().isEmpty)
         }
 
-        @Test func anHTTPRequestToADeviceUsesTrustAnchorsOnly() async throws {
-            let server = try FakeWebSocketServer(.reject(status: 404), tls: .init(identity: TLSOptionsTests.identity(TLSOptionsTests.deviceP12)))
+        /// URLSession checks the certificate against the name, though it sends the URL host as SNI.
+        @Test func anHTTPRequestChecksTheName() async throws {
+            let (server, url) = try await Self.notFound(hubP12)
             defer { server.cancel() }
-            let url = try await Self.https(server.url())
 
-            let (_, response) = try await TLSOptionsTests.with(TLSOptions(additionalTrustAnchors: [TLSOptionsTests.certificate(TLSOptionsTests.deviceCADER)],
-                                                                          trustAnchorsOnly: true))
+            // Refused first: the session would reuse a connection it already trusts.
+            try await with(TLSOptions(trustRoots: rootCA(), serverIdentity: .name("other.local"))) {
+                await #expect(throws: (any Error).self) { try await HTTP.request(URLRequest(url: url)) }
+            }
+            #expect(server.requests.copy().isEmpty)
+            let (_, response) = try await with(TLSOptions(trustRoots: rootCA(), serverIdentity: .name("hub.local"))) {
+                try await HTTP.request(URLRequest(url: url))
+            }
+            #expect(response.statusCode == 404)
+        }
+
+        @Test func anHTTPRequestToAPinnedCameraIsTrusted() async throws {
+            let (server, url) = try await Self.notFound(cameraP12, chain: [certificate(factoryDER)])
+            defer { server.cancel() }
+
+            // Refused first: the session would reuse a connection it already trusts.
+            try await with(TLSOptions(trustRoots: .only([certificate(rootCADER)]),
+                                      serverIdentity: .publicKey([pin(devicePin)])))
+            {
+                await #expect(throws: (any Error).self) { try await HTTP.request(URLRequest(url: url)) }
+            }
+            let (_, response) = try await with(TLSOptions(trustRoots: .only([certificate(rootCADER)]),
+                                                          serverIdentity: .publicKey([pin(cameraPin)])))
             {
                 try await HTTP.request(URLRequest(url: url))
             }
@@ -65,13 +97,10 @@ extension TLSOptionsTests {
         }
 
         @Test func anHTTPRequestPresentsTheIdentity() async throws {
-            let server = try TLSOptionsTests.hostServer(requireClientCertificate: true, behavior: .reject(status: 404))
+            let (server, url) = try await Self.notFound(serverP12, requireClientCertificate: true)
             defer { server.cancel() }
-            let url = try await Self.https(server.url())
 
-            let (_, response) = try await TLSOptionsTests.with(TLSOptions(additionalTrustAnchors: [TLSOptionsTests.certificate(TLSOptionsTests.deviceCADER)],
-                                                                          clientIdentity: TLSOptionsTests.identity(TLSOptionsTests.clientP12)))
-            {
+            let (_, response) = try await with(TLSOptions(trustRoots: rootCA(), clientIdentity: identity(clientP12))) {
                 try await HTTP.request(URLRequest(url: url))
             }
             #expect(response.statusCode == 404)
@@ -79,14 +108,12 @@ extension TLSOptionsTests {
         }
 
         @Test func theRegionLookupStopsAtARefusedServer() async throws {
-            let server = try TLSOptionsTests.hostServer(behavior: .reject(status: 404))
+            let server = try TLSOptionsTests.server(serverP12, behavior: .reject(status: 404))
             defer { server.cancel() }
             let url = try await server.url()
             let evaluator = RecordingEvaluator(refuses: true)
 
-            try await TLSOptionsTests.with(TLSOptions(additionalTrustAnchors: [TLSOptionsTests.certificate(TLSOptionsTests.deviceCADER)],
-                                                      evaluator: evaluator.evaluate))
-            {
+            try await with(TLSOptions(trustRoots: rootCA(), evaluator: evaluator.evaluate)) {
                 await #expect(throws: (any Error).self) {
                     try await RegionManager.fetchRegionSettings(providedUrl: url, token: "token")
                 }
@@ -96,15 +123,13 @@ extension TLSOptionsTests {
         }
 
         @Test func theRegionLookupUsesTheHostsOptions() async throws {
-            let server = try TLSOptionsTests.hostServer(behavior: .reject(status: 404))
+            let server = try TLSOptionsTests.server(serverP12, behavior: .reject(status: 404))
             defer { server.cancel() }
             let url = try await server.url()
             let evaluator = RecordingEvaluator(refuses: false)
 
             // The 404 reaching the lookup proves the request got past TLS to the server.
-            try await TLSOptionsTests.with(TLSOptions(additionalTrustAnchors: [TLSOptionsTests.certificate(TLSOptionsTests.deviceCADER)],
-                                                      evaluator: evaluator.evaluate))
-            {
+            try await with(TLSOptions(trustRoots: rootCA(), evaluator: evaluator.evaluate)) {
                 await #expect(throws: LiveKitError.self) {
                     try await RegionManager.fetchRegionSettings(providedUrl: url, token: "token")
                 }
@@ -117,25 +142,17 @@ extension TLSOptionsTests {
         }
 
         @Test func theTokenServerRequestUsesTheHostsOptions() async throws {
-            let server = try TLSOptionsTests.hostServer(behavior: .reject(status: 404))
+            let (server, url) = try await Self.notFound(serverP12)
             defer { server.cancel() }
-            let source = try await ServerTokenSource(url: Self.https(server.url()))
+            let source = ServerTokenSource(url: url)
             let evaluator = RecordingEvaluator(refuses: false)
 
-            try await TLSOptionsTests.with(TLSOptions(additionalTrustAnchors: [TLSOptionsTests.certificate(TLSOptionsTests.deviceCADER)],
-                                                      evaluator: evaluator.evaluate))
-            {
+            try await with(TLSOptions(trustRoots: rootCA(), evaluator: evaluator.evaluate)) {
                 await #expect(throws: LiveKitError.self) {
                     try await source.fetch(TokenRequestOptions(roomName: "room"))
                 }
             }
             #expect(evaluator.hosts.copy() == ["127.0.0.1"])
-        }
-
-        static func https(_ url: URL) throws -> URL {
-            var components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
-            components.scheme = "https"
-            return try #require(components.url)
         }
     }
 }

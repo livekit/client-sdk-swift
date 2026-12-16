@@ -18,28 +18,37 @@
 @import Security;
 @import LiveKit;
 
-// TLSOptions' data fields and its registration are reachable from Objective-C.
+// TLSOptions, its trust roots, server identities and pins, and their registration are reachable from Objective-C.
 @interface TLSOptionsObjCTests : XCTestCase
 @end
 
 @implementation TLSOptionsObjCTests
 
 - (void)testOptionsForAHost {
-    NSData *der = [[NSData alloc] initWithBase64EncodedString:@"MIIBiDCCAS6gAwIBAgIUFSRQDvsfkt2Yj1gZjP2UPLFmXw0wCgYIKoZIzj0EAwIwITEfMB0GA1UEAwwWTGl2ZUtpdCBUZXN0IERldmljZSBDQTAgFw0xOTA2MDEwMDAwMDBaGA8yMTI2MTIzMTAwMDAwMFowITEfMB0GA1UEAwwWTGl2ZUtpdCBUZXN0IERldmljZSBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABM2AsEfdKor+L1bkglBqCoE7u319B90eh1g54g4Gn4F4oLpGpeMUaoFfWEpv8EDEKykKPVuEea8ZrF2eWBAn+R2jQjBAMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMB0GA1UdDgQWBBS54EVuYk8HREuZqnJfr6d0GNUV/DAKBggqhkjOPQQDAgNIADBFAiEAi+RdQnAYJOIw2j/4OXugVTc7/PcO8aiTpDUpVE3onusCIGibp/tuUjBPnJX6WBAZSbMDz1xNFjDUDtoimdR5KNvx" options:0];
+    NSData *der = [[NSData alloc] initWithBase64EncodedString:@"MIIBhDCCASqgAwIBAgIUHJjFXmJrVSgLuWqy4l8rQTKMm4kwCgYIKoZIzj0EAwIwHzEdMBsGA1UEAwwUTGl2ZUtpdCBUZXN0IFJvb3QgQ0EwIBcNMTkwNjAxMDAwMDAwWhgPMjEyNjEyMzEwMDAwMDBaMB8xHTAbBgNVBAMMFExpdmVLaXQgVGVzdCBSb290IENBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEq9czmRdfvKM0TT1lQVcviHo3pZOjBy2A94EbR3/Jl2LBdnRfsnz3UYUC+jEsZdanT3xm0I9lKh8hM1Ew3dmIc6NCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFOBTGepfYjtPIVS911CmPos/J2akMAoGCCqGSM49BAMCA0gAMEUCIQCAinRVgfLDEm6p2fGeozA3F7qcY37sZ9Gmd/3Z+I6h+gIgNHA5tw9D/An6jsEAQdg0hZ51bRpOKDnvo2F2FL61bcU=" options:0];
     SecCertificateRef anchor = SecCertificateCreateWithData(NULL, (__bridge CFDataRef)der);
     XCTAssertTrue(anchor != NULL);
 
-    TLSOptions *options = [[TLSOptions alloc] initWithAdditionalTrustAnchors:@[ (__bridge id)anchor ]
-                                                            trustAnchorsOnly:YES
-                                                              clientIdentity:NULL
-                                                      clientCertificateChain:@[]];
-    CFRelease(anchor);
-    XCTAssertEqual(options.additionalTrustAnchors.count, 1);
-    XCTAssertTrue(options.trustAnchorsOnly);
-    XCTAssertTrue(options.clientIdentity == NULL);
-    XCTAssertEqual(options.clientCertificateChain.count, 0);
+    TLSPublicKeyPin *pin = [[TLSPublicKeyPin alloc] initWithBase64:@"iPAPqdRUqV/BQcPt9Y0l/4QqGatP3YVaOd4aE/PD6Pg="];
+    XCTAssertNotNil(pin);
+    XCTAssertEqual(pin.sha256.length, 32);
+    XCTAssertNotNil([[TLSPublicKeyPin alloc] initWithCertificate:anchor]);
+    XCTAssertNil([[TLSPublicKeyPin alloc] initWithSha256:[NSData data]]);
 
-    [LiveKitSDK setTLSOptions:options forHost:@"camera.example"];
+    TLSOptions *pinned = [[TLSOptions alloc] initWithTrustRoots:[TLSTrustRoots onlyCertificates:@[ (__bridge id)anchor ]]
+                                                 serverIdentity:[TLSServerIdentity publicKeyPins:@[ pin ]]];
+    TLSOptions *named = [[TLSOptions alloc] initWithTrustRoots:[TLSTrustRoots systemPlusCertificates:@[ (__bridge id)anchor ]]
+                                                serverIdentity:[TLSServerIdentity name:@"hub.local"]
+                                                clientIdentity:NULL
+                                        clientCertificateChain:@[]];
+    TLSOptions *standard = [[TLSOptions alloc] initWithTrustRoots:TLSTrustRoots.system serverIdentity:TLSServerIdentity.hostName];
+    CFRelease(anchor);
+    XCTAssertNotNil(pinned.trustRoots);
+    XCTAssertNotNil(named.serverIdentity);
+    XCTAssertTrue(standard.clientIdentity == NULL);
+    XCTAssertEqual(named.clientCertificateChain.count, 0);
+
+    [LiveKitSDK setTLSOptions:pinned forHost:@"camera.example"];
     [LiveKitSDK removeTLSOptionsForHost:@"camera.example"];
 }
 

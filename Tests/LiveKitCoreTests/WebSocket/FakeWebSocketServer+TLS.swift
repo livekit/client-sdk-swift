@@ -22,15 +22,19 @@ import Security
 extension FakeWebSocketServer {
     /// Serve TLS with `identity`; with `requireClientCertificate`, the handshake fails unless the client presents one,
     /// and ``FakeWebSocketServer/clientCertificatePresented`` records that it did. With `clientCertificateAnchor`, the
-    /// client's chain must also lead to that anchor, through the intermediates the client sends.
+    /// client's chain must also lead to that anchor, through the intermediates the client sends. `chain` holds the
+    /// intermediates the server sends after its own certificate.
     struct TLS: @unchecked Sendable { // Security types are immutable
         let identity: SecIdentity
+        var chain: [SecCertificate] = []
         var requireClientCertificate = false
         var clientCertificateAnchor: SecCertificate?
     }
 
     static func makeParameters(tls: TLS?, clientCertificatePresented: StateSync<Bool>) -> NWParameters {
-        guard let tls, let identity = sec_identity_create(tls.identity) else { return .tcp }
+        guard let tls, let identity = tls.chain.isEmpty
+            ? sec_identity_create(tls.identity)
+            : sec_identity_create_with_certificates(tls.identity, tls.chain as CFArray) else { return .tcp }
         let options = NWProtocolTLS.Options()
         sec_protocol_options_set_local_identity(options.securityProtocolOptions, identity)
         if tls.requireClientCertificate {

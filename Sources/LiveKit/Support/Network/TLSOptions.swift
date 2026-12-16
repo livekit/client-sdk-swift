@@ -22,45 +22,27 @@ import Security
 /// requests (connection validation, the Cloud region lookup, an ``EndpointTokenSource``'s token request). Register
 /// them with ``LiveKitSDK/setTLSOptions(_:forHost:)``.
 ///
-/// The options are data plus a check that can only refuse: the system always evaluates the server's certificate, and
-/// ``evaluator`` runs only once that evaluation has passed. No setting turns validation off.
-///
-/// - A server under a private CA: put the CA in ``additionalTrustAnchors``. It is trusted alongside the system roots.
-/// - Mutual TLS: set ``clientIdentity``, and ``clientCertificateChain`` when the server needs intermediates to reach
-///   its anchor.
-/// - Certificate pinning: check the evaluated chain in ``evaluator`` and throw to refuse it.
-/// - A device on a private CA that is reached by IP or holds a long-lived certificate: set ``trustAnchorsOnly``.
-///
-/// Media is not affected: WebRTC secures it with DTLS.
+/// Two closed choices decide whether the server is trusted: ``trustRoots``, who may issue its certificate, and
+/// ``serverIdentity``, how the SDK knows the server is the one the app meant. No combination accepts any certificate
+/// from a CA for any host, and ``evaluator`` can only refuse.
 ///
 /// ```swift
-/// let options = TLSOptions(additionalTrustAnchors: [privateCA],
-///                          clientIdentity: identity,
-///                          clientCertificateChain: [intermediate]) { trust, host in
-///     guard isPinned(SecTrustCopyCertificateChain(trust)) else { throw PinningError(host: host) }
-/// }
-/// LiveKitSDK.setTLSOptions(options, forHost: "livekit.example.com")
+/// // A private CA with compliant certificates, dialed by IP address:
+/// TLSOptions(trustRoots: .systemPlus([ca]), serverIdentity: .name("hub-17.local"))
+/// // A paired device, or a development server, with a long-lived certificate:
+/// TLSOptions(trustRoots: .only([vendorCA]), serverIdentity: .publicKey([pinFromPairing]))
+/// // Mutual TLS with a public certificate:
+/// TLSOptions(clientIdentity: identity, clientCertificateChain: [intermediate])
 /// ```
+///
+/// Media is not affected: WebRTC secures it with DTLS.
 @objcMembers
-public final class TLSOptions: NSObject, @unchecked Sendable { // Immutable; Security types are thread-safe.
-    /// Certificates trusted as anchors for this host. Added to the system roots, never replacing them, unless
-    /// ``trustAnchorsOnly`` is set.
-    @nonobjc public let additionalTrustAnchors: [SecCertificate]
+public final class TLSOptions: NSObject, @unchecked Sendable { // Immutable; SecIdentity is not Sendable-annotated.
+    /// The certificate authorities that may issue the server certificate.
+    public let trustRoots: TLSTrustRoots
 
-    /// Trust ``additionalTrustAnchors`` alone, without the system roots, and evaluate the chain with the basic X.509
-    /// policy instead of the TLS server policy.
-    ///
-    /// For devices on a private CA, such as cameras or hubs on a local network. They are reached by an IP address that
-    /// was not known when their certificate was issued, and they hold long-lived certificates, so the TLS server
-    /// policy refuses them even with their CA as an anchor: it requires the name dialed in the certificate and limits
-    /// its validity to 825 days.
-    ///
-    /// The basic X.509 policy still checks the signatures, the validity dates and that the chain ends at one of
-    /// ``additionalTrustAnchors``; it skips the host name match and those limits. That makes ``evaluator`` the place
-    /// to confirm that the certificate belongs to the device meant: anything the CA signed passes the evaluation.
-    /// It is narrower than the default in what it trusts: no public CA, only the anchors given. With no anchors,
-    /// nothing is trusted.
-    public let trustAnchorsOnly: Bool
+    /// How the SDK decides that the server is the one the app meant.
+    public let serverIdentity: TLSServerIdentity
 
     /// Presented when the server asks for a client certificate. With none, the system default applies: on macOS, the
     /// keychain's preferred identity for the URL; elsewhere, no certificate.
@@ -70,28 +52,27 @@ public final class TLSOptions: NSObject, @unchecked Sendable { // Immutable; Sec
     /// repeated here.
     @nonobjc public let clientCertificateChain: [SecCertificate]
 
-    /// Runs only after the system evaluation passes, with the evaluated trust and the host dialed. It can refuse, by
-    /// throwing, but never accept a certificate the system refused.
+    /// Runs only after the SDK's evaluation passes, with the evaluated trust and the URL host. It can refuse, by
+    /// throwing, but never accept a certificate the SDK refused.
     ///
     /// It runs synchronously during the TLS handshake, on a queue the SDK owns: keep it quick and do not wait on other
     /// work from it.
-    public let evaluator: (@Sendable (SecTrust, _ host: String) throws -> Void)?
+    @nonobjc public let evaluator: (@Sendable (SecTrust, _ host: String) throws -> Void)?
 
     /// - Parameters:
-    ///   - additionalTrustAnchors: Trusted alongside the system roots, or alone with `trustAnchorsOnly`.
-    ///   - trustAnchorsOnly: Trust only `additionalTrustAnchors`, evaluated with the basic X.509 policy. See
-    ///     ``trustAnchorsOnly``.
+    ///   - trustRoots: Who may issue the server certificate.
+    ///   - serverIdentity: How the server is recognized.
     ///   - clientIdentity: Presented when the server asks for a client certificate.
     ///   - clientCertificateChain: The intermediates after `clientIdentity`'s certificate, in order.
-    ///   - evaluator: Runs after the system evaluation passes; throw to refuse the server.
-    @nonobjc public init(additionalTrustAnchors: [SecCertificate] = [],
-                         trustAnchorsOnly: Bool = false,
+    ///   - evaluator: Runs after the SDK's evaluation passes; throw to refuse the server.
+    @nonobjc public init(trustRoots: TLSTrustRoots = .system,
+                         serverIdentity: TLSServerIdentity = .hostName,
                          clientIdentity: SecIdentity? = nil,
                          clientCertificateChain: [SecCertificate] = [],
                          evaluator: (@Sendable (SecTrust, _ host: String) throws -> Void)? = nil)
     {
-        self.additionalTrustAnchors = additionalTrustAnchors
-        self.trustAnchorsOnly = trustAnchorsOnly
+        self.trustRoots = trustRoots
+        self.serverIdentity = serverIdentity
         self.clientIdentity = clientIdentity
         self.clientCertificateChain = clientCertificateChain
         self.evaluator = evaluator
@@ -99,37 +80,25 @@ public final class TLSOptions: NSObject, @unchecked Sendable { // Immutable; Sec
 
     // MARK: - Objective-C
 
-    /// The options without an evaluator, for Objective-C. The arrays hold `SecCertificateRef`s; anything else in them
-    /// is ignored.
+    /// The options without a client certificate or an evaluator, for Objective-C.
     @available(swift, obsoleted: 1.0)
-    public convenience init(additionalTrustAnchors: [Any],
-                            trustAnchorsOnly: Bool,
-                            clientIdentity: SecIdentity?,
-                            clientCertificateChain: [Any])
-    {
-        self.init(additionalTrustAnchors: Self.certificates(additionalTrustAnchors),
-                  trustAnchorsOnly: trustAnchorsOnly,
-                  clientIdentity: clientIdentity,
-                  clientCertificateChain: Self.certificates(clientCertificateChain),
-                  evaluator: nil)
+    public convenience init(trustRoots: TLSTrustRoots, serverIdentity: TLSServerIdentity) {
+        self.init(trustRoots: trustRoots, serverIdentity: serverIdentity, clientIdentity: nil, clientCertificateChain: [])
     }
 
-    /// ``additionalTrustAnchors`` for Objective-C, as `SecCertificateRef`s.
+    /// The options without an evaluator, for Objective-C. `clientCertificateChain` holds `SecCertificateRef`s; anything
+    /// else in it is ignored.
     @available(swift, obsoleted: 1.0)
-    @objc(additionalTrustAnchors) public var objCAdditionalTrustAnchors: [Any] { additionalTrustAnchors }
+    public convenience init(trustRoots: TLSTrustRoots, serverIdentity: TLSServerIdentity,
+                            clientIdentity: SecIdentity?, clientCertificateChain: [Any])
+    {
+        self.init(trustRoots: trustRoots, serverIdentity: serverIdentity, clientIdentity: clientIdentity,
+                  clientCertificateChain: SecCertificate.certificates(in: clientCertificateChain), evaluator: nil)
+    }
 
     /// ``clientCertificateChain`` for Objective-C, as `SecCertificateRef`s.
     @available(swift, obsoleted: 1.0)
     @objc(clientCertificateChain) public var objCClientCertificateChain: [Any] { clientCertificateChain }
-
-    /// The certificates in an array from Objective-C, which cannot type it.
-    private static func certificates(_ objects: [Any]) -> [SecCertificate] {
-        objects.compactMap { object in
-            let object = object as CFTypeRef
-            guard CFGetTypeID(object) == SecCertificateGetTypeID() else { return nil }
-            return unsafeDowncast(object, to: SecCertificate.self)
-        }
-    }
 }
 
 public extension LiveKitSDK {
@@ -158,6 +127,8 @@ public extension LiveKitSDK {
 
 private let tlsOptionsByHost = StateSync<[String: TLSOptions]>([:])
 
+// MARK: - The trust decision
+
 extension TLSOptions {
     /// `host` as the registry keys it: lowercased, without IPv6 brackets or a trailing dot.
     static func key(_ host: String) -> String {
@@ -167,21 +138,38 @@ extension TLSOptions {
         return host
     }
 
-    /// Sets the anchors and, with ``trustAnchorsOnly``, the policy on `trust` before the system evaluates it.
-    func prepare(_ trust: SecTrust) {
-        if trustAnchorsOnly {
-            SecTrustSetPolicies(trust, SecPolicyCreateBasicX509())
-            SecTrustSetAnchorCertificates(trust, additionalTrustAnchors as CFArray)
-            SecTrustSetAnchorCertificatesOnly(trust, true)
-        } else if !additionalTrustAnchors.isEmpty {
-            SecTrustSetAnchorCertificates(trust, additionalTrustAnchors as CFArray)
+    /// Sets the anchors and the policy on `trust` before the system evaluates it. The policy always names the server:
+    /// a trust handed over without a host name would otherwise accept a certificate for any name.
+    func prepare(_ trust: SecTrust, host: String) {
+        switch trustRoots.storage {
+        case .system:
+            break
+        case let .systemPlus(anchors):
+            SecTrustSetAnchorCertificates(trust, anchors as CFArray)
             SecTrustSetAnchorCertificatesOnly(trust, false)
+        case let .only(anchors):
+            SecTrustSetAnchorCertificates(trust, anchors as CFArray)
+            SecTrustSetAnchorCertificatesOnly(trust, true)
+        }
+        switch serverIdentity.storage {
+        case .hostName:
+            SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString))
+        case let .name(name):
+            SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, name as CFString))
+        case .publicKey:
+            SecTrustSetPolicies(trust, SecPolicyCreateBasicX509())
         }
     }
 
-    /// The decision once the system has evaluated `trust`: refused if it did, else whatever ``evaluator`` says.
+    /// The decision once the system has evaluated `trust`: refused if it did, then the pins, then ``evaluator``.
     func decide(_ trust: SecTrust, trusted: Bool, host: String) -> Bool {
         guard trusted else { return false }
+        if case let .publicKey(pins) = serverIdentity.storage {
+            guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+                  let pin = TLSPublicKeyPin(certificate: leaf),
+                  pins.contains(pin),
+                  SecCertificate.hasStrongKey(leaf) else { return false }
+        }
         do {
             try evaluator?(trust, host)
             return true
@@ -191,8 +179,8 @@ extension TLSOptions {
     }
 
     /// The whole decision, synchronously.
-    func evaluate(_ trust: SecTrust, host: String) -> Bool {
-        prepare(trust)
+    func isTrusted(_ trust: SecTrust, host: String) -> Bool {
+        prepare(trust, host: host)
         return decide(trust, trusted: SecTrustEvaluateWithError(trust, nil), host: host)
     }
 
@@ -204,12 +192,16 @@ extension TLSOptions {
             : sec_identity_create_with_certificates(clientIdentity, clientCertificateChain as CFArray)
     }
 
-    /// Applies the options to the signal connection's handshake with `host`: the trust decision in the verify block,
-    /// the client identity as the local identity. Without an identity the caller keeps the default selection.
+    /// Applies the options to the signal connection's handshake with `host`: the server name, the trust decision in
+    /// the verify block, the client identity as the local identity. Without an identity the caller keeps the default
+    /// selection.
     func install(on options: sec_protocol_options_t, host: String, queue: DispatchQueue) {
+        if case let .name(name) = serverIdentity.storage {
+            sec_protocol_options_set_tls_server_name(options, name)
+        }
         sec_protocol_options_set_verify_block(options, { [self] _, secTrust, complete in
             let trust = sec_trust_copy_ref(secTrust).takeRetainedValue()
-            prepare(trust)
+            prepare(trust, host: host)
             SecTrustEvaluateAsyncWithError(trust, queue) { [self] trust, trusted, _ in
                 complete(decide(trust, trusted: trusted, host: host))
             }
@@ -224,7 +216,7 @@ extension TLSOptions {
         let space = challenge.protectionSpace
         switch space.authenticationMethod {
         case NSURLAuthenticationMethodServerTrust:
-            guard let trust = space.serverTrust, evaluate(trust, host: space.host) else {
+            guard let trust = space.serverTrust, isTrusted(trust, host: space.host) else {
                 return (.cancelAuthenticationChallenge, nil)
             }
             return (.useCredential, URLCredential(trust: trust))
