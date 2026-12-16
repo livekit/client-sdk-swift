@@ -107,6 +107,8 @@ public class AudioSessionEngineObserver: AudioEngineObserver, Loggable, @uncheck
         var isAutomaticDeactivationEnabled: Bool = true
         var isSpeakerOutputPreferred: Bool = true
         var needsActivation: Bool = false
+        var isInterrupted: Bool = false
+        var shouldResumeAfterInterruption: Bool = true
         var preserveSessionOnNextEngineDisable: Bool = false
         var hasExplicitMediaServicesResetRecoveryPolicy: Bool = false
         var hasExplicitInterruptionRecoveryPolicy: Bool = false
