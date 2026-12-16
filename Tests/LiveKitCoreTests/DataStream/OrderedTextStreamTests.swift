@@ -108,6 +108,36 @@ extension IncomingStreamManagerTests {
         coordinator.unregisterTextStreamHandler(for: topicName)
     }
 
+    /// The public `Room` entry point forwards `ordered` to the coordinator. A handler that finishes
+    /// in reverse order of arrival would scramble an unordered topic; ordered dispatch keeps it.
+    @Test func publicRoomAPIDeliversStreamsInOrder() async throws {
+        let count = 16
+        let received = StateSync<[String]>([])
+
+        try await room.registerTextStreamHandler(for: topicName, ordered: true) { reader, _ in
+            let payload = try await reader.readAll()
+            let index = Int(payload.dropFirst("payload-".count)) ?? 0
+            // Earlier streams sleep longer, so without ordering later ones would overtake them.
+            try? await Task.sleep(nanoseconds: UInt64(count - index) * 5_000_000)
+            received.mutate { $0.append(payload) }
+        }
+
+        for index in 0 ..< count {
+            await feedTextStream(chunks: ["payload-\(index)"])
+        }
+
+        await waitUntil { received.copy().count >= count }
+        #expect(received.copy() == (0 ..< count).map { "payload-\($0)" })
+        await room.unregisterTextStreamHandler(for: topicName)
+    }
+
+    /// The public ordered overload keeps the reserved-topic guard of the unordered one.
+    @Test func publicRoomAPIRejectsReservedTopic() async throws {
+        await #expect(throws: LiveKitError.self) {
+            try await room.registerTextStreamHandler(for: "lk.rpc_request", ordered: true) { _, _ in }
+        }
+    }
+
     /// Ordering must compose transitively: C waits on B even while B is itself still waiting on A.
     /// If the chain breaks, B and C complete while A's handler is gated and the order comes out wrong.
     @Test func orderedTopicChainsAcrossFinishingHandlers() async throws {
