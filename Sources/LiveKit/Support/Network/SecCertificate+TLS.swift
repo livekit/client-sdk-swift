@@ -18,6 +18,16 @@ import Foundation
 import Security
 
 extension SecCertificate {
+    /// The certificate the server presented first: `SecTrustCopyCertificateChain` from iOS 15 and macOS 12,
+    /// `SecTrustGetCertificateAtIndex` before (deprecated there, but the only way on the SDK's older targets).
+    static func leaf(of trust: SecTrust) -> SecCertificate? {
+        if #available(iOS 15, macOS 12, macCatalyst 15, tvOS 15, visionOS 1, *) {
+            return (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
+        }
+        guard SecTrustGetCertificateCount(trust) > 0 else { return nil }
+        return SecTrustGetCertificateAtIndex(trust, 0)
+    }
+
     /// The certificates in an array from Objective-C, which cannot type it.
     static func certificates(in objects: [Any]) -> [SecCertificate] {
         objects.compactMap { object in

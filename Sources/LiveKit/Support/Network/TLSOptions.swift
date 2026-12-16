@@ -165,7 +165,7 @@ extension TLSOptions {
     func decide(_ trust: SecTrust, trusted: Bool, host: String) -> Bool {
         guard trusted else { return false }
         if case let .publicKey(pins) = serverIdentity.storage {
-            guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+            guard let leaf = SecCertificate.leaf(of: trust),
                   let pin = TLSPublicKeyPin(certificate: leaf),
                   pins.contains(pin),
                   SecCertificate.hasStrongKey(leaf) else { return false }
