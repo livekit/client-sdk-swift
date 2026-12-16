@@ -109,13 +109,9 @@ extension NativeRoomTests {
         #expect(remote._localState.trackSettings.videoQuality == .medium)
         await #expect(throws: LiveKitError.self) { try await remote.set(preferredFPS: 15) }
 
-        // A failed native request keeps the previous local value, so a later request is not skipped.
-        let closedRoom = Room()
-        try await closedRoom.connect(url: url, token: token("closed", room: "swift-closed-\(UUID().uuidString)"))
-        let closed = closedRoom.nativeRoom.copy()
-        await closedRoom.disconnect()
+        // A failed request keeps the previous local value, so a later request is not skipped.
         let live = receiver.nativeRoom.copy()
-        receiver.nativeRoom.mutate { $0 = closed }
+        receiver.nativeRoom.mutate { $0 = nil }
         await #expect(throws: LiveKitError.self) { try await remote.set(videoQuality: .high) }
         receiver.nativeRoom.mutate { $0 = live }
         #expect(remote._localState.trackSettings.videoQuality == .medium)

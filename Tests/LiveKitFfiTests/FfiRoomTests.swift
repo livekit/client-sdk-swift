@@ -49,13 +49,13 @@ struct FfiRoomTests {
                 try await room.setMetadata(metadata: "direct metadata")
                 await expectMetadata(events: events)
                 #expect(participant.observation().values.metadata == "direct metadata", "A retained core handle observes the update")
-                try await room.setPublicationMuted(publication: relationship, muted: true)
+                try await relationship.publication.setMuted(muted: true)
                 #expect(publication.isMuted())
                 room.shutdown()
                 await room.closed()
                 #expect(participant.observation().values.metadata == "direct metadata")
                 await #expect(throws: FfiRoomError.Closed) { try await room.setName(name: "closed") }
-                #expect(room.observation().values.connection == .disconnected)
+                #expect(room.observation().values.state == .disconnected)
                 while await events.next() != nil {}
             } catch {
                 room.shutdown()
@@ -96,7 +96,7 @@ struct FfiRoomTests {
         #expect(!historicalTrack.values.muted)
         await Task.detached { observer.cancel() }.value
         #expect(await observer.participantDidChange(participant: participant, since: changed.revision) == nil)
-        #expect(room.observation().values.connection == .connected)
+        #expect(room.observation().values.state == .connected)
         room.shutdown()
         await room.closed()
         let terminal = participant.observation()
@@ -135,7 +135,7 @@ struct FfiRoomTests {
         #expect(publication.observation().terminal)
         #expect(track.observation().terminal)
         #expect(!original.terminal, "Historical values do not change on removal")
-        #expect(receiver.observation().values.connection == (closeReceiver ? .disconnected : .connected))
+        #expect(receiver.observation().values.state == (closeReceiver ? .disconnected : .connected))
         let ended = await NativeStateWait().publicationDidChange(publication: publication, since: publication.observation().revision)
         #expect(ended == nil)
         receiver.shutdown()
@@ -191,8 +191,8 @@ struct FfiRoomTests {
     }
 
     private func checkCoreObjects(participant: FfiParticipant, publication: FfiTrackPublication, track: FfiTrack) {
+        #expect(participant.isLocal())
         #expect(publication.observation().values.name == "startup")
-        #expect(participant.observation().publications.first { $0.sid() == publication.sid() }?.observation().values.name == "startup")
         #expect(publication.observation().values.publishOptions?.source == .microphone)
         #expect(!publication.isRemote())
         #expect(publication.observation().track?.observation().values.name == "startup")

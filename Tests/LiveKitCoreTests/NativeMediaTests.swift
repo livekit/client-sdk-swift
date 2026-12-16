@@ -122,9 +122,9 @@ extension NativeRoomTests {
             await projection.applyNativeSubscription(handle, track: old, session: core)
             let oldWrapper = try #require(publication.track)
 
-            try await core.setPublicationSubscribed(publication: handle, subscribed: false)
+            try await handle.publication.setSubscribed(subscribed: false)
             try await Task.sleep(nanoseconds: 500_000_000) // The SFU negotiates removal asynchronously.
-            try await core.setPublicationSubscribed(publication: handle, subscribed: true)
+            try await handle.publication.setSubscribed(subscribed: true)
             try await eventually { handle.publication.observation().track?.sameInstance(other: old) == false }
             let current = try #require(handle.publication.observation().track)
             // Core has advanced. The projection still holds the old wrapper and its cancelled sink.
@@ -192,7 +192,7 @@ extension NativeRoomTests {
             let track = try #require(old.track)
             let session = try room.requireNativeRoom()
             let retired = try #require(old.nativeAssociation)
-            try await session.unpublish(publication: retired)
+            try await session.unpublish(publication: retired.publication)
             var options = defaultTrackPublishOptions()
             options.source = .microphone
             let current = try await source.publish(room: session, options: options)
@@ -302,8 +302,7 @@ extension NativeRoomTests {
                 (remote.statistics?.inboundRtpStream.first?.bytesReceived ?? 0) > 0
         }
         let native = try #require(local.nativePublication.copy())
-        let session = try #require(local._state.nativeRoom)
-        let records = try await session.publicationStatistics(publication: native)
+        let records = try await native.publication.statistics()
         guard let value = records.compactMap({ record in
             if case let .outboundRtp(value)? = record.stats { return value }
             return nil

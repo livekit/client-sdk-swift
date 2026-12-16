@@ -296,11 +296,11 @@ actor NativeRoomDriver {
 }
 
 extension NativeRoomDriver {
-    private func receiveRoomValues(_ values: NativeRoomValues, native: FfiRoom, room: Room) {
+    private func receiveRoomValues(_ values: NativeRoomInfo, native: FfiRoom, room: Room) {
         guard session === native, !closing, projection != nil else { return }
         // Do not copy observed values into the event projection. That older copy
         // can resume after an await; it must never overwrite this authority.
-        room.applyNativeRoomValues(values.room)
+        room.applyNativeRoomValues(values)
     }
 
     func registerRpcMethod(_ method: String, handler: @escaping RpcHandler) async throws {

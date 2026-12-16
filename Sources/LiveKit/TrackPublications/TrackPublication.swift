@@ -77,7 +77,7 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         var encryptionType: EncryptionType = .none
     }
 
-    typealias State = LiveKitFFI.NativePublicationValues
+    typealias State = LiveKitFFI.PublicationValues
 
     let nativeAssociation: FfiPublication?
     let _state: StateSync<State>
@@ -184,7 +184,7 @@ extension TrackPublication: TrackDelegateInternal {
 
             if shouldSendSignal {
                 guard let native = self.nativeAssociation else { throw LiveKitError(.invalidState) }
-                do { try await room.requireNativeRoom().setPublicationMuted(publication: native, muted: isMuted) } catch { throw LiveKitError.mappingNative(error) }
+                do { try await native.publication.setMuted(muted: isMuted) } catch { throw LiveKitError.mappingNative(error) }
             }
 
             participant.delegates.notify {

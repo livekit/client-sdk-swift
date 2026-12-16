@@ -68,8 +68,8 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
         let room = try participant.requireRoom()
         guard let association = nativeAssociation else { throw LiveKitError(.invalidState) }
         do {
-            let native = try room.requireNativeRoom()
-            try await native.setPublicationSubscribed(publication: association, subscribed: newValue)
+            _ = try room.requireNativeRoom()
+            try await association.publication.setSubscribed(subscribed: newValue)
         } catch { throw LiveKitError.mappingNative(error) }
         _localState.mutate { $0.isSubscribePreferred = newValue }
     }
@@ -276,16 +276,16 @@ extension RemoteTrackPublication {
         let room = try participant.requireRoom()
         guard let association = nativeAssociation else { throw LiveKitError(.invalidState) }
         do {
-            let native = try room.requireNativeRoom()
+            _ = try room.requireNativeRoom()
             if settings.dimensions != previous.dimensions, settings.dimensions.width > 0, settings.dimensions.height > 0 {
-                try await native.setPublicationVideoDimensions(publication: association, width: UInt32(settings.dimensions.width), height: UInt32(settings.dimensions.height))
+                try await association.publication.setVideoDimensions(width: UInt32(settings.dimensions.width), height: UInt32(settings.dimensions.height))
             }
             // The server ignores quality for audio, so only video reaches the video-only native command.
             if settings.videoQuality != previous.videoQuality, kind == .video {
-                try await native.setPublicationVideoQuality(publication: association, quality: settings.videoQuality.toNativeType())
+                try await association.publication.setVideoQuality(quality: settings.videoQuality.toNativeType())
             }
             if settings.isEnabled != previous.isEnabled {
-                try await native.setPublicationEnabled(publication: association, enabled: settings.isEnabled)
+                try await association.publication.setEnabled(enabled: settings.isEnabled)
             }
         } catch { throw LiveKitError.mappingNative(error) }
         _localState.mutate { $0.trackSettings = settings }

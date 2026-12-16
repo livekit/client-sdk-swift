@@ -83,7 +83,7 @@ public class LocalParticipant: Participant, @unchecked Sendable {
         }
 
         if let native = publication.nativeAssociation {
-            do { try await room.requireNativeRoom().unpublish(publication: native) } catch { throw LiveKitError.mappingNative(error) }
+            do { try await room.requireNativeRoom().unpublish(publication: native.publication) } catch { throw LiveKitError.mappingNative(error) }
             guard _localState.mutate({ state in
                 guard state.trackPublications[publication.sid] === publication else { return false }
                 state.trackPublications.removeValue(forKey: publication.sid)

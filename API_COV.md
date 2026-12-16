@@ -2,7 +2,7 @@
 
 ## Local Room/media integration
 
-This SDK uses the host-transport package from the [Rust media branch](https://github.com/livekit/rust-sdks/tree/blaze/swift-to-rust-media) at [595ebe4d](https://github.com/livekit/rust-sdks/commit/595ebe4d527e1e84f947e548d05308d1c2c0c58c). It extends the Room boundary at `955b6818` with the capture and frame-delivery APIs used by the Swift SDK. [Local build](#local-build) explains how to generate matching Swift bindings and an XCFramework.
+This SDK uses the host-transport package from the [Rust media branch](https://github.com/livekit/rust-sdks/tree/blaze/swift-to-rust-media) at [1a13228f](https://github.com/livekit/rust-sdks/commit/1a13228f93ab97629cd6edebf7f9bd289d9fb993). It extends the Room boundary at `955b6818` with the capture and frame-delivery APIs used by the Swift SDK. [Local build](#local-build) explains how to generate matching Swift bindings and an XCFramework.
 
 The SDK edits the value returned by `defaultRoomOptions()`. Local publishing
 returns the core participant/publication association. Remote controls, frame
@@ -66,7 +66,7 @@ To build for macOS arm64, start in a directory alongside your Swift SDK checkout
 ```sh
 git clone --single-branch --branch blaze/swift-to-rust-media https://github.com/livekit/rust-sdks.git rust-sdks-media
 cd rust-sdks-media
-git checkout --detach 595ebe4d527e1e84f947e548d05308d1c2c0c58c
+git checkout --detach 1a13228f93ab97629cd6edebf7f9bd289d9fb993
 git submodule update --init --recursive
 cd livekit-ffi
 SPM_PLATFORMS=macos SPM_TARGET_FLAG='--target aarch64-apple-darwin' cargo make swift-room-host-package

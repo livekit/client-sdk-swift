@@ -151,7 +151,7 @@ extension Room {
         guard let expected else { return }
         do {
             let report = _state.roomOptions.reportRemoteTrackStatistics
-            guard let track = try await attachNativeFrames(to: expected, publication: publication, handle: handle, session: session, report: report) else { return }
+            guard let track = try await attachNativeFrames(to: expected, publication: publication, handle: handle, report: report) else { return }
             track._state.mutate { $0.nativeRoom = session }
             track.nativePublication.mutate { $0 = handle }
             track.nativeSubscriptionTrack.mutate { $0 = expected }
@@ -172,17 +172,17 @@ extension Room {
     }
 
     private func attachNativeFrames(to expected: FfiTrack, publication: RemoteTrackPublication, handle: FfiPublication,
-                                    session: FfiRoom, report: Bool) async throws -> Track?
+                                    report: Bool) async throws -> Track?
     {
         switch expected.observation().values.kind {
         case .audio:
-            let frames = try await session.audioFrames(publication: handle, channels: 1, capacity: 8)
+            let frames = try await handle.publication.audioFrames(channels: 1, capacity: 8)
             guard frames.matchesTrack(track: expected) else { frames.cancel(); return nil }
             let audio = RemoteAudioTrack(name: publication.name, source: publication.source, track: nil, reportStatistics: report)
             audio.receiveNativeAudio(frames)
             return audio
         case .video:
-            let frames = try await session.videoFrames(publication: handle, capacity: 2)
+            let frames = try await handle.publication.videoFrames(capacity: 2)
             guard frames.matchesTrack(track: expected) else { frames.cancel(); return nil }
             let video = RemoteVideoTrack(name: publication.name, source: publication.source, track: nil, reportStatistics: report)
             video.receiveNativeVideo(frames)

@@ -121,6 +121,7 @@ extension LiveKitFFI.TrackPublishOptions {
 typealias NativeEncryptionState = LiveKitFFI.EncryptionState
 typealias NativeEncryptionType = LiveKitFFI.EncryptionType
 typealias NativeConnectionQuality = LiveKitFFI.ConnectionQuality
+typealias NativeConnectionState = LiveKitFFI.ConnectionState
 typealias NativeDisconnectReason = LiveKitFFI.DisconnectReason
 typealias NativeParticipantKind = LiveKitFFI.ParticipantKind
 typealias NativeParticipantKindDetail = LiveKitFFI.ParticipantKindDetail

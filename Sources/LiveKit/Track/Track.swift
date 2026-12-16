@@ -231,8 +231,8 @@ public class Track: NSObject, @unchecked Sendable, Loggable {
     @RTC
     func enable() async throws -> Bool {
         if let native = nativePublication.copy() {
-            guard let session = _state.nativeRoom else { throw LiveKitError(.invalidState) }
-            do { try await session.setPublicationEnabled(publication: native, enabled: true) } catch { throw LiveKitError.mappingNative(error) }
+            guard _state.nativeRoom != nil else { throw LiveKitError(.invalidState) }
+            do { try await native.publication.setEnabled(enabled: true) } catch { throw LiveKitError.mappingNative(error) }
             return true
         }
         guard let mediaTrack else { throw LiveKitError(.invalidState, message: "Track is not attached") }
@@ -246,8 +246,8 @@ public class Track: NSObject, @unchecked Sendable, Loggable {
     @RTC
     func disable() async throws -> Bool {
         if let native = nativePublication.copy() {
-            guard let session = _state.nativeRoom else { throw LiveKitError(.invalidState) }
-            do { try await session.setPublicationEnabled(publication: native, enabled: false) } catch { throw LiveKitError.mappingNative(error) }
+            guard _state.nativeRoom != nil else { throw LiveKitError(.invalidState) }
+            do { try await native.publication.setEnabled(enabled: false) } catch { throw LiveKitError.mappingNative(error) }
             return true
         }
         guard let mediaTrack else { throw LiveKitError(.invalidState, message: "Track is not attached") }
@@ -332,8 +332,8 @@ extension Track {
         // LocalTrack only, already muted
         guard self is LocalTrack, !isMuted else { return }
         if let native = publication ?? nativePublication.copy() {
-            guard let session = _state.nativeRoom else { throw LiveKitError(.invalidState) }
-            do { try await session.setPublicationMuted(publication: native, muted: true) } catch { throw LiveKitError.mappingNative(error) }
+            guard _state.nativeRoom != nil else { throw LiveKitError(.invalidState) }
+            do { try await native.publication.setMuted(muted: true) } catch { throw LiveKitError.mappingNative(error) }
             set(muted: true)
             return
         }
@@ -349,8 +349,8 @@ extension Track {
         // LocalTrack only, already un-muted
         guard self is LocalTrack, isMuted else { return }
         if let native = publication ?? nativePublication.copy() {
-            guard let session = _state.nativeRoom else { throw LiveKitError(.invalidState) }
-            do { try await session.setPublicationMuted(publication: native, muted: false) } catch { throw LiveKitError.mappingNative(error) }
+            guard _state.nativeRoom != nil else { throw LiveKitError(.invalidState) }
+            do { try await native.publication.setMuted(muted: false) } catch { throw LiveKitError.mappingNative(error) }
             set(muted: false)
             return
         }
@@ -436,9 +436,9 @@ public extension InboundRtpStreamStatistics {
 
 extension Track {
     func _onStatsTimer() async {
-        guard let native = nativePublication.copy(), let session = _state.nativeRoom else { return }
+        guard let native = nativePublication.copy(), _state.nativeRoom != nil else { return }
         do {
-            let records = try await session.publicationStatistics(publication: native)
+            let records = try await native.publication.statistics()
             guard nativePublication.copy()?.publication === native.publication else { return }
             let statistics = TrackStatistics(native: records, previous: _state.statistics)
             _state.mutate { $0.statistics = statistics }

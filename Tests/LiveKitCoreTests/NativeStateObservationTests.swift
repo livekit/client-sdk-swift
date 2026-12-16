@@ -26,7 +26,7 @@ extension NativeRoomTests {
         var first = room.states.makeAsyncIterator()
         var second = room.states.makeAsyncIterator()
         let initial = try #require(try await first.next())
-        #expect(initial.values.connection == .connected)
+        #expect(initial.values.state == .connected)
         #expect(try #require(try await second.next()).revision >= initial.revision)
         room.shutdown()
         await room.closed()
@@ -53,9 +53,9 @@ extension NativeRoomTests {
         try await entered.wait()
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(room.observation().values.connection == .connected)
+        #expect(room.observation().values.state == .connected)
         var other = room.states.makeAsyncIterator()
-        #expect(try await other.next()?.values.connection == .connected)
+        #expect(try await other.next()?.values.state == .connected)
         room.shutdown()
         await room.closed()
         #expect(try await other.next()?.terminal == true)
@@ -126,7 +126,7 @@ extension NativeRoomTests {
             await #expect(throws: CancellationError.self) { try await task.value }
         }
         // The joined cancel leaves no pending native wait, so nothing else holds the room.
-        #expect(room?.observation().values.connection == .connected)
+        #expect(room?.observation().values.state == .connected)
         room = nil
         #expect(released == nil)
     }

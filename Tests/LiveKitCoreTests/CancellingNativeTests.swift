@@ -85,7 +85,7 @@ extension NativeRoomTests {
         // The cancel was joined: the stream is already final when the pull returns.
         #expect(await events.next() == nil)
         // Only the stream ended. The room is still connected.
-        #expect(connection.room.observation().values.connection == .connected)
+        #expect(connection.room.observation().values.state == .connected)
         connection.room.shutdown()
         await connection.room.closed()
     }

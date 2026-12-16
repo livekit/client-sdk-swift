@@ -24,7 +24,7 @@ struct NativeTrackPublication: Equatable, Sendable {
         lhs.values == rhs.values && lhs.participantIdentity == rhs.participantIdentity
     }
 
-    var values: LiveKitFFI.NativePublicationValues
+    var values: LiveKitFFI.PublicationValues
     var participantIdentity: String
 
     var sid: String { values.sid }

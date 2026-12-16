@@ -54,7 +54,7 @@ struct NativeRoomTests {
             try await bob.connect(url: url, token: bobToken)
             try await eventually { alice.remoteParticipants.count == 1 && bob.remoteParticipants.count == 1 }
             let remoteAlice = try #require(bob.remoteParticipants[.init(from: "alice")])
-            try checkEventValues(#require(alice.nativeRoom.copy()))
+            try await checkEventValues(#require(alice.nativeRoom.copy()))
             #expect(alice.connectionState == .connected)
             #expect(alice.localParticipant.identity?.stringValue == "alice")
             #expect(try await alice.sid() == bob.sid())
@@ -271,11 +271,11 @@ struct NativeRoomTests {
 }
 
 extension NativeRoomTests {
-    private func checkEventValues(_ session: FfiRoom) throws {
+    private func checkEventValues(_ session: FfiRoom) async throws {
         let observation = session.observation()
-        var state = NativeRoomState(connection: observation.values.connection,
-                                    room: observation.values.room, localParticipant: session.local().observation().values,
-                                    remoteParticipants: observation.remoteParticipants.map { $0.observation().values }, publications: [])
+        var state = NativeRoomState(connection: observation.values.state,
+                                    room: observation.values, localParticipant: session.local().observation().values,
+                                    remoteParticipants: [], publications: [])
         let participant = session.local()
         state.applyParticipantEvent(.participantMetadataChanged(participant: participant, oldMetadata: "earlier", metadata: "event metadata"))
         #expect(state.localParticipant?.metadata == "event metadata")
@@ -284,8 +284,14 @@ extension NativeRoomTests {
         #expect(state.localParticipant?.name == "event name")
         state.applyParticipantEvent(.connectionQualityChanged(participant: participant, quality: .poor))
         #expect(state.localParticipant?.connectionQuality == .poor)
-        let remote = try #require(observation.remoteParticipants.first)
-        state.remoteParticipants = []
+        // A remote handle comes from the start state of a connection, or from an event.
+        let name = "swift-native-handle-\(UUID().uuidString)"
+        var raw: [FfiRoomConnection] = []
+        for identity in ["first", "second"] {
+            try await raw.append(connectRoom(url: url, token: token(identity, room: name), options: defaultRoomOptions(), tracks: [], cancel: NativeStateWait()))
+        }
+        defer { raw.forEach { $0.room.shutdown() } }
+        let remote = try #require(raw[1].state.remoteParticipants.first)
         state.applyParticipantEvent(.participantsUpdated(participants: [remote]))
         #expect(state.remoteParticipants.isEmpty, "An update cannot insert membership before its join event")
         state.applyParticipantEvent(.participantConnected(participant: remote))

@@ -89,7 +89,7 @@ extension LocalParticipant {
             room.delegates.notify { $0.room?(room, participant: self, didPublishTrack: publication) }
             return publication
         } catch {
-            if let native = audio.nativePublication.copy() { try? await session.unpublish(publication: native) }
+            if let native = audio.nativePublication.copy() { try? await session.unpublish(publication: native.publication) }
             await source.release()
             await audio.detachNativeSource()
             throw LiveKitError.mappingNative(error)
@@ -131,7 +131,7 @@ extension LocalParticipant {
                 room.delegates.notify { $0.room?(room, participant: self, didPublishTrack: publication) }
                 return publication
             } catch {
-                if let native = track.nativePublication.copy() { try? await session.unpublish(publication: native) }
+                if let native = track.nativePublication.copy() { try? await session.unpublish(publication: native.publication) }
                 await source.release()
                 await track.detachNativeSource()
                 throw LiveKitError.mappingNative(error)
