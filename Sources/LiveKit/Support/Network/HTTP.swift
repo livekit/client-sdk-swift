@@ -27,7 +27,7 @@ class HTTP: NSObject {
         let configuration = URLSessionConfiguration.default
         configuration.protocolClasses = protocolClasses + (configuration.protocolClasses ?? [])
         return URLSession(configuration: configuration,
-                          delegate: TLSAuthenticatorSessionDelegate(),
+                          delegate: TLSOptionsSessionDelegate(),
                           delegateQueue: operationQueue)
     }
 

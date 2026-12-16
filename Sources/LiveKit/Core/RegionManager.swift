@@ -192,7 +192,7 @@ actor RegionManager: Loggable {
                                  cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
         request.addValue("Bearer \(token)", forHTTPHeaderField: "authorization")
 
-        // On the SDK's session, so a `TLSAuthenticator` decides who receives the token.
+        // On the SDK's session, so the host's ``TLSOptions`` apply to the request.
         let data: Data
         let httpResponse: HTTPURLResponse
         do {

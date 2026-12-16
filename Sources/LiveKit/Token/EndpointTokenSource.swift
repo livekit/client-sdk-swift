@@ -49,7 +49,7 @@ public extension EndpointTokenSource {
         urlRequest.httpBody = try JSONEncoder().encode(options.toRequest())
         urlRequest.addValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        // On the SDK's session, so a `TLSAuthenticator` decides who receives the request.
+        // On the SDK's session, so the host's ``TLSOptions`` apply to the request.
         let data: Data
         let httpResponse: HTTPURLResponse
         do {
