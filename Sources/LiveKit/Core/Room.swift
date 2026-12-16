@@ -212,6 +212,11 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         // Agents
         var transcriptionReceivedTimes: [String: Date] = [:]
 
+        /// FlexFEC protection requested for remote video tracks before a full reconnect, keyed by
+        /// track SID. The server forgets subscription settings with the old session, so each entry
+        /// is restored when the same track is published again. Cleared on disconnect.
+        var fecProtectionsToRestore: [Track.Sid: FECProtection] = [:]
+
         // Server can deliver `sid` / `name` in a later `RoomUpdate` (e.g. when the
         // initial `JoinResponse.room.sid` is empty). Don't overwrite a known value
         // with an empty one, otherwise `Room.sid()` resolves with an empty SID and

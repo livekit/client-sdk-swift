@@ -41,15 +41,17 @@ public final class VideoPublishOptions: NSObject, TrackPublishOptions, Sendable 
 
     public let streamName: String?
 
-    /// Proactive FlexFEC protection this client adds to the published track, ``FECProtection/disabled`` by default.
+    /// Proactive FlexFEC protection this client adds to the published track, ``FECProtection/adaptive`` by default.
     ///
     /// Repair packets are sent out of the track's own bitrate, so more protection leaves less
-    /// bitrate for the video itself.
+    /// bitrate for the video itself. Change it after publishing with
+    /// ``LocalTrackPublication/set(fecProtection:)``.
     ///
     /// - Note: Repairs are only sent when FlexFEC was negotiated, which requires
-    ///   ``LiveKitSDK/setFlexFECEnabled(_:)`` and a server with upstream FlexFEC enabled.
-    ///   WebRTC does not allocate a FlexFEC stream for simulcast, so a simulcast track does not
-    ///   offer FlexFEC and this only takes effect with `simulcast: false`.
+    ///   ``RoomOptions/flexFEC`` and ``LiveKitSDK/setFlexFECEnabled(_:)``, both enabled by default,
+    ///   and a server with upstream FlexFEC enabled. With ``RoomOptions/flexFEC`` disabled this is
+    ///   ignored. WebRTC does not allocate a FlexFEC stream for simulcast, so a simulcast track does
+    ///   not offer FlexFEC and this only takes effect with `simulcast: false`.
     public let fecProtection: FECProtection
 
     public init(name: String? = nil,
@@ -62,7 +64,7 @@ public final class VideoPublishOptions: NSObject, TrackPublishOptions, Sendable 
                 preferredBackupCodec: VideoCodec? = nil,
                 degradationPreference: DegradationPreference = .auto,
                 streamName: String? = nil,
-                fecProtection: FECProtection = .disabled)
+                fecProtection: FECProtection = .adaptive)
     {
         self.name = name
         self.encoding = encoding
@@ -77,7 +79,7 @@ public final class VideoPublishOptions: NSObject, TrackPublishOptions, Sendable 
         self.fecProtection = fecProtection
     }
 
-    /// The initializer without `fecProtection`, which defaults to ``FECProtection/disabled``.
+    /// The initializer without `fecProtection`, which defaults to ``FECProtection/adaptive``.
     /// Keeps code and binaries built against the earlier signature working.
     public convenience init(name: String? = nil,
                             encoding: VideoEncoding? = nil,
@@ -100,7 +102,22 @@ public final class VideoPublishOptions: NSObject, TrackPublishOptions, Sendable 
                   preferredBackupCodec: preferredBackupCodec,
                   degradationPreference: degradationPreference,
                   streamName: streamName,
-                  fecProtection: .disabled)
+                  fecProtection: .adaptive)
+    }
+
+    /// A copy of these options with `fecProtection` replaced.
+    func copyWith(fecProtection: FECProtection) -> VideoPublishOptions {
+        VideoPublishOptions(name: name,
+                            encoding: encoding,
+                            screenShareEncoding: screenShareEncoding,
+                            simulcast: simulcast,
+                            simulcastLayers: simulcastLayers,
+                            screenShareSimulcastLayers: screenShareSimulcastLayers,
+                            preferredCodec: preferredCodec,
+                            preferredBackupCodec: preferredBackupCodec,
+                            degradationPreference: degradationPreference,
+                            streamName: streamName,
+                            fecProtection: fecProtection)
     }
 
     // MARK: - Equal

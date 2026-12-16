@@ -161,7 +161,7 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
 
                 // reset track settings, track is initially disabled only if adaptive stream and is a video track
                 resetTrackSettings()
-
+                applyInitialFECProtection()
                 log("[adaptiveStream] did reset trackSettings: \(_state.trackSettings), kind: \(newValue.kind)")
 
                 // a new server subscription starts from defaults, so send what was requested again

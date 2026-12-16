@@ -95,7 +95,7 @@ struct FECProtectionTests {
     }
 
     @Test func publishOptionsCompareProtection() {
-        #expect(VideoPublishOptions().fecProtection == .disabled)
+        #expect(VideoPublishOptions().fecProtection == .adaptive)
         #expect(VideoPublishOptions(fecProtection: .fixed(.high)) == VideoPublishOptions(fecProtection: .fixed(.high)))
         #expect(VideoPublishOptions(fecProtection: .fixed(.high)) != VideoPublishOptions(fecProtection: .fixed(.low)))
         #expect(VideoPublishOptions(fecProtection: .fixed(.high)) != VideoPublishOptions())
@@ -119,7 +119,11 @@ struct FlexFECTests {
                 videoTrack.statistics?.inboundRtpStream.compactMap(\.fecPacketsReceived).max() ?? 0
             }
 
-            // no repairs until protection is requested
+            // a room with FlexFEC requests adaptive protection by default
+            #expect(videoPublication.fecProtection == .adaptive)
+
+            // no repairs without protection
+            try await videoPublication.set(fecProtection: .disabled)
             try await Task.sleep(nanoseconds: 3_000_000_000)
             #expect(fecPacketsReceived() == 0)
 
@@ -144,15 +148,17 @@ struct FlexFECTests {
         let publishOptions = VideoPublishOptions(simulcast: false, preferredCodec: .vp8, preferredBackupCodec: .none,
                                                  fecProtection: .fixed(.high))
 
-        try await withSubscribedVideo(publishOptions: publishOptions) { _, localTrack, _, videoTrack in
+        try await withSubscribedVideo(publishOptions: publishOptions) { _, localTrack, videoPublication, videoTrack in
             func fecPacketsSent() -> UInt64 {
                 localTrack.statistics?.outboundRtpStream.compactMap(\.fecPacketsSent).max() ?? 0
             }
 
+            try await videoPublication.set(fecProtection: .disabled)
+
             let sent = try await waitFor(above: 50, fecPacketsSent)
             #expect(sent > 50, "Expected FlexFEC repairs sent upstream with fixed high protection, got \(sent)")
 
-            // The server consumes upstream repairs; the subscriber gets none until it requests its own.
+            // The server consumes upstream repairs; the subscriber gets none without its own request.
             #expect(videoTrack.statistics?.inboundRtpStream.compactMap(\.fecPacketsReceived).max() ?? 0 == 0)
         }
     }
@@ -235,6 +241,84 @@ struct FlexFECTests {
         }
     }
 
+    @Test func publisherSwitchesProtection() async throws {
+        let publishOptions = VideoPublishOptions(simulcast: false, preferredCodec: .vp8, preferredBackupCodec: .none,
+                                                 fecProtection: .disabled)
+
+        try await withSubscribedVideo(publishOptions: publishOptions) { publisherRoom, localTrack, _, _ in
+            func fecPacketsSent() -> UInt64 {
+                localTrack.statistics?.outboundRtpStream.compactMap(\.fecPacketsSent).max() ?? 0
+            }
+            let publication = try #require(publisherRoom.localParticipant.localVideoTracks.first)
+
+            try await Task.sleep(nanoseconds: 3_000_000_000)
+            #expect(fecPacketsSent() == 0, "Expected no FlexFEC repairs while protection is disabled")
+
+            try await publication.set(fecProtection: .fixed(.high))
+            #expect(publication.fecProtection == .fixed(.high))
+            #expect((localTrack.publishOptions as? VideoPublishOptions)?.fecProtection == .fixed(.high))
+
+            let sent = try await waitFor(above: 50, fecPacketsSent)
+            #expect(sent > 50, "Expected FlexFEC repairs after switching to fixed high protection, got \(sent)")
+        }
+    }
+
+    /// The server forgets subscription settings on a full reconnect, so the SDK requests them again.
+    @Test func fullReconnectKeepsProtection() async throws {
+        let publishOptions = VideoPublishOptions(simulcast: false, preferredCodec: .vp8, preferredBackupCodec: .none)
+
+        try await withSubscribedVideo(publishOptions: publishOptions) { _, _, videoPublication, _ in
+            try await videoPublication.set(fecProtection: .fixed(.high))
+            let participant = try #require(videoPublication.participant as? RemoteParticipant)
+            let identity = try #require(participant.identity)
+            let room = try #require(participant._room)
+
+            try await room.debug_simulate(scenario: .fullReconnect)
+
+            var restored: RemoteTrackPublication?
+            let deadline = Date().addingTimeInterval(30)
+            while Date() < deadline {
+                if let publication = room.remoteParticipants[identity]?.trackPublications[videoPublication.sid] as? RemoteTrackPublication,
+                   publication !== videoPublication, publication.track is RemoteVideoTrack
+                {
+                    restored = publication
+                    break
+                }
+                try await Task.sleep(nanoseconds: 200_000_000)
+            }
+            let publication = try #require(restored, "Expected the publication to come back after a full reconnect")
+            let videoTrack = try #require(publication.track as? RemoteVideoTrack)
+            #expect(publication.fecProtection == .fixed(.high))
+
+            let received = try await waitFor(above: 50) {
+                videoTrack.statistics?.inboundRtpStream.compactMap(\.fecPacketsReceived).max() ?? 0
+            }
+            #expect(received > 50, "Expected FlexFEC repairs after a full reconnect, got \(received)")
+        }
+    }
+
+    @Test func roomWithoutFlexFECNegotiatesNone() async throws {
+        let publishOptions = VideoPublishOptions(simulcast: false, preferredCodec: .vp8, preferredBackupCodec: .none,
+                                                 fecProtection: .fixed(.high))
+
+        try await withSubscribedVideo(publishOptions: publishOptions, flexFEC: false) { publisherRoom, localTrack, videoPublication, videoTrack in
+            try await videoPublication.set(fecProtection: .fixed(.high))
+            #expect(videoPublication.fecProtection == .disabled)
+
+            let subscriberRoom = try #require((videoPublication.participant as? RemoteParticipant)?._room)
+            for room in [publisherRoom, subscriberRoom] {
+                for transport in [room._state.transport?.publisher, room._state.transport?.dedicatedSubscriber].compactMap(\.self) {
+                    let sdp = await transport.localDescription?.sdp ?? ""
+                    #expect(!sdp.lowercased().contains("flexfec-03"), "Expected no FlexFEC in a local description")
+                }
+            }
+
+            try await Task.sleep(nanoseconds: 5_000_000_000)
+            #expect(localTrack.statistics?.outboundRtpStream.compactMap(\.fecPacketsSent).max() ?? 0 == 0)
+            #expect(videoTrack.statistics?.inboundRtpStream.compactMap(\.fecPacketsReceived).max() ?? 0 == 0)
+        }
+    }
+
     private func waitForTrack(_ publication: RemoteTrackPublication) async throws -> RemoteVideoTrack? {
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
@@ -275,10 +359,11 @@ struct FlexFECTests {
 
     private func withSubscribedVideo(publishOptions: VideoPublishOptions,
                                      dimensions: Dimensions = .h360_169,
+                                     flexFEC: Bool = true,
                                      _ block: @escaping @Sendable (Room, LocalVideoTrack, RemoteTrackPublication, RemoteVideoTrack) async throws -> Void) async throws
     {
-        try await TestEnvironment.withRooms([RoomTestingOptions(isE2eeEnabled: false, canPublish: true),
-                                             RoomTestingOptions(isE2eeEnabled: false, canSubscribe: true)])
+        try await TestEnvironment.withRooms([RoomTestingOptions(isE2eeEnabled: false, flexFEC: flexFEC, canPublish: true),
+                                             RoomTestingOptions(isE2eeEnabled: false, flexFEC: flexFEC, canSubscribe: true)])
         { rooms in
             let room1 = rooms[0]
             let room2 = rooms[1]

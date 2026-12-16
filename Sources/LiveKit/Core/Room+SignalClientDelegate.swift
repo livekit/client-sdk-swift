@@ -386,6 +386,9 @@ extension Room: SignalClientDelegate {
 
         do {
             try await subscriber.set(remoteDescription: offer)
+            if !_state.roomOptions.flexFEC {
+                try await subscriber.removeFlexFECFromVideoReceivers()
+            }
             var answer = try await subscriber.createAnswer()
             answer = try await subscriber.set(localDescription: answer, munging: [
                 { Transport.mungeOpusStereo($0, matchingOffer: offer.sdp) },
@@ -443,6 +446,7 @@ extension Room: SignalClientDelegate {
 
         let transceiverInit = LKRTCRtpTransceiverInit()
         transceiverInit.direction = .recvOnly
+        let isFlexFECEnabled = _state.roomOptions.flexFEC
 
         do {
             try await RTC.run {
@@ -450,7 +454,10 @@ extension Room: SignalClientDelegate {
                     _ = try publisher.addTransceiver(ofType: .audio, transceiverInit: transceiverInit)
                 }
                 for _ in 0 ..< requirement.numVideos {
-                    _ = try publisher.addTransceiver(ofType: .video, transceiverInit: transceiverInit)
+                    let transceiver = try publisher.addTransceiver(ofType: .video, transceiverInit: transceiverInit)
+                    if !isFlexFECEnabled {
+                        try transceiver.removeFlexFEC()
+                    }
                 }
             }
             try await publisherShouldNegotiate()

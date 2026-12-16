@@ -23,11 +23,21 @@ public extension RemoteTrackPublication {
     /// cost of extra bandwidth. The protection changes without renegotiation, and also applies while
     /// adaptive stream manages the track.
     ///
+    /// With ``RoomOptions/flexFEC`` enabled, the default, every subscribed video track requests
+    /// ``FECProtection/adaptive`` until this changes it. The setting is kept across resubscriptions
+    /// and full reconnects.
+    ///
     /// - Note: Repairs are only sent when the server has downstream FlexFEC enabled, otherwise the
     ///   request has no effect. Receiving them does not require ``LiveKitSDK/setFlexFECEnabled(_:)``.
+    ///   With ``RoomOptions/flexFEC`` disabled the call is ignored and logs a warning.
     func set(fecProtection newValue: FECProtection) async throws {
         guard kind == .video else {
             throw LiveKitError(.invalidState, message: "FEC protection is only supported for video tracks")
+        }
+
+        guard isFlexFECEnabled else {
+            log("Ignoring fecProtection \(newValue) for track \(sid): FlexFEC is disabled in the room options", .warning)
+            return
         }
         // No-op if already the desired value
         guard fecProtection != newValue else { return }
@@ -40,11 +50,43 @@ public extension RemoteTrackPublication {
         try await send(trackSettings: _state.trackSettings, fecProtection: .value(newValue))
     }
 
-    /// The FlexFEC protection requested with ``set(fecProtection:)``.
+    /// The FlexFEC protection requested for this video track: set with ``set(fecProtection:)``,
+    /// or ``FECProtection/adaptive`` once subscribed in a room with ``RoomOptions/flexFEC``.
     var fecProtection: FECProtection { _state.fecProtection ?? .disabled }
 }
 
 extension RemoteTrackPublication {
+    /// Whether the room this publication belongs to negotiates FlexFEC, see ``RoomOptions/flexFEC``.
+    var isFlexFECEnabled: Bool { participant?._room?._state.roomOptions.flexFEC ?? RoomOptions().flexFEC }
+
+    /// The protection a video track of a room with FlexFEC requests until the app sets one: the
+    /// protection requested before a full reconnect if any, else adaptive. `nil` keeps the
+    /// current request, which the app set or this already chose.
+    static func initialFECProtection(isVideo: Bool,
+                                     isFlexFECEnabled: Bool,
+                                     current: FECProtection?,
+                                     restored: FECProtection?) -> FECProtection?
+    {
+        guard isVideo, isFlexFECEnabled, current == nil else { return nil }
+        return restored ?? .adaptive
+    }
+
+    /// Requests the initial FlexFEC protection for a newly attached track, before its settings are
+    /// sent, so the first update carries it.
+    ///
+    /// The server forgets subscription settings with the session, so a protection requested before
+    /// a full reconnect is restored when the same track is published again.
+    func applyInitialFECProtection() {
+        guard kind == .video, let room = participant?._room else { return }
+        let isFlexFECEnabled = room._state.roomOptions.flexFEC
+        let restored = room._state.mutate { $0.fecProtectionsToRestore.removeValue(forKey: sid) }
+        _state.mutate {
+            guard let initial = Self.initialFECProtection(isVideo: true, isFlexFECEnabled: isFlexFECEnabled,
+                                                          current: $0.fecProtection, restored: restored) else { return }
+            $0.fecProtection = initial
+        }
+    }
+
     /// Whether a newly attached track needs its settings sent again. Without adaptive stream:
     /// settings the user chose, or FEC protection other than disabled.
     ///
@@ -69,5 +111,20 @@ extension RemoteTrackPublication {
         } catch {
             log("Failed to replay track settings, sid: \(sid), error: \(error)", .warning)
         }
+    }
+}
+
+extension Room {
+    /// The FlexFEC protection to request again after a full reconnect: what each remote video
+    /// track requests now, on top of what earlier attempts of the same reconnect left to restore.
+    func fecProtectionsToRestore() -> [Track.Sid: FECProtection] {
+        let (participants, pending) = _state.read { (Array($0.remoteParticipants.values), $0.fecProtectionsToRestore) }
+        return participants
+            .flatMap(\.trackPublications.values)
+            .reduce(into: pending) { result, publication in
+                guard let publication = publication as? RemoteTrackPublication,
+                      let protection = publication._state.fecProtection else { return }
+                result[publication.sid] = protection
+            }
     }
 }

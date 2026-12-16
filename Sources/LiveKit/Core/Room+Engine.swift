@@ -534,7 +534,10 @@ extension Room {
             }
 
             let finalUrl: URL
+            // Set again after the clean up, which resets the room state
+            let fecProtections = fecProtectionsToRestore()
             await cleanUp(isFullReconnect: true)
+            _state.mutate { $0.fecProtectionsToRestore = fecProtections }
             if providedUrl.isCloud {
                 guard let regionManager = await regionManager(for: providedUrl) else {
                     throw LiveKitError(.onlyForCloud)

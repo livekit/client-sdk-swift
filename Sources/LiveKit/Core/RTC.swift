@@ -153,7 +153,7 @@ extension RTC {
         // validated list is the one advertised and enforced.
         var customVideoEncoderCodecs: [VideoCodecInfo] = []
         var customVideoEncoderIsExclusive: Bool = false
-        var isFlexFECEnabled: Bool = false
+        var isFlexFECEnabled: Bool = true
     }
 
     static let pcFactoryState = StateSync(PeerConnectionFactoryState())
@@ -188,6 +188,7 @@ extension RTC {
     static let audioProcessingModule: LKRTCDefaultAudioProcessingModule = .init()
 
     static let videoSenderCapabilities = peerConnectionFactory.rtpSenderCapabilities(forKind: kLKRTCMediaStreamTrackKindVideo)
+    static let videoReceiverCapabilities = peerConnectionFactory.rtpReceiverCapabilities(forKind: kLKRTCMediaStreamTrackKindVideo)
     static let audioSenderCapabilities = peerConnectionFactory.rtpSenderCapabilities(forKind: kLKRTCMediaStreamTrackKindAudio)
 
     static let peerConnectionFactory: LKRTCPeerConnectionFactory = {

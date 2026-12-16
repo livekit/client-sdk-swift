@@ -924,6 +924,15 @@ extension Transport {
         }
     }
 
+    /// Stops every receive-only video transceiver from negotiating FlexFEC, for a room with
+    /// ``RoomOptions/flexFEC`` disabled. An answerer calls this after applying the offer, which
+    /// creates those transceivers, and before creating the answer.
+    func removeFlexFECFromVideoReceivers() throws {
+        for transceiver in _pc.transceivers where transceiver.mediaType == .video && transceiver.direction == .recvOnly && !transceiver.isStopped {
+            try transceiver.removeFlexFEC()
+        }
+    }
+
     var unstoppedTransceiverCount: Int {
         _pc.transceivers.filter { !$0.isStopped }.count
     }
