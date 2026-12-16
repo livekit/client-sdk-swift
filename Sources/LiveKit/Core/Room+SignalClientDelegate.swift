@@ -290,7 +290,7 @@ extension Room: SignalClientDelegate {
                     if isNewParticipant {
                         newParticipants.append(participant)
                     } else {
-                        participant.set(info: info, connectionState: $0.connectionState)
+                        $0.update(participant, info: info)
                     }
                 }
             }

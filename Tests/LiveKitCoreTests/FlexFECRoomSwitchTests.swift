@@ -54,43 +54,75 @@ struct FlexFECRoomSwitchTests {
         #expect(Publication.initialFECProtection(isVideo: false, isFlexFECEnabled: true, current: nil, restored: nil) == nil)
     }
 
-    @Test func fullReconnectRestoresRequestedProtection() throws {
+    @Test func fullReconnectRestoresRequestedProtection() async throws {
         let room = Room()
         let participant = room._state.mutate { $0.updateRemoteParticipant(info: Self.participantInfo, room: room) }
         let protected = try #require(participant.trackPublications[Track.Sid(from: "TR_protected")] as? RemoteTrackPublication)
         protected._state.mutate { $0.fecProtection = .fixed(.high) }
+        #expect(room.fecProtectionsToRestore()[Track.Sid(from: "TR_protected")] == .fixed(.high))
 
-        let fecProtections = room.fecProtectionsToRestore()
-        #expect(fecProtections == [Track.Sid(from: "TR_protected"): .fixed(.high)])
+        // a full reconnect recreates the participant and its publications; a failed region of a
+        // failover cleans up again, with no participants left to snapshot
+        await room.cleanUp(isFullReconnect: true)
+        await room.cleanUp(isFullReconnect: true)
+        #expect(room._state.remoteParticipants.isEmpty)
+        #expect(room._state.fecProtectionsToRestore == [Track.Sid(from: "TR_protected"): .fixed(.high), Track.Sid(from: "TR_other"): .adaptive])
 
-        // a full reconnect recreates the participant and its publications, possibly after failed
-        // attempts that found no participants to snapshot
-        room._state.mutate {
-            $0.remoteParticipants = [:]
-            $0.fecProtectionsToRestore = fecProtections
-        }
-        #expect(room.fecProtectionsToRestore() == fecProtections)
         let recreated = room._state.mutate { $0.updateRemoteParticipant(info: Self.participantInfo, room: room) }
         let publications = recreated.trackPublications.mapValues { $0 as? RemoteTrackPublication }
-        for publication in publications.values {
-            publication?.applyInitialFECProtection()
-        }
-
         #expect(publications[Track.Sid(from: "TR_protected")]??.fecProtection == .fixed(.high))
         #expect(publications[Track.Sid(from: "TR_other")]??.fecProtection == .adaptive)
         #expect(publications[Track.Sid(from: "TR_audio")]??._state.fecProtection == nil)
         #expect(room._state.fecProtectionsToRestore.isEmpty)
     }
 
+    @Test func disconnectClearsProtectionsToRestore() async {
+        let room = Room()
+        room._state.mutate { $0.fecProtectionsToRestore = [Track.Sid(from: "TR_protected"): .fixed(.high)] }
+        await room.cleanUp()
+        #expect(room._state.fecProtectionsToRestore.isEmpty)
+    }
+
+    @Test func protectionSetBeforeSubscriptionIsKept() async throws {
+        let room = Room()
+        let participant = room._state.mutate { $0.updateRemoteParticipant(info: Self.participantInfo, room: room) }
+        let publication = try #require(participant.trackPublications[Track.Sid(from: "TR_other")] as? RemoteTrackPublication)
+        #expect(publication.fecProtection == .adaptive, "The default is chosen when the publication is created")
+
+        try await publication.set(fecProtection: .disabled)
+        #expect(publication.fecProtection == .disabled)
+        try await publication.set(fecProtection: .fixed(.low))
+        #expect(publication.fecProtection == .fixed(.low))
+
+        // a later participant update keeps the value the app set
+        room._state.mutate { $0.update(participant, info: Self.participantInfo) }
+        #expect(publication.fecProtection == .fixed(.low))
+    }
+
+    @Test func concurrentTrackSettingsUpdatesAreSerialized() async throws {
+        let room = Room()
+        await room.signalClient._state.mutate { $0.connectionState = .connecting }
+        let participant = room._state.mutate { $0.updateRemoteParticipant(info: Self.participantInfo, room: room) }
+        let publication = try #require(participant.trackPublications[Track.Sid(from: "TR_other")] as? RemoteTrackPublication)
+
+        // each update used to throw while another was in flight, and must not overwrite the others
+        async let quality: Void = publication.send { $0.copyWith(videoQuality: .value(.high)) }
+        async let fps: Void = publication.send { $0.copyWith(preferredFPS: .value(30)) }
+        async let protection: Void = publication.send(fecProtection: .value(.fixed(.medium)))
+        _ = try await (quality, fps, protection)
+
+        #expect(publication._state.trackSettings.videoQuality == .high)
+        #expect(publication._state.trackSettings.preferredFPS == 30)
+        #expect(publication.fecProtection == .fixed(.medium))
+        await room.signalClient._state.mutate { $0.connectionState = .disconnected }
+    }
+
     @Test func roomWithoutFlexFECIgnoresSubscriberProtection() async throws {
         let room = Room(roomOptions: RoomOptions(flexFEC: false))
         let participant = room._state.mutate { $0.updateRemoteParticipant(info: Self.participantInfo, room: room) }
         let publication = try #require(participant.trackPublications[Track.Sid(from: "TR_other")] as? RemoteTrackPublication)
-
-        publication.applyInitialFECProtection()
         #expect(publication._state.fecProtection == nil)
 
-        // ignored before the subscription check, which would throw
         try await publication.set(fecProtection: .fixed(.high))
         #expect(publication.fecProtection == .disabled)
     }

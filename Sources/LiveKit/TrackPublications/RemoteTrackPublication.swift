@@ -39,6 +39,9 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     // this must be on .main queue
     private var _asTimer = AsyncTimer(interval: 0.3)
 
+    /// Runs track settings updates one at a time.
+    private let _trackSettingsSerialRunner = SerialRunnerActor<Void>()
+
     override func updateFromInfo(info: Livekit_TrackInfo) {
         super.updateFromInfo(info: info)
         track?.set(muted: info.muted)
@@ -92,9 +95,8 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
 
         try await checkUserCanModifyTrackSettings()
 
-        let settings = trackSettings.copyWith(isEnabled: .value(newValue))
         // Attempt to set the new settings
-        try await send(trackSettings: settings)
+        try await send { $0.copyWith(isEnabled: .value(newValue)) }
     }
 
     /// Set preferred video FPS for this track.
@@ -105,9 +107,8 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
 
         try await checkUserCanModifyTrackSettings()
 
-        let settings = trackSettings.copyWith(preferredFPS: .value(newValue))
         // Attempt to set the new settings
-        try await send(trackSettings: settings)
+        try await send { $0.copyWith(preferredFPS: .value(newValue)) }
     }
 
     /// Set preferred video dimensions for this track.
@@ -121,9 +122,8 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
 
         try await checkUserCanModifyTrackSettings()
 
-        let settings = trackSettings.copyWith(dimensions: .value(newValue))
         // Attempt to set the new settings
-        try await send(trackSettings: settings)
+        try await send { $0.copyWith(dimensions: .value(newValue)) }
     }
 
     /// For tracks that support simulcasting, adjust subscribed quality.
@@ -138,9 +138,8 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
 
         try await checkUserCanModifyTrackSettings()
 
-        let settings = trackSettings.copyWith(videoQuality: .value(newValue))
         // Attempt to set the new settings
-        try await send(trackSettings: settings)
+        try await send { $0.copyWith(videoQuality: .value(newValue)) }
     }
 
     @discardableResult
@@ -161,7 +160,6 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
 
                 // reset track settings, track is initially disabled only if adaptive stream and is a video track
                 resetTrackSettings()
-                applyInitialFECProtection()
                 log("[adaptiveStream] did reset trackSettings: \(_state.trackSettings), kind: \(newValue.kind)")
 
                 // a new server subscription starts from defaults, so send what was requested again
@@ -274,40 +272,41 @@ extension RemoteTrackPublication {
         }
     }
 
-    /// Sends `newValue`, along with `fecProtection` when given or the requested FEC protection otherwise.
-    func send(trackSettings newValue: TrackSettings, fecProtection: ValueOrAbsent<FECProtection?> = .absent) async throws {
+    /// Sends the track settings `update` derives from the current ones, along with `fecProtection`
+    /// when given or the requested FEC protection otherwise.
+    ///
+    /// Updates run one at a time, and each derives its settings from the state the previous one
+    /// left, so concurrent updates neither fail nor overwrite each other.
+    func send(trackSettings update: @escaping @Sendable (TrackSettings) -> TrackSettings = { $0 },
+              fecProtection: ValueOrAbsent<FECProtection?> = .absent) async throws
+    {
         let participant = try await requireParticipant()
         let room = try participant.requireRoom()
         let isManual = !isAdaptiveStreamEnabled
 
-        // check and update state atomically, so concurrent sends cannot overwrite each other
-        let previous = try _state.mutate { state -> State in
-            let previous = state
-            guard !previous.isSendingTrackSettings else {
-                throw LiveKitError(.invalidState, message: "Already busy sending new track settings")
+        try await _trackSettingsSerialRunner.run { [weak self] in
+            guard let self else { return }
+            let (previous, newValue, newFECProtection) = _state.mutate { state in
+                let previous = state
+                state.trackSettings = update(state.trackSettings)
+                state.fecProtection = fecProtection.value(ifAbsent: state.fecProtection)
+                state.hasManualTrackSettings = state.hasManualTrackSettings || isManual
+                return (previous, state.trackSettings, state.fecProtection)
             }
-            state.trackSettings = newValue
-            state.fecProtection = fecProtection.value(ifAbsent: state.fecProtection)
-            state.hasManualTrackSettings = state.hasManualTrackSettings || isManual
-            state.isSendingTrackSettings = true
-            return previous
-        }
-        let newFECProtection = _state.fecProtection
-        log("[adaptiveStream] sending \(newValue), fecProtection: \(String(describing: newFECProtection)), sid: \(sid)")
+            log("[adaptiveStream] sending \(newValue), fecProtection: \(String(describing: newFECProtection)), sid: \(sid)")
 
-        do {
-            try await room.signalClient.sendUpdateTrackSettings(trackSid: sid, settings: newValue, fecProtection: newFECProtection)
-            _state.mutate { $0.isSendingTrackSettings = false }
-        } catch {
-            // Revert track settings on failure
-            _state.mutate {
-                $0.trackSettings = previous.trackSettings
-                $0.fecProtection = previous.fecProtection
-                $0.hasManualTrackSettings = previous.hasManualTrackSettings
-                $0.isSendingTrackSettings = false
+            do {
+                try await room.signalClient.sendUpdateTrackSettings(trackSid: sid, settings: newValue, fecProtection: newFECProtection)
+            } catch {
+                // Revert track settings on failure
+                _state.mutate {
+                    $0.trackSettings = previous.trackSettings
+                    $0.fecProtection = previous.fecProtection
+                    $0.hasManualTrackSettings = previous.hasManualTrackSettings
+                }
+
+                log("Failed to send track settings: \(newValue), sid: \(sid), error: \(error)")
             }
-
-            log("Failed to send track settings: \(newValue), sid: \(sid), error: \(error)")
         }
     }
 }
@@ -390,7 +389,7 @@ extension RemoteTrackPublication {
         }
 
         do {
-            try await send(trackSettings: newSettings)
+            try await send { [dimensions] in $0.copyWith(isEnabled: .value(isEnabled), dimensions: .value(dimensions)) }
         } catch {
             // Revert to old settings on failure
             _state.mutate { $0.trackSettings = oldSettings }
