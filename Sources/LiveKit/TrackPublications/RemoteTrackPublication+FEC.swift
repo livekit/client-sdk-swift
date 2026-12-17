@@ -83,14 +83,14 @@ extension RemoteTrackPublication {
     /// Runs while the room state is locked, so it reads nothing from the room itself.
     func applyInitialFECProtection(isFlexFECEnabled: Bool, restored: inout [Track.Sid: FECProtection]) {
         guard kind == .video else { return }
-        let sid = sid
-        let isApplied = _state.mutate {
+        // One lock: the sid is read in the same `mutate` that applies the protection
+        let appliedSid: Track.Sid? = _state.mutate {
             guard let initial = Self.initialFECProtection(isVideo: true, isFlexFECEnabled: isFlexFECEnabled,
-                                                          current: $0.fecProtection, restored: restored[sid]) else { return false }
+                                                          current: $0.fecProtection, restored: restored[$0.sid]) else { return nil }
             $0.fecProtection = initial
-            return true
+            return $0.sid
         }
-        if isApplied { restored.removeValue(forKey: sid) }
+        if let appliedSid { restored.removeValue(forKey: appliedSid) }
     }
 
     /// Whether a newly attached track needs its settings sent again. Without adaptive stream:
