@@ -25,19 +25,15 @@ extension DataStreams {
     /// Receives the incoming manager's stream-open callbacks and forwards them to the coordinator.
     /// A separate object because the FFI manager retains its delegate strongly; holding the
     /// coordinator weakly keeps this the weak link so teardown doesn't leak.
-    final class IncomingDelegate: LiveKitFFI.IncomingDataStreamManagerDelegate, @unchecked Sendable {
+    final class IncomingDelegate: LiveKitFFI.IncomingDataStreamHandler, @unchecked Sendable {
         weak var coordinator: DataStreams?
 
-        func onByteStreamOpened(reader: LiveKitFFI.ByteStreamReader, identity: String) {
-            coordinator?.handleByteStreamOpened(reader, identity: identity)
+        func handleByteStream(reader: LiveKitFFI.ByteStreamReader, identity: String) async {
+            await coordinator?.handleByteStreamOpened(reader, identity: identity)
         }
 
-        func onTextStreamOpened(reader: LiveKitFFI.TextStreamReader, identity: String) {
-            coordinator?.handleTextStreamOpened(reader, identity: identity)
-        }
-
-        func onStreamClosed(streamId: String, identity: String) {
-            coordinator?.handleStreamClosed(streamID: streamId, identity: identity)
+        func handleTextStream(reader: LiveKitFFI.TextStreamReader, identity: String) async {
+            await coordinator?.handleTextStreamOpened(reader, identity: identity)
         }
     }
 
