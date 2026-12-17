@@ -162,23 +162,5 @@ extension TLSOptionsTests {
             }
             #expect(evaluator.hosts.copy() == ["127.0.0.1"])
         }
-
-        struct ServerTokenSource: EndpointTokenSource {
-            let url: URL
-        }
-
-        @Test func theTokenServerRequestUsesTheHostsOptions() async throws {
-            let (server, url) = try await Self.notFound(serverP12)
-            defer { server.cancel() }
-            let source = ServerTokenSource(url: url)
-            let evaluator = RecordingEvaluator(refuses: false)
-
-            try await with(TLSOptions(trustRoots: rootCA(), evaluator: evaluator.evaluate)) {
-                await #expect(throws: LiveKitError.self) {
-                    try await source.fetch(TokenRequestOptions(roomName: "room"))
-                }
-            }
-            #expect(evaluator.hosts.copy() == ["127.0.0.1"])
-        }
     }
 }

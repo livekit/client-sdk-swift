@@ -19,8 +19,9 @@ import Network
 import Security
 
 /// TLS settings for the connections the SDK opens itself to one host: the signaling WebSocket and the SDK's HTTP
-/// requests (connection validation, the Cloud region lookup, an ``EndpointTokenSource``'s token request). Register
-/// them with ``LiveKitSDK/setTLSOptions(_:forHost:)``.
+/// requests (connection validation and the Cloud region lookup). Register them with
+/// ``LiveKitSDK/setTLSOptions(_:forHost:)``. An ``EndpointTokenSource`` keeps `URLSession.shared`: a token server that
+/// needs its own trust takes a ``TokenSourceConfigurable`` of the app's.
 ///
 /// Two closed choices decide whether the server is trusted: ``trustRoots``, who may issue its certificate, and
 /// ``serverIdentity``, how the SDK knows the server is the one the app meant. No combination accepts any certificate

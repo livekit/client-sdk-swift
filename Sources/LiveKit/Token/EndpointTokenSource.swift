@@ -49,12 +49,9 @@ public extension EndpointTokenSource {
         urlRequest.httpBody = try JSONEncoder().encode(options.toRequest())
         urlRequest.addValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        // On the SDK's session, so the host's ``TLSOptions`` apply to the request.
-        let data: Data
-        let httpResponse: HTTPURLResponse
-        do {
-            (data, httpResponse) = try await HTTP.request(urlRequest, timeoutInterval: urlRequest.timeoutInterval)
-        } catch let error as URLError where error.code == .badServerResponse {
+        let (data, response) = try await URLSession.shared.data(for: urlRequest)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
             throw LiveKitError(.network, message: "Error generating token from the token server, no response")
         }
 
