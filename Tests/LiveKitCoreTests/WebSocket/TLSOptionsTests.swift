@@ -131,6 +131,22 @@ struct TLSOptionsTests {
         #expect(try options.isTrusted(trust(), host: "hub.local"))
     }
 
+    /// A link-local IPv6 URL names the interface, `fe80::1%en0`, so the socket can reach the server. The certificate's
+    /// address carries no interface, so the name checked leaves it out.
+    @Test func aScopedIPv6HostIsCheckedWithoutItsZone() throws {
+        let linkLocal = try Self.certificate(Self.linkLocalDER)
+        let options = TLSOptions(trustRoots: .only([linkLocal]))
+        func trust() throws -> SecTrust {
+            var trust: SecTrust?
+            try #require(SecTrustCreateWithCertificates(linkLocal, SecPolicyCreateBasicX509(), &trust) == errSecSuccess)
+            return try #require(trust)
+        }
+
+        #expect(try options.isTrusted(trust(), host: "fe80::1%en0"))
+        #expect(try options.isTrusted(trust(), host: "fe80::1"))
+        #expect(try !options.isTrusted(trust(), host: "fe80::2%en0"))
+    }
+
     @Test func theEvaluatorRunsAfterTheSDKAndCanRefuse() async throws {
         let server = try Self.server(Self.serverP12)
         defer { server.cancel() }

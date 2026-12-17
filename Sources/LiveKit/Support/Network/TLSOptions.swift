@@ -138,6 +138,13 @@ extension TLSOptions {
         return host
     }
 
+    /// `host` as a certificate names it: a scoped IPv6 address without its interface zone (`fe80::1%en0` is
+    /// `fe80::1`). The zone routes the socket; a certificate's IP address never carries one.
+    static func certificateName(_ host: String) -> String {
+        guard host.contains(":"), let zone = host.firstIndex(of: "%") else { return host }
+        return String(host[..<zone])
+    }
+
     /// Sets the anchors and the policy on `trust` before the system evaluates it. The policy always names the server:
     /// a trust handed over without a host name would otherwise accept a certificate for any name.
     func prepare(_ trust: SecTrust, host: String) {
@@ -153,7 +160,7 @@ extension TLSOptions {
         }
         switch serverIdentity.storage {
         case .hostName:
-            SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString))
+            SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, Self.certificateName(host) as CFString))
         case let .name(name):
             SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, name as CFString))
         case .publicKey:
