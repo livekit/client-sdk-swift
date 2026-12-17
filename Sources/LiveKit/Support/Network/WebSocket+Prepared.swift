@@ -22,6 +22,8 @@ struct PreparedConnection {
     let id: UUID
     let endpoint: String
     let connection: NWConnection
+    /// The host's ``TLSOptions`` when it was prepared, which its handshake ran under.
+    let tlsOptions: TLSOptions?
     /// When it was prepared, in `CLOCK_MONOTONIC` nanoseconds, which count while the device sleeps.
     let created = clock_gettime_nsec_np(CLOCK_MONOTONIC)
     /// When no socket takes it any more, on the same clock.
@@ -68,11 +70,12 @@ extension WebSocket {
         guard let endpoint = endpoint(of: url) else { return nil }
         let id = UUID()
         let read = StateSync(ParkedRead.idle)
+        let tlsOptions = Self.tlsOptions(for: url)
         // The client identity depends on the socket's whole URL: untaken, there is none to pick by.
-        let parameters = makeParameters(url: url, timeoutInterval: .defaultSocketConnect,
+        let parameters = makeParameters(url: url, timeoutInterval: .defaultSocketConnect, tlsOptions: tlsOptions,
                                         clientIdentityURL: { discardPrepared(id) ? nil : read.copy().takenBy })
         let connection = NWConnection(to: .url(url), using: parameters)
-        let entry = PreparedConnection(id: id, endpoint: endpoint, connection: connection,
+        let entry = PreparedConnection(id: id, endpoint: endpoint, connection: connection, tlsOptions: tlsOptions,
                                        expiry: clock_gettime_nsec_np(CLOCK_MONOTONIC) + UInt64(lifetime * 1_000_000_000), read: read)
         let replaced = preparedConnection.mutate { prepared in
             defer { prepared = entry }
@@ -116,7 +119,7 @@ extension WebSocket {
     }
 
     /// Takes the prepared connection when it goes where `url` does and is of use: ready, with nothing read, unexpired,
-    /// and on a usable path. The caller sends the upgrade request on it, reads the response with ``receive(_:_:)``,
+    /// on a usable path, and made under the host's ``TLSOptions`` as registered now. The caller sends the upgrade request on it, reads the response with ``receive(_:_:)``,
     /// and cancels it. One that goes where `url` does but is of no use is cancelled.
     static func takePrepared(for url: URL) -> PreparedConnection? {
         guard let endpoint = endpoint(of: url) else { return nil }
@@ -126,6 +129,7 @@ extension WebSocket {
             // ponytail: a close still in flight passes these checks; the request then fails as on a fresh connection.
             // `.armed` stands for `.ready`: under load `state` reads `.preparing` after the handler saw `.ready`.
             let usable = clock_gettime_nsec_np(CLOCK_MONOTONIC) < entry.expiry && entry.connection.currentPath?.status == .satisfied
+                && entry.tlsOptions === Self.tlsOptions(for: url)
                 && entry.read.mutate { state in
                     guard case .armed = state else { return false }
                     state = .taken(by: url, replay: nil)

@@ -75,6 +75,29 @@ struct WebSocketPreparedTests {
         #expect(server.acceptCount.copy() == 2)
     }
 
+    /// A connection prepared under one set of TLS options is not taken once the host's options change: the socket's
+    /// handshake runs under the new ones. Dialed at ::1, a host no other suite registers options for.
+    @Test func connectionPreparedUnderOtherTLSOptionsIsNotTaken() async throws {
+        let server = try TLSOptionsTests.server(TLSOptionsTests.serverP12)
+        defer { server.cancel() }
+        let url = try await server.url(host: "[::1]")
+        defer { Self.discard(url) }
+        defer { LiveKitSDK.removeTLSOptions(forHost: "::1") }
+        let roots = try TLSOptionsTests.rootCA()
+        LiveKitSDK.setTLSOptions(TLSOptions(trustRoots: roots, serverIdentity: .name("localhost")), forHost: "::1")
+        let prepared = try await Self.prepared(url)
+
+        let evaluator = TLSOptionsTests.RecordingEvaluator(refuses: true)
+        LiveKitSDK.setTLSOptions(TLSOptions(trustRoots: roots, serverIdentity: .name("localhost"), evaluator: evaluator.evaluate),
+                                 forHost: "::1")
+        await #expect(throws: LiveKitError.self) {
+            try await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 5)
+        }
+        #expect(evaluator.hosts.copy() == ["::1"])
+        #expect(server.requests.copy().isEmpty)
+        #expect(prepared.stateUpdateHandler == nil)
+    }
+
     @Test func untakenConnectionIsCancelledAfterItsLifetime() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
