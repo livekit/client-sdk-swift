@@ -55,11 +55,17 @@ extension TLSOptionsTests {
             defer { server.cancel() }
             let evaluator = RecordingEvaluator(refuses: true)
 
-            try await with(TLSOptions(trustRoots: rootCA(), evaluator: evaluator.evaluate)) {
-                await #expect(throws: (any Error).self) { try await HTTP.request(URLRequest(url: url)) }
+            let error = try await with(TLSOptions(trustRoots: rootCA(), evaluator: evaluator.evaluate)) {
+                await #expect(throws: LiveKitError.self) { try await HTTP.request(URLRequest(url: url)) }
             }
+            #expect(Self.isUntrusted(error))
             #expect(evaluator.hosts.copy() == ["127.0.0.1"])
             #expect(server.requests.copy().isEmpty)
+        }
+
+        /// A refusal reads as an untrusted certificate, not as a cancelled request.
+        static func isUntrusted(_ error: LiveKitError?) -> Bool {
+            error?.type == .network && (error?.internalError as? URLError)?.code == .serverCertificateUntrusted
         }
 
         /// The session keeps a connection alive between requests: options registered since its handshake still apply
@@ -132,11 +138,12 @@ extension TLSOptionsTests {
             let url = try await server.url()
             let evaluator = RecordingEvaluator(refuses: true)
 
-            try await with(TLSOptions(trustRoots: rootCA(), evaluator: evaluator.evaluate)) {
-                await #expect(throws: (any Error).self) {
+            let error = try await with(TLSOptions(trustRoots: rootCA(), evaluator: evaluator.evaluate)) {
+                await #expect(throws: LiveKitError.self) {
                     try await RegionManager.fetchRegionSettings(providedUrl: url, token: "token")
                 }
             }
+            #expect(Self.isUntrusted(error))
             #expect(evaluator.hosts.copy() == ["127.0.0.1"])
             #expect(server.requests.copy().isEmpty)
         }

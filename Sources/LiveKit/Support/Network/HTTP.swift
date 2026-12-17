@@ -66,7 +66,17 @@ class HTTP: NSObject {
         var request = request
         request.cachePolicy = cachePolicy
         request.timeoutInterval = timeoutInterval
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled && !Task.isCancelled
+            && LiveKitSDK.tlsOptions(forHost: request.url?.host ?? "") != nil
+        {
+            // The host's TLSOptions refused the server: the session reports that as a cancelled request.
+            throw LiveKitError(.network, message: "The host's TLS options refused the server",
+                               internalError: URLError(.serverCertificateUntrusted, userInfo: error.userInfo))
+        }
         guard let httpResponse = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
         }
