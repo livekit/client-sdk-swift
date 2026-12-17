@@ -21,8 +21,6 @@ class HTTP: NSObject {
 
     private static let _session = StateSync(makeSession(protocolClasses: []))
 
-    private static var session: URLSession { _session.copy() }
-
     private static func makeSession(protocolClasses: [AnyClass]) -> URLSession {
         let configuration = URLSessionConfiguration.default
         configuration.protocolClasses = protocolClasses + (configuration.protocolClasses ?? [])
@@ -69,7 +67,7 @@ class HTTP: NSObject {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await Self.data(for: request)
         } catch let error as URLError where error.code == .cancelled && !Task.isCancelled
             && LiveKitSDK.tlsOptions(forHost: request.url?.host ?? "") != nil
         {
@@ -81,6 +79,32 @@ class HTTP: NSObject {
             throw URLError(.badServerResponse)
         }
         return (data, httpResponse)
+    }
+
+    /// `URLSession.data(for:)` on the current session, with the task created under the session's lock: a session
+    /// replaced by ``closeConnections()`` is invalidated, and creating a task on it raises an exception.
+    private static func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let task = StateSync<URLSessionDataTask?>(nil)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let created = _session.mutate { session in
+                    session.dataTask(with: request) { data, response, error in
+                        if let error {
+                            continuation.resume(throwing: error)
+                        } else if let data, let response {
+                            continuation.resume(returning: (data, response))
+                        } else {
+                            continuation.resume(throwing: URLError(.badServerResponse))
+                        }
+                    }
+                }
+                task.mutate { $0 = created }
+                created.resume()
+                if Task.isCancelled { created.cancel() }
+            }
+        } onCancel: {
+            task.copy()?.cancel()
+        }
     }
 
     static func requestValidation(from url: URL, token: String) async throws {

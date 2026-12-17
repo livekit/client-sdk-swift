@@ -87,6 +87,32 @@ extension TLSOptionsTests {
             #expect(server.requests.copy().count == 1)
         }
 
+        /// Registering options replaces the session, also while requests are starting on it: each request still runs,
+        /// on the old session or the new one.
+        @Test(.timeLimit(.minutes(1)))
+        func requestsRunWhileTheOptionsChange() async throws {
+            let server = try TLSOptionsTests.server(serverP12, behavior: .respond(status: 404))
+            defer { server.cancel() }
+            let url = try await Self.https(server.url())
+
+            try await with(TLSOptions(trustRoots: rootCA())) {
+                try await withThrowingTaskGroup(of: Int.self) { group in
+                    group.addTask {
+                        for _ in 0 ..< 2000 {
+                            LiveKitSDK.setTLSOptions(nil, forHost: "other.example")
+                        }
+                        return 404
+                    }
+                    for _ in 0 ..< 200 {
+                        group.addTask { try await HTTP.request(URLRequest(url: url)).1.statusCode }
+                    }
+                    for try await status in group {
+                        #expect(status == 404)
+                    }
+                }
+            }
+        }
+
         /// URLSession checks the certificate against the name, though it sends the URL host as SNI.
         @Test func anHTTPRequestChecksTheName() async throws {
             let (server, url) = try await Self.notFound(hubP12)
