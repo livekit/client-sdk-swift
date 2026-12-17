@@ -40,17 +40,18 @@ public extension RemoteTrackPublication {
             log("Ignoring fecProtection \(newValue) for track \(sid): FlexFEC is disabled in the room options", .warning)
             return
         }
-        // No-op if already the desired value
-        guard _state.fecProtection != newValue else { return }
-
-        // Sent with the track settings when the track attaches
-        guard isSubscribed else {
-            _state.mutate { $0.fecProtection = newValue }
-            return
+        // Before the track attaches, the value is only stored, and sent with the track settings
+        // when it does. Deciding and storing in one step means a track attaching in between
+        // either sees the new value or sends it here.
+        let needsSend = _state.mutate { state in
+            let isSubscribed = state.isSubscriptionAllowed && state.isSubscribePreferred != false && state.track != nil
+            if !isSubscribed { state.fecProtection = newValue }
+            return isSubscribed
         }
+        guard needsSend else { return }
 
-        // Attempt to set the new settings
-        try await send(fecProtection: .value(newValue))
+        // Attempt to set the new settings, a no-op if already the desired value once its turn comes
+        try await send(fecProtection: .value(newValue), skipIfUnchanged: true)
     }
 
     /// The FlexFEC protection requested for this video track: set with ``set(fecProtection:)``,

@@ -676,6 +676,13 @@ extension LocalParticipant {
             // Attach multi-codec sender...
             setAdditionalVideoSender(sender, qualities: merged, for: videoCodec, on: track)
 
+            // `LocalTrackPublication.set(fecProtection:)` could not reach this sender while it was
+            // being added, so apply what it stored since. Later calls find the sender registered.
+            let latestFECProtection = track._state.read { ($0.lastPublishOptions as? VideoPublishOptions)?.fecProtection }
+            if isFlexFECEnabled, let latestFECProtection, latestFECProtection != fecProtection {
+                await RTC.run { sender.raw.set(fecProtection: latestFECProtection) }
+            }
+
             try await room.publisherShouldNegotiate()
         } catch {
             // No-op once the acknowledgement was consumed; releases the registration when the

@@ -89,26 +89,18 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     ///
     /// This is useful when the participant is off screen, you may disable streaming down their video to reduce bandwidth requirements.
     public func set(enabled newValue: Bool) async throws {
-        // No-op if already the desired value
-        let trackSettings = _state.trackSettings
-        guard trackSettings.isEnabled != newValue else { return }
-
         try await checkUserCanModifyTrackSettings()
 
-        // Attempt to set the new settings
-        try await send { $0.copyWith(isEnabled: .value(newValue)) }
+        // Attempt to set the new settings, a no-op if already the desired value
+        try await send(trackSettings: { $0.copyWith(isEnabled: .value(newValue)) }, skipIfUnchanged: true)
     }
 
     /// Set preferred video FPS for this track.
     public func set(preferredFPS newValue: UInt) async throws {
-        // No-op if already the desired value
-        let trackSettings = _state.trackSettings
-        guard trackSettings.preferredFPS != newValue else { return }
-
         try await checkUserCanModifyTrackSettings()
 
-        // Attempt to set the new settings
-        try await send { $0.copyWith(preferredFPS: .value(newValue)) }
+        // Attempt to set the new settings, a no-op if already the desired value
+        try await send(trackSettings: { $0.copyWith(preferredFPS: .value(newValue)) }, skipIfUnchanged: true)
     }
 
     /// Set preferred video dimensions for this track.
@@ -116,14 +108,10 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     /// Based on this value, server will decide which layer to send.
     /// Use ``RemoteTrackPublication/set(videoQuality:)`` to explicitly set layer instead.
     public func set(preferredDimensions newValue: Dimensions) async throws {
-        // No-op if already the desired value
-        let trackSettings = _state.trackSettings
-        guard trackSettings.dimensions != newValue else { return }
-
         try await checkUserCanModifyTrackSettings()
 
-        // Attempt to set the new settings
-        try await send { $0.copyWith(dimensions: .value(newValue)) }
+        // Attempt to set the new settings, a no-op if already the desired value
+        try await send(trackSettings: { $0.copyWith(dimensions: .value(newValue)) }, skipIfUnchanged: true)
     }
 
     /// For tracks that support simulcasting, adjust subscribed quality.
@@ -132,14 +120,10 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     /// bandwidth does not allow, server will automatically reduce quality to
     /// optimize for uninterrupted video.
     public func set(videoQuality newValue: VideoQuality) async throws {
-        // No-op if already the desired value
-        let trackSettings = _state.trackSettings
-        guard trackSettings.videoQuality != newValue else { return }
-
         try await checkUserCanModifyTrackSettings()
 
-        // Attempt to set the new settings
-        try await send { $0.copyWith(videoQuality: .value(newValue)) }
+        // Attempt to set the new settings, a no-op if already the desired value
+        try await send(trackSettings: { $0.copyWith(videoQuality: .value(newValue)) }, skipIfUnchanged: true)
     }
 
     @discardableResult
@@ -261,6 +245,13 @@ extension RemoteTrackPublication {
 
 // MARK: - TrackSettings
 
+/// A track settings update that was applied, with the state it replaced.
+private struct TrackSettingsChange {
+    let previous: TrackPublication.State
+    let trackSettings: TrackSettings
+    let fecProtection: FECProtection?
+}
+
 extension RemoteTrackPublication {
     // reset track settings
     func resetTrackSettings() {
@@ -277,8 +268,12 @@ extension RemoteTrackPublication {
     ///
     /// Updates run one at a time, and each derives its settings from the state the previous one
     /// left, so concurrent updates neither fail nor overwrite each other.
+    ///
+    /// With `skipIfUnchanged`, an update that changes nothing, judged against the state the previous
+    /// update left, sends nothing.
     func send(trackSettings update: @escaping @Sendable (TrackSettings) -> TrackSettings = { $0 },
-              fecProtection: ValueOrAbsent<FECProtection?> = .absent) async throws
+              fecProtection: ValueOrAbsent<FECProtection?> = .absent,
+              skipIfUnchanged: Bool = false) async throws
     {
         let participant = try await requireParticipant()
         let room = try participant.requireRoom()
@@ -286,13 +281,22 @@ extension RemoteTrackPublication {
 
         try await _trackSettingsSerialRunner.run { [weak self] in
             guard let self else { return }
-            let (previous, newValue, newFECProtection) = _state.mutate { state in
+            let changes = _state.mutate { state -> TrackSettingsChange? in
                 let previous = state
-                state.trackSettings = update(state.trackSettings)
-                state.fecProtection = fecProtection.value(ifAbsent: state.fecProtection)
+                let newSettings = update(state.trackSettings)
+                let newFECProtection = fecProtection.value(ifAbsent: state.fecProtection)
+                if skipIfUnchanged, newSettings == state.trackSettings, newFECProtection == state.fecProtection {
+                    return nil
+                }
+                state.trackSettings = newSettings
+                state.fecProtection = newFECProtection
                 state.hasManualTrackSettings = state.hasManualTrackSettings || isManual
-                return (previous, state.trackSettings, state.fecProtection)
+                return TrackSettingsChange(previous: previous, trackSettings: newSettings, fecProtection: newFECProtection)
             }
+            guard let changes else { return }
+            let previous = changes.previous
+            let newValue = changes.trackSettings
+            let newFECProtection = changes.fecProtection
             log("[adaptiveStream] sending \(newValue), fecProtection: \(String(describing: newFECProtection)), sid: \(sid)")
 
             do {

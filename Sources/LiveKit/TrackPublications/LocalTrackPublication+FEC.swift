@@ -53,6 +53,9 @@ public extension LocalTrackPublication {
             return [state.rtpSender].compactMap(\.self) + state.rtpSenderForCodec.values
         }
 
+        // The value lives in the track state, which doesn't notify observers of the publication
+        notifyObjectWillChange()
+
         log("Setting fecProtection to \(newValue) for track \(sid)")
         await RTC.run {
             for sender in senders {

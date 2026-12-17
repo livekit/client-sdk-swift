@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import Combine
 @testable import LiveKit
 import LiveKitWebRTC
 import Testing
@@ -115,6 +116,53 @@ struct FlexFECRoomSwitchTests {
         #expect(publication._state.trackSettings.preferredFPS == 30)
         #expect(publication.fecProtection == .fixed(.medium))
         await room.signalClient._state.mutate { $0.connectionState = .disconnected }
+    }
+
+    @Test func unchangedUpdateSendsNothing() async throws {
+        let room = Room()
+        let participant = room._state.mutate { $0.updateRemoteParticipant(info: Self.participantInfo, room: room) }
+        let publication = try #require(participant.trackPublications[Track.Sid(from: "TR_other")] as? RemoteTrackPublication)
+        #expect(publication.fecProtection == .adaptive)
+
+        // the comparison happens when the update's turn comes, and finds nothing to change: no
+        // signal connection is needed, and no manual settings are recorded
+        try await publication.send(fecProtection: .value(.adaptive), skipIfUnchanged: true)
+        try await publication.send(trackSettings: { $0.copyWith(videoQuality: .value(TrackSettings().videoQuality)) }, skipIfUnchanged: true)
+        #expect(!publication._state.hasManualTrackSettings)
+        #expect(publication.fecProtection == .adaptive)
+    }
+
+    @Test func changingBackToPreviousValueIsSent() async throws {
+        let room = Room()
+        await room.signalClient._state.mutate { $0.connectionState = .connecting }
+        let participant = room._state.mutate { $0.updateRemoteParticipant(info: Self.participantInfo, room: room) }
+        let publication = try #require(participant.trackPublications[Track.Sid(from: "TR_other")] as? RemoteTrackPublication)
+
+        // each update is compared against the state the previous one left, not the state at call time
+        try await publication.send(fecProtection: .value(.fixed(.high)), skipIfUnchanged: true)
+        #expect(publication.fecProtection == .fixed(.high))
+        try await publication.send(fecProtection: .value(.adaptive), skipIfUnchanged: true)
+        #expect(publication.fecProtection == .adaptive)
+        await room.signalClient._state.mutate { $0.connectionState = .disconnected }
+    }
+
+    @Test func localProtectionChangeNotifiesObservers() async throws {
+        let room = Room()
+        let track = await LocalVideoTrack.createBufferTrack()
+        track._state.mutate { $0.lastPublishOptions = VideoPublishOptions(simulcast: false, fecProtection: .disabled) }
+        let publication = LocalTrackPublication(info: Self.localVideoInfo, participant: room.localParticipant)
+        await publication.set(track: track)
+
+        let notified = StateSync(false)
+        let cancellable = publication.objectWillChange.sink { notified.mutate { $0 = true } }
+        try await publication.set(fecProtection: .fixed(.low))
+        for _ in 0 ..< 50 where !notified.copy() {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(notified.copy())
+        cancellable.cancel()
+
+        await publication.set(track: nil)
     }
 
     @Test func roomWithoutFlexFECIgnoresSubscriberProtection() async throws {
