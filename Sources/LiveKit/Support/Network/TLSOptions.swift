@@ -85,6 +85,20 @@ public final class TLSOptions: NSObject, @unchecked Sendable { // Immutable; Sec
     public convenience init(trustRoots: TLSTrustRoots, serverIdentity: TLSServerIdentity, clientIdentity: TLSClientIdentity?) {
         self.init(trustRoots: trustRoots, serverIdentity: serverIdentity, clientIdentity: clientIdentity, evaluator: nil)
     }
+
+    /// The options with an evaluator, for Objective-C. `evaluator` runs as ``evaluator`` does, and returns `NO` to
+    /// refuse the server.
+    @available(swift, obsoleted: 1.0)
+    public convenience init(trustRoots: TLSTrustRoots, serverIdentity: TLSServerIdentity, clientIdentity: TLSClientIdentity?,
+                            evaluator: @escaping @Sendable (SecTrust, _ host: String) -> Bool)
+    {
+        self.init(trustRoots: trustRoots, serverIdentity: serverIdentity, clientIdentity: clientIdentity,
+                  evaluator: { trust, host in
+                      guard evaluator(trust, host) else { throw RefusedByEvaluator() }
+                  })
+    }
+
+    private struct RefusedByEvaluator: Error {}
 }
 
 public extension LiveKitSDK {
