@@ -22,7 +22,7 @@ extension LocalParticipant {
         let sid = Track.Sid(from: previous)
         guard let room = _room, room.nativeRoom.copy() === session,
               let old = trackPublications[sid] as? LocalTrackPublication, let track = old.track,
-              old.nativeAssociation?.publication.observation().terminal == true else { return }
+              old.nativeAssociation?.publication.isEnded() == true else { return }
         let replacement = LocalTrackPublication(info: NativeTrackPublication(association), participant: self)
         let installed = room.nativeRoom.read { current in
             guard current === session else { return false }

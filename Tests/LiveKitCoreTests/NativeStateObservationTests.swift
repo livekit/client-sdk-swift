@@ -25,18 +25,18 @@ extension NativeRoomTests {
         let room = try await connectNative("iterators").room
         var first = room.states.makeAsyncIterator()
         var second = room.states.makeAsyncIterator()
-        let initial = try #require(try await first.next())
-        #expect(initial.values.state == .connected)
-        #expect(try #require(try await second.next()).revision >= initial.revision)
+        #expect(try await first.next()?.state == .connected)
+        #expect(try await second.next() != nil)
         room.shutdown()
         await room.closed()
-        let terminal = try #require(try await first.next())
-        #expect(terminal.terminal)
-        #expect(try await second.next()?.terminal == true)
+        // The end is one last element of each iterator.
+        #expect(try await first.next()?.state == .disconnected)
+        #expect(try await second.next()?.state == .disconnected)
         #expect(try await first.next() == nil)
         #expect(try await second.next() == nil)
         var late = room.states.makeAsyncIterator()
-        #expect(try await late.next()?.terminal == true)
+        #expect(try await late.next()?.state == .disconnected)
+        #expect(try await late.next() == nil)
     }
 
     @Test func cancellingOneWaitKeepsRoomAndOtherIteratorAlive() async throws {
@@ -53,12 +53,12 @@ extension NativeRoomTests {
         try await entered.wait()
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(room.observation().values.state == .connected)
+        #expect(room.info().state == .connected)
         var other = room.states.makeAsyncIterator()
-        #expect(try await other.next()?.values.state == .connected)
+        #expect(try await other.next()?.state == .connected)
         room.shutdown()
         await room.closed()
-        #expect(try await other.next()?.terminal == true)
+        #expect(try await other.next()?.state == .disconnected)
     }
 
     @Test(arguments: [false, true])
@@ -83,20 +83,20 @@ extension NativeRoomTests {
         room.shutdown()
         await room.closed()
         var other = room.states.makeAsyncIterator()
-        #expect(try await other.next()?.terminal == true)
-        // The cancelled iterator kept its one cancelled wait, so it does not wait or read again.
+        #expect(try await other.next()?.state == .disconnected)
+        // The cancelled iterator kept its one cancelled reader, so it does not wait or read again.
         #expect(try await cancelled.next() == nil)
         #expect(try await cancelled.next() == nil, "The end stays the end")
     }
 
-    @Test func terminalStateComesBeforeTheEndAndTheEndNeedsNoNativeCall() async throws {
+    @Test func lastValuesComeBeforeTheEndAndTheEndNeedsNoNativeCall() async throws {
         let room = try await connectNative("terminal").room
         var iterator = room.states.makeAsyncIterator()
-        #expect(try await iterator.next()?.terminal == false)
+        #expect(try await iterator.next()?.state == .connected)
         room.shutdown()
         await room.closed()
-        // The terminal state was not seen yet, so it comes first.
-        #expect(try await iterator.next()?.terminal == true)
+        // The last values were not seen yet, so they come first.
+        #expect(try await iterator.next()?.state == .disconnected)
         #expect(try await iterator.next() == nil)
         // After the end, a pull from a cancelled task returns the end and does not throw.
         let done = iterator
@@ -126,29 +126,26 @@ extension NativeRoomTests {
             await #expect(throws: CancellationError.self) { try await task.value }
         }
         // The joined cancel leaves no pending native wait, so nothing else holds the room.
-        #expect(room?.observation().values.state == .connected)
+        #expect(room?.info().state == .connected)
         room = nil
         #expect(released == nil)
     }
 
-    @Test func waitSkipsToLatestStateAndIteratorsKeepTheirOwnRevision() async throws {
+    @Test func pullSkipsToLatestValuesAndIteratorsAreIndependent() async throws {
         let room = try await connectNative("latest").room
         var early = room.states.makeAsyncIterator()
-        let connected = try #require(try await early.next())
-        // Several changes happen before the next pull: the room disconnects, then finishes.
+        #expect(try await early.next()?.state == .connected)
+        // Several changes happen before the next pull: the room disconnects, then ends.
         room.shutdown()
         await room.closed()
-        let latest = try #require(try await early.next())
-        #expect(latest.terminal)
-        #expect(latest.revision > connected.revision + 1, "Intermediate revisions were skipped, not queued")
+        #expect(try await early.next()?.state == .disconnected, "Intermediate values are skipped, not queued")
         #expect(try await early.next() == nil)
         #expect(try await early.next() == nil, "The end stays the end")
-        // A copy of an iterator continues from the revision that the original saw.
+        // A new iterator starts from the current values. Its copy shares its reader.
         var late = room.states.makeAsyncIterator()
-        #expect(try await late.next()?.revision == latest.revision)
+        #expect(try await late.next()?.state == .disconnected)
         var copy = late
         #expect(try await copy.next() == nil)
-        #expect(room.observation().revision == latest.revision)
     }
 
     @Test func delayedEventSnapshotCannotOverwriteObservedRoomValues() async throws {
@@ -178,7 +175,7 @@ private func roomInfo(name: String, count: UInt32) -> NativeRoomInfo {
 }
 
 struct NativeStateObservationTests {
-    @Test func equalObservedContentDoesNotMutateRoomForNewRevisions() {
+    @Test func equalObservedContentDoesNotMutateRoomAgain() {
         let room = Room()
         let mutations = StateSync(0)
         let original = room._state.onDidMutate

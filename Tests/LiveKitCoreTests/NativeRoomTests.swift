@@ -272,14 +272,14 @@ struct NativeRoomTests {
 
 extension NativeRoomTests {
     private func checkEventValues(_ session: FfiRoom) async throws {
-        let observation = session.observation()
-        var state = NativeRoomState(connection: observation.values.state,
-                                    room: observation.values, localParticipant: session.local().observation().values,
+        let info = session.info()
+        var state = NativeRoomState(connection: info.state,
+                                    room: info, localParticipant: session.local().info(),
                                     remoteParticipants: [], publications: [])
         let participant = session.local()
         state.applyParticipantEvent(.participantMetadataChanged(participant: participant, oldMetadata: "earlier", metadata: "event metadata"))
         #expect(state.localParticipant?.metadata == "event metadata")
-        #expect(participant.observation().values.metadata != "event metadata")
+        #expect(participant.info().metadata != "event metadata")
         state.applyParticipantEvent(.participantNameChanged(participant: participant, oldName: "earlier", name: "event name"))
         #expect(state.localParticipant?.name == "event name")
         state.applyParticipantEvent(.connectionQualityChanged(participant: participant, quality: .poor))
@@ -288,7 +288,7 @@ extension NativeRoomTests {
         let name = "swift-native-handle-\(UUID().uuidString)"
         var raw: [FfiRoomConnection] = []
         for identity in ["first", "second"] {
-            try await raw.append(connectRoom(url: url, token: token(identity, room: name), options: defaultRoomOptions(), tracks: [], cancel: NativeStateWait()))
+            try await raw.append(connectRoom(url: url, token: token(identity, room: name), options: defaultRoomOptions(), tracks: [], cancel: FfiCancellation()))
         }
         defer { raw.forEach { $0.room.shutdown() } }
         let remote = try #require(raw[1].state.remoteParticipants.first)

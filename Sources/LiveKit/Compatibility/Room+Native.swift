@@ -129,7 +129,7 @@ extension Room {
         guard let session = nativeRoom.copy() else { return }
         for info in snapshot.publications {
             guard let handle = info.association else { continue }
-            await applyNativeSubscription(handle, track: handle.publication.observation().track, session: session)
+            await applyNativeSubscription(handle, track: handle.publication.currentTrack(), session: session)
         }
     }
 
@@ -138,7 +138,7 @@ extension Room {
               let participant = remoteParticipants[Participant.Identity(from: handle.participant.identity())],
               let publication = participant.trackPublications[Track.Sid(from: handle.publication.sid())] as? RemoteTrackPublication,
               publication.nativeAssociation?.publication.sameInstance(other: handle.publication) == true else { return }
-        if let expected, handle.publication.observation().track?.sameInstance(other: expected) != true { return }
+        if let expected, handle.publication.currentTrack()?.sameInstance(other: expected) != true { return }
         if let old = publication.track {
             let attached = old.nativeSubscriptionTrack.copy()
             if let removing, attached?.sameInstance(other: removing) != true { return }
@@ -157,7 +157,7 @@ extension Room {
             track.nativeSubscriptionTrack.mutate { $0 = expected }
             await track.set(reportStatistics: report)
             guard nativeRoom.copy() === session, participant.trackPublications[publication.sid] === publication,
-                  publication.track == nil, handle.publication.observation().track?.sameInstance(other: expected) == true
+                  publication.track == nil, handle.publication.currentTrack()?.sameInstance(other: expected) == true
             else {
                 try? await track.stopCapture()
                 return
@@ -174,7 +174,7 @@ extension Room {
     private func attachNativeFrames(to expected: FfiTrack, publication: RemoteTrackPublication, handle: FfiPublication,
                                     report: Bool) async throws -> Track?
     {
-        switch expected.observation().values.kind {
+        switch expected.values().kind {
         case .audio:
             let frames = try await handle.publication.audioFrames(channels: 1, capacity: 8)
             guard frames.matchesTrack(track: expected) else { frames.cancel(); return nil }

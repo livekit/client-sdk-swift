@@ -155,7 +155,7 @@ struct TransportRegistryTests {
             try await checkPendingConnect(ws, cancelSession: mode == "pending-connect")
         } else {
             do {
-                _ = try await connectRoom(url: "ws://127.0.0.1:1", token: "test", options: defaultRoomOptions(), tracks: [], cancel: NativeStateWait())
+                _ = try await connectRoom(url: "ws://127.0.0.1:1", token: "test", options: defaultRoomOptions(), tracks: [], cancel: FfiCancellation())
                 Issue.record("Missing client unexpectedly connected")
             } catch {
                 #expect(error as? FfiRoomError == .Signal(failure: .transportNotConfigured))
@@ -164,7 +164,7 @@ struct TransportRegistryTests {
     }
 
     private func checkPendingConnect(_ ws: CountingWSClient, cancelSession: Bool) async throws {
-        let cancel = NativeStateWait()
+        let cancel = FfiCancellation()
         var options = defaultRoomOptions()
         options.joinRetries = 0
         options.connectTimeout = Double(CountingWSClient.connectTimeoutMs) / 1000

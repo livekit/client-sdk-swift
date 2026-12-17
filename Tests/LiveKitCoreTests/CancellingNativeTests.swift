@@ -85,12 +85,12 @@ extension NativeRoomTests {
         // The cancel was joined: the stream is already final when the pull returns.
         #expect(await events.next() == nil)
         // Only the stream ended. The room is still connected.
-        #expect(connection.room.observation().values.state == .connected)
+        #expect(connection.room.info().state == .connected)
         connection.room.shutdown()
         await connection.room.closed()
     }
 
     func connectNative(_ identity: String) async throws -> FfiRoomConnection {
-        try await connectRoom(url: url, token: token(identity, room: "native-\(UUID())"), options: defaultRoomOptions(), tracks: [], cancel: NativeStateWait())
+        try await connectRoom(url: url, token: token(identity, room: "native-\(UUID())"), options: defaultRoomOptions(), tracks: [], cancel: FfiCancellation())
     }
 }

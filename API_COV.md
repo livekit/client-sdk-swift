@@ -2,7 +2,7 @@
 
 ## Local Room/media integration
 
-This SDK uses the host-transport package from the [Rust media branch](https://github.com/livekit/rust-sdks/tree/blaze/swift-to-rust-media) at [1a13228f](https://github.com/livekit/rust-sdks/commit/1a13228f93ab97629cd6edebf7f9bd289d9fb993). It extends the Room boundary at `955b6818` with the capture and frame-delivery APIs used by the Swift SDK. [Local build](#local-build) explains how to generate matching Swift bindings and an XCFramework.
+This SDK uses the host-transport package from the [Rust media branch](https://github.com/livekit/rust-sdks/tree/blaze/swift-to-rust-media) at [f364a903](https://github.com/livekit/rust-sdks/commit/f364a903695d0fb44f086f77ae2043571b055aab). It extends the Room boundary at `955b6818` with the capture and frame-delivery APIs used by the Swift SDK. [Local build](#local-build) explains how to generate matching Swift bindings and an XCFramework.
 
 The SDK edits the value returned by `defaultRoomOptions()`. Local publishing
 returns the core participant/publication association. Remote controls, frame
@@ -66,7 +66,7 @@ To build for macOS arm64, start in a directory alongside your Swift SDK checkout
 ```sh
 git clone --single-branch --branch blaze/swift-to-rust-media https://github.com/livekit/rust-sdks.git rust-sdks-media
 cd rust-sdks-media
-git checkout --detach 1a13228f93ab97629cd6edebf7f9bd289d9fb993
+git checkout --detach f364a903695d0fb44f086f77ae2043571b055aab
 git submodule update --init --recursive
 cd livekit-ffi
 SPM_PLATFORMS=macos SPM_TARGET_FLAG='--target aarch64-apple-darwin' cargo make swift-room-host-package
@@ -81,79 +81,35 @@ existing UniFFI 0.31.1 static-vtable concurrency diagnostic.
 
 ## Core-owned state observation
 
-`FfiRoom`, `FfiParticipant`, `FfiTrackPublication`, and `FfiTrack` expose
-`observation()`, which copies the current state. A `NativeStateWait` waits for a
-newer state of one of them, for example `roomDidChange(room:since:)`; pass `nil`
-for an immediate initial value and the last revision for a race-free wait. Its
-`cancel()` ends only the waits that use that object. The internal generic
-`NativeStateObservation` provides the corresponding `.states` async sequence:
-each iterator keeps its own revision and each wait has its own cancellation.
+`FfiRoom`, `FfiParticipant`, `FfiTrackPublication`, and `FfiTrack` are the objects of the
+Rust core. A getter returns the current values as a core record: `info()` on the room and
+on a participant, `values()` on a publication and on a track. `observe()` returns an
+`FfiChanges`, the wait for the changes of one object. It holds no value:
+
+```swift
+let changes = participant.observe()
+while await changes.next() { apply(participant.info()) }
+```
+
+`next()` returns `true` when the object changed after the last call of this reader. The
+first call returns at once. Changes between two calls are one result. The end of the object
+is one last change, and then `next()` returns `false`. `cancel()` ends only its reader. The
+internal `NativeChanges` wraps one reader and one getter as the `.states` async sequence.
 Native cancellation remains deferred through the existing helper to avoid the
 pinned UniFFI cancellation-handler deadlock.
 
 State and events are different pulls. State returns the latest values and can
 skip intermediate ones. The event stream (`FfiRoomEvents`) is the event receiver of the
 Rust core: `next()` returns each event in order, and `nil` at the end. It has no item
-or byte limit, and an event carries no revision.
+or byte limit.
 
-Each snapshot owns its core values. Compare `.values` separately from revision;
-live child handles are explicitly separate and have their own observations.
-There is no atomic snapshot across objects. Revisions belong to one object
-instance, may coalesce, and may advance without changing value content.
-Removal publishes a terminal value before EOF; reconnect is not terminal and
-unpublishing a local track leaves that reusable track alive.
-
-WebRTC-owned enabled/codec properties remain live queries through the existing
-Rust/UniFFI objects, outside snapshot revision and equality. Rust remains the
-owner as WebRTC moves under Rust; future native notifications can extend that
-boundary without introducing mobile ownership or a new Swift WebRTC dependency.
-Existing dual-library compatibility is unchanged.
-
-The v2 adapter reads coherent per-object values and observes room-only value
-changes. After initial setup, that observation loop alone writes current room
-identity/count/limit/time values; asynchronous event snapshots never apply a
-copied RoomInfo. Metadata and recording values remain event-owned so every
-ordered delegate transition is delivered. Membership/connection delegates, RPC,
-data and media events come from the event stream: coalescing observation cannot
-replace historical transitions.
-
-## Host network transport
-
-The current Swift source requires matching host-transport bindings and binary, including
-`livekit_net.swift`, from Rust `20f8ae7fa746caf48bce8e7e808389f52b549860`.
-The earlier artifact/checkpoint above records prior room validation, not this transport build.
-Matching native macOS arm64, iOS device arm64 and iOS simulator arm64 packages are
-validated in `/Users/blaze/livekit/research-v3/apple-host-validation/REPORT.txt`.
-The combined Swift Release/library-evolution device and simulator builds pass at
-iOS15 with Xcode27.2; native mobile slices declare iOS14 (macOS11 for macOS).
-Xcode27.2 rejects the iOS14 Swift deployment target before compilation. This is
-package/compile evidence, not a final app-link or device/simulator runtime proof.
-Do not combine bindings or binaries from the older bundled-network package.
-
-Module graph: `LiveKit → LiveKitTransport → LiveKitFFI`; transport otherwise uses
-Foundation only and imports no LiveKit public models. Rust still owns signaling,
-reconnection and WebRTC. The host artifact has no bundled HTTP/WebSocket/TLS fallback.
-
-V2 registers the Foundation HTTP and WebSocket defaults once when its room driver is
-created, or before token/prewarm networking. No new application connect step is needed.
-Direct FFI consumers can use `import LiveKitTransport; LiveKitTransport.initialize()`
-before networking. Custom transports must register **both** clients before v2 creates a room
-or performs networking. Choose a single startup owner: Rust has two independent process-wide
-first-wins slots, with no reset, overwrite, atomic pair registration, or identity query.
-`initialize()` makes one registration attempt; it cannot prove that its clients won.
-Registered clients retain no rooms. Requests and connections own their cleanup independently.
-
-The socket fixture and separate-process registry tests are in `Tests/LiveKitTransportTests`.
-Set `LIVEKIT_TRANSPORT_TEST_URL` and `LIVEKIT_TRANSPORT_TLS_URL` for socket tests.
-Run `TransportRegistryTests` separately for each `LIVEKIT_TRANSPORT_REGISTRY_CASE`:
-`roundtrip`, `pending-connect`, `foreign-timeout`, `ws-only`, `http-only`. Never run registry
-scenarios by replacing clients in one process. Pending connect checks prompt return from
-`connectRoom` with actual `FfiRoomError.Cancelled`. The v2
+Each record owns its values. A publication and its track are separate objects: read the
+track with `currentTrack()`.
 `Room.connect` façade still awaits native teardown in its preexisting catch path.
 
 `FfiRoom` is the room of the Rust core. No room exists before the connection:
-`connectRoom` returns the room, its events and the state at that moment, and a
-`NativeStateWait` cancels a connect in progress. `shutdown()` asks the room to close and
+`connectRoom` returns the room, its events and the state at that moment, and an
+`FfiCancellation` cancels a connect in progress. `shutdown()` asks the room to close and
 returns at once. `closed()` waits for the end. The v2 `disconnect()` calls both and has
 no time limit of its own. A room that Swift releases without `shutdown()` closes itself.
 Foreign callback cancellation is bounded separately by Rust's signaling deadline.

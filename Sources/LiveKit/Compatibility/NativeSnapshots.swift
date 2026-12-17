@@ -43,14 +43,13 @@ struct NativeTrackPublication: Equatable, Sendable {
 extension NativeTrackPublication {
     init(_ entry: FfiPublication) {
         let ffi = entry.publication
-        let snapshot = ffi.observation()
-        let values = snapshot.values
+        let values = ffi.values()
         association = entry
         self.values = values
         participantIdentity = entry.participant.identity()
-        // Child state has its own revision; this v2 adapter makes no aggregate atomicity claim.
-        if !ffi.isRemote(), let track = snapshot.track {
-            self.values.muted = track.observation().values.muted
+        // The track has its own values. This v2 adapter reads the two objects one after the other.
+        if !ffi.isRemote(), let track = ffi.currentTrack() {
+            self.values.muted = track.values().muted
         }
     }
 }
@@ -67,8 +66,8 @@ extension NativeRoomState {
     init(_ ffi: FfiRoomState) {
         connection = .connected
         room = ffi.room
-        localParticipant = ffi.localParticipant.observation().values
-        remoteParticipants = ffi.remoteParticipants.map { $0.observation().values }
+        localParticipant = ffi.localParticipant.info()
+        remoteParticipants = ffi.remoteParticipants.map { $0.info() }
         publications = ffi.publications.map(NativeTrackPublication.init)
     }
 }
@@ -93,31 +92,31 @@ extension NativeRoomState {
     mutating func applyParticipantEvent(_ event: NativeRoomEvent) {
         switch event {
         case let .participantConnected(participant):
-            updateParticipant(participant.observation().values, isLocal: participant.isLocal(), allowInsert: true)
+            updateParticipant(participant.info(), isLocal: participant.isLocal(), allowInsert: true)
         case let .participantActive(participant), let .participantAttributesChanged(participant, _):
-            updateParticipant(participant.observation().values, isLocal: participant.isLocal())
+            updateParticipant(participant.info(), isLocal: participant.isLocal())
         case let .participantsUpdated(participants):
             for participant in participants {
-                updateParticipant(participant.observation().values, isLocal: participant.isLocal())
+                updateParticipant(participant.info(), isLocal: participant.isLocal())
             }
         case let .participantMetadataChanged(participant, _, metadata):
-            var value = participant.observation().values
+            var value = participant.info()
             value.metadata = metadata
             updateParticipant(value, isLocal: participant.isLocal())
         case let .participantNameChanged(participant, _, name):
-            var value = participant.observation().values
+            var value = participant.info()
             value.name = name
             updateParticipant(value, isLocal: participant.isLocal())
         case let .participantPermissionChanged(participant, permission):
-            var value = participant.observation().values
+            var value = participant.info()
             value.permission = permission
             updateParticipant(value, isLocal: participant.isLocal())
         case let .participantEncryptionStatusChanged(participant, isEncrypted):
-            var value = participant.observation().values
+            var value = participant.info()
             value.isEncrypted = isEncrypted
             updateParticipant(value, isLocal: participant.isLocal())
         case let .connectionQualityChanged(participant, quality):
-            var value = participant.observation().values
+            var value = participant.info()
             value.connectionQuality = quality
             updateParticipant(value, isLocal: participant.isLocal())
         default: break

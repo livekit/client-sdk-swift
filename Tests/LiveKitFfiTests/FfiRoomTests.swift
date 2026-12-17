@@ -48,14 +48,14 @@ struct FfiRoomTests {
                 #expect(relationship.participant.identity() == "direct")
                 try await room.setMetadata(metadata: "direct metadata")
                 await expectMetadata(events: events)
-                #expect(participant.observation().values.metadata == "direct metadata", "A retained core handle observes the update")
+                #expect(participant.info().metadata == "direct metadata", "A retained core handle observes the update")
                 try await relationship.publication.setMuted(muted: true)
                 #expect(publication.isMuted())
                 room.shutdown()
                 await room.closed()
-                #expect(participant.observation().values.metadata == "direct metadata")
+                #expect(participant.info().metadata == "direct metadata")
                 await #expect(throws: FfiRoomError.Closed) { try await room.setName(name: "closed") }
-                #expect(room.observation().values.state == .disconnected)
+                #expect(room.info().state == .disconnected)
                 while await events.next() != nil {}
             } catch {
                 room.shutdown()
@@ -78,31 +78,40 @@ struct FfiRoomTests {
         let events = connection.events
         let participant = connection.state.localParticipant
         let publication = try #require(connection.state.publications.first?.publication)
-        let observer = NativeStateWait()
-        let sibling = NativeStateWait()
-        let historical = try #require(await observer.participantDidChange(participant: participant, since: nil))
-        let historicalTrack = track.observation()
-        let publicationState = publication.observation()
-        #expect(publicationState.values.publishOptions?.source == .microphone)
-        #expect(publicationState.track?.observation().values.name == "observed")
+        let observer = participant.observe()
+        let sibling = participant.observe()
+        let trackChanges = track.observe()
+        // The first call of each reader returns at once: it is the start value.
+        #expect(await observer.next())
+        #expect(await sibling.next())
+        #expect(await trackChanges.next())
+        let historical = participant.info()
+        let historicalTrack = track.values()
+        #expect(publication.values().publishOptions?.source == .microphone)
+        #expect(publication.currentTrack()?.values().name == "observed")
         try await room.setMetadata(metadata: "direct metadata")
         await expectMetadata(events: events)
-        let changed = try #require(await observer.participantDidChange(participant: participant, since: historical.revision))
-        #expect(changed.values.metadata == "direct metadata")
-        #expect(historical.values.metadata != changed.values.metadata)
-        #expect(await sibling.participantDidChange(participant: participant, since: historical.revision)?.values.metadata == "direct metadata")
+        #expect(await observer.next())
+        let changed = participant.info()
+        #expect(changed.metadata == "direct metadata")
+        #expect(historical.metadata != changed.metadata, "A read value does not change")
+        #expect(await sibling.next())
         try await source.setMuted(muted: true)
-        #expect(await sibling.trackDidChange(track: track, since: historicalTrack.revision)?.values.muted == true)
-        #expect(!historicalTrack.values.muted)
+        #expect(await trackChanges.next())
+        #expect(track.values().muted)
+        #expect(!historicalTrack.muted)
         await Task.detached { observer.cancel() }.value
-        #expect(await observer.participantDidChange(participant: participant, since: changed.revision) == nil)
-        #expect(room.observation().values.state == .connected)
+        #expect(await observer.next() == false)
+        #expect(room.info().state == .connected)
         room.shutdown()
         await room.closed()
-        let terminal = participant.observation()
-        #expect(terminal.terminal)
-        #expect(await sibling.participantDidChange(participant: participant, since: terminal.revision) == nil)
-        #expect(!track.observation().terminal, "Local tracks retain their reusable lifetime")
+        // The end is one last change of the reader that was not cancelled.
+        #expect(await sibling.next())
+        #expect(await sibling.next() == false)
+        // A local track keeps its lifetime after the room: it still changes.
+        try await source.setMuted(muted: false)
+        #expect(await trackChanges.next())
+        #expect(!track.values().muted)
     }
 
     @Test(arguments: [false, true]) func remoteRemovalFinishesOnlyRemovedObjects(closeReceiver: Bool) async throws {
@@ -116,11 +125,8 @@ struct FfiRoomTests {
         let entry = try await subscribedPublication(events)
         let participant = entry.participant
         let publication = entry.publication
-        let original = publication.observation()
-        let track = try #require(original.track)
-        #expect(!participant.observation().terminal)
-        #expect(!original.terminal)
-        #expect(!track.observation().terminal)
+        let track = try #require(publication.currentTrack())
+        #expect(!publication.isEnded())
         if closeReceiver {
             receiver.shutdown()
             await receiver.closed()
@@ -131,13 +137,13 @@ struct FfiRoomTests {
                 if case .participantDisconnected = event { break }
             }
         }
-        #expect(participant.observation().terminal)
-        #expect(publication.observation().terminal)
-        #expect(track.observation().terminal)
-        #expect(!original.terminal, "Historical values do not change on removal")
-        #expect(receiver.observation().values.state == (closeReceiver ? .disconnected : .connected))
-        let ended = await NativeStateWait().publicationDidChange(publication: publication, since: publication.observation().revision)
-        #expect(ended == nil)
+        #expect(publication.isEnded())
+        // A new reader of an ended object gets its start, and then the end at once.
+        for changes in [participant.observe(), publication.observe(), track.observe()] {
+            #expect(await changes.next())
+            #expect(await changes.next() == false)
+        }
+        #expect(receiver.info().state == (closeReceiver ? .disconnected : .connected))
         receiver.shutdown()
         await receiver.closed()
         sender.shutdown()
@@ -167,7 +173,7 @@ struct FfiRoomTests {
 
     private func connect(name: String, identity: String = "direct", tracks: [NativeStartupTrack] = []) async throws -> FfiRoomConnection {
         let url = ProcessInfo.processInfo.environment["LIVEKIT_TESTING_URL"] ?? "ws://127.0.0.1:19980"
-        return try await connectRoom(url: url, token: roomToken(name: name, identity: identity), options: defaultRoomOptions(), tracks: tracks, cancel: NativeStateWait())
+        return try await connectRoom(url: url, token: roomToken(name: name, identity: identity), options: defaultRoomOptions(), tracks: tracks, cancel: FfiCancellation())
     }
 
     private func subscribedPublication(_ events: FfiRoomEvents) async throws -> FfiPublication {
@@ -182,7 +188,7 @@ struct FfiRoomTests {
         while let event = await events.next() {
             if case let .participantMetadataChanged(participant, _, metadata) = event {
                 #expect(metadata == "direct metadata")
-                #expect(participant.observation().values.metadata == metadata)
+                #expect(participant.info().metadata == metadata)
                 received = true
                 break
             }
@@ -192,12 +198,12 @@ struct FfiRoomTests {
 
     private func checkCoreObjects(participant: FfiParticipant, publication: FfiTrackPublication, track: FfiTrack) {
         #expect(participant.isLocal())
-        #expect(publication.observation().values.name == "startup")
-        #expect(publication.observation().values.publishOptions?.source == .microphone)
+        #expect(publication.values().name == "startup")
+        #expect(publication.values().publishOptions?.source == .microphone)
         #expect(!publication.isRemote())
-        #expect(publication.observation().track?.observation().values.name == "startup")
-        #expect(publication.observation().values.width == 0)
-        #expect(track.observation().values.streamState == .active)
+        #expect(publication.currentTrack()?.values().name == "startup")
+        #expect(publication.values().width == 0)
+        #expect(track.values().streamState == .active)
     }
 
     private func startupTrack(track: FfiTrack) -> NativeStartupTrack {
@@ -219,7 +225,7 @@ struct FfiRoomTests {
     @Test func cancellationBeforeConnect() async throws {
         let url = ProcessInfo.processInfo.environment["LIVEKIT_TESTING_URL"] ?? "ws://127.0.0.1:19980"
         let token = try roomToken(name: "cancelled")
-        let cancel = NativeStateWait()
+        let cancel = FfiCancellation()
         await Task.detached { cancel.cancel() }.value
         await #expect(throws: FfiRoomError.Cancelled) {
             _ = try await connectRoom(url: url, token: token, options: defaultRoomOptions(), tracks: [], cancel: cancel)
@@ -264,9 +270,9 @@ struct FfiRoomTests {
         let startup = NativeStartupTrack(track: track, options: publish)
         #expect(startup.options == publish)
         #expect(configured.maxStreamPayloadBytes == 1 << 33)
-        #expect(track.observation().values.name == "options")
+        #expect(track.values().name == "options")
         try await source.setMuted(muted: true)
-        #expect(track.observation().values.muted)
+        #expect(track.values().muted)
         await source.release()
         #expect(throws: FfiRoomError.self) { try source.info() }
     }

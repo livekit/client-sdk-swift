@@ -110,23 +110,23 @@ extension NativeRoomTests {
         do {
             try await sender.connect(url: url, token: token("sender", room: name))
             _ = try await publishAudio(sender, microphone: false)
-            let connection = try await connectRoom(url: url, token: token("receiver", room: name), options: defaultRoomOptions(), tracks: [], cancel: NativeStateWait())
+            let connection = try await connectRoom(url: url, token: token("receiver", room: name), options: defaultRoomOptions(), tracks: [], cancel: FfiCancellation())
             let core = connection.room
             projection.nativeRoom.mutate { $0 = core }
             let initial = NativeRoomState(connection.state)
             await projection.applyNativeSnapshot(initial)
             let publication = try #require(projection.remoteParticipants.values.first?.audioTracks.first as? RemoteTrackPublication)
             let handle = try #require(publication.nativeAssociation)
-            try await eventually { handle.publication.observation().track != nil }
-            let old = try #require(handle.publication.observation().track)
+            try await eventually { handle.publication.currentTrack() != nil }
+            let old = try #require(handle.publication.currentTrack())
             await projection.applyNativeSubscription(handle, track: old, session: core)
             let oldWrapper = try #require(publication.track)
 
             try await handle.publication.setSubscribed(subscribed: false)
             try await Task.sleep(nanoseconds: 500_000_000) // The SFU negotiates removal asynchronously.
             try await handle.publication.setSubscribed(subscribed: true)
-            try await eventually { handle.publication.observation().track?.sameInstance(other: old) == false }
-            let current = try #require(handle.publication.observation().track)
+            try await eventually { handle.publication.currentTrack()?.sameInstance(other: old) == false }
+            let current = try #require(handle.publication.currentTrack())
             // Core has advanced. The projection still holds the old wrapper and its cancelled sink.
             await projection.applyNativeSubscription(handle, track: nil, removing: old, session: core)
             #expect(publication.track == nil)

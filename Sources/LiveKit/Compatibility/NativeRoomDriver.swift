@@ -23,7 +23,7 @@ actor NativeRoomDriver {
     private var session: FfiRoom?
     private(set) var events: FfiRoomEvents?
     /// The cancel of a connect in progress. No room exists before the connection.
-    private var connecting: NativeStateWait?
+    private var connecting: FfiCancellation?
     private var connectAbandoned = false
     private var eventLoop: AnyTaskCancellable?
     private var stateLoop: AnyTaskCancellable?
@@ -71,7 +71,7 @@ actor NativeRoomDriver {
             room.nativeE2EE.mutate { $0 = E2EEManager(e2eeOptions: encryption) }
         }
         try Task.checkCancellation()
-        let cancel = NativeStateWait()
+        let cancel = FfiCancellation()
         connecting = cancel
         connectAbandoned = false
         reportedPacketMetadataGap = false
@@ -169,9 +169,9 @@ actor NativeRoomDriver {
 
     private func startObservation(_ native: FfiRoom, events: FfiRoomEvents, room: Room) {
         startEvents(events, session: native, room: room)
-        stateLoop = native.states.subscribe(self) { [weak room] driver, state in
+        stateLoop = native.states.subscribe(self) { [weak room] driver, values in
             guard let room else { return }
-            await driver.receiveRoomValues(state.values, native: native, room: room)
+            await driver.receiveRoomValues(values, native: native, room: room)
         } onFailure: { [weak room] _, error in
             room?.log("Native state observation ended: \(error)", .warning)
         }
