@@ -146,8 +146,14 @@ extension TLSOptions {
     }
 
     /// Sets the anchors and the policy on `trust` before the system evaluates it. The policy always names the server:
-    /// a trust handed over without a host name would otherwise accept a certificate for any name.
+    /// a trust handed over without a host name would otherwise accept a certificate for any name. Whether the system
+    /// may download a missing intermediate stays as the trust had it: replacing the policy would reset it, and the
+    /// basic X.509 policy of a pin would turn it off.
     func prepare(_ trust: SecTrust, host: String) {
+        var fetchAllowed: DarwinBoolean = true
+        SecTrustGetNetworkFetchAllowed(trust, &fetchAllowed)
+        defer { SecTrustSetNetworkFetchAllowed(trust, fetchAllowed.boolValue) }
+
         switch trustRoots.storage {
         case .system:
             break

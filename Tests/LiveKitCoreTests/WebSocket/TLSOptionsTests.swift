@@ -147,6 +147,26 @@ struct TLSOptionsTests {
         #expect(try !options.isTrusted(trust(), host: "fe80::2%en0"))
     }
 
+    /// Whether the system may download a missing intermediate is the trust's setting, not the SDK's: every server
+    /// identity keeps it as the trust arrived, though pinning swaps in the basic X.509 policy, which turns it off.
+    @Test(arguments: [true, false])
+    func theTrustKeepsItsNetworkFetchSetting(allowed: Bool) throws {
+        let leaf = try Self.leaf(Self.serverP12)
+        let identities: [TLSServerIdentity] = try [.hostName, .name("hub.local"), .publicKey([Self.pin(Self.devicePin)])]
+        for identity in identities {
+            var trust: SecTrust?
+            try #require(SecTrustCreateWithCertificates(leaf, SecPolicyCreateSSL(true, nil), &trust) == errSecSuccess)
+            let prepared = try #require(trust)
+            try #require(SecTrustSetNetworkFetchAllowed(prepared, allowed) == errSecSuccess)
+
+            try TLSOptions(trustRoots: Self.rootCA(), serverIdentity: identity).prepare(prepared, host: "127.0.0.1")
+
+            var fetchAllowed = DarwinBoolean(!allowed)
+            try #require(SecTrustGetNetworkFetchAllowed(prepared, &fetchAllowed) == errSecSuccess)
+            #expect(fetchAllowed.boolValue == allowed, "\(identity.storage)")
+        }
+    }
+
     @Test func theEvaluatorRunsAfterTheSDKAndCanRefuse() async throws {
         let server = try Self.server(Self.serverP12)
         defer { server.cancel() }
