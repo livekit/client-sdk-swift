@@ -63,8 +63,9 @@ public extension Room {
     ///     the remote participant who initiated the stream.
     ///
     /// - Note: Each stream gets its own background task, so handlers can run at the same time,
-    ///   also for two streams on the same topic. A handler is not on the main actor; hop there for
-    ///   UI work.
+    ///   also for two streams on the same topic. To process the streams on a topic in arrival order,
+    ///   use ``registerTextStreamHandler(for:ordered:onNewStream:)``. A handler is not on the main
+    ///   actor; hop there for UI work.
     ///
     func registerTextStreamHandler(for topic: String, onNewStream: @escaping TextStreamHandler) async throws {
         guard !topic.hasPrefix(Room.reservedTopicPrefix) else {
@@ -72,6 +73,43 @@ public extension Room {
                                message: "Stream topic prefix '\(Room.reservedTopicPrefix)' is reserved for internal SDK use")
         }
         try dataStreams.registerTextStreamHandler(for: topic, onNewStream)
+    }
+
+    /// Registers a handler for incoming text streams matching the given topic, optionally running
+    /// handlers in the order the streams arrived.
+    ///
+    /// Use `ordered: true` when a sender emits a sequence of streams on one topic, for example one
+    /// `sendText` call per incremental update, and the receiver must process them in that order:
+    ///
+    /// ```swift
+    /// try await room.registerTextStreamHandler(for: "deltas", ordered: true) { reader, _ in
+    ///     let delta = try await reader.readAll()
+    ///     await MainActor.run { label.text = (label.text ?? "") + delta }
+    /// }
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - topic: Topic identifier that filters which streams will be handled.
+    ///     Only streams with a matching topic will trigger the handler.
+    ///   - ordered: When `true`, a stream that opens after an earlier stream on the same topic has
+    ///     closed does not start its handler until the earlier handler returns. Streams that overlap
+    ///     on the wire still run concurrently, so a long-lived stream does not delay later ones.
+    ///     When `false`, this behaves like ``registerTextStreamHandler(for:onNewStream:)``.
+    ///   - onNewStream: Handler that is invoked whenever a remote participant
+    ///     opens a new stream with the matching topic. The handler receives a
+    ///     ``TextStreamReader`` for consuming the stream data and the identity of
+    ///     the remote participant who initiated the stream.
+    ///
+    /// - Note: With `ordered: true`, a handler that does not return holds back every later stream on
+    ///   its topic. Return once the stream is consumed, and move long-running work out of the
+    ///   handler. A handler is not on the main actor; hop there for UI work.
+    ///
+    func registerTextStreamHandler(for topic: String, ordered: Bool, onNewStream: @escaping TextStreamHandler) async throws {
+        guard !topic.hasPrefix(Room.reservedTopicPrefix) else {
+            throw LiveKitError(.invalidParameter,
+                               message: "Stream topic prefix '\(Room.reservedTopicPrefix)' is reserved for internal SDK use")
+        }
+        try dataStreams.registerTextStreamHandler(for: topic, ordered: ordered, onNewStream)
     }
 
     /// Unregisters a byte stream handler that was previously registered for the given topic.
