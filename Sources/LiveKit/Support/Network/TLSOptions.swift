@@ -104,14 +104,16 @@ public final class TLSOptions: NSObject, @unchecked Sendable { // Immutable; Sec
 public extension LiveKitSDK {
     /// Applies `options` to the SDK's own TLS connections to `host`, and to no other host: not to a region or a
     /// redirect target elsewhere. `host` is matched without regard to case, as the server URL names it (a name or an
-    /// IP address). Applies to connections opened after the call; registering again replaces the options, for example
-    /// once a client certificate renews.
+    /// IP address). Applies to connections opened after the call: one opened before it, prepared or kept alive, is not
+    /// used again. Registering again replaces the options, for example once a client certificate renews.
     ///
     /// - Parameters:
     ///   - options: The options, or `nil` to remove them.
     ///   - host: The host they apply to.
     static func setTLSOptions(_ options: TLSOptions?, forHost host: String) {
         tlsOptionsByHost.mutate { $0[TLSOptions.key(host)] = options }
+        // A kept-alive connection would carry on under the decision of its handshake.
+        HTTP.closeConnections()
     }
 
     /// Removes the options for `host`: its connections go back to the system's defaults.

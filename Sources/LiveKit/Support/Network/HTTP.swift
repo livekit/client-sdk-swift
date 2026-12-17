@@ -40,6 +40,17 @@ class HTTP: NSObject {
         }
     }
 
+    /// Replaces the session, whose open connections finish their requests and close: the next request makes a new
+    /// connection, so its handshake runs under the ``TLSOptions`` registered now.
+    static func closeConnections() {
+        _session.mutate { session in
+            session.finishTasksAndInvalidate()
+            session = URLSession(configuration: session.configuration,
+                                 delegate: TLSOptionsSessionDelegate(),
+                                 delegateQueue: operationQueue)
+        }
+    }
+
     /// Perform one request on the shared session.
     ///
     /// Both parameters are applied to `request`, overriding whatever it carries, so the

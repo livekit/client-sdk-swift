@@ -62,6 +62,25 @@ extension TLSOptionsTests {
             #expect(server.requests.copy().isEmpty)
         }
 
+        /// The session keeps a connection alive between requests: options registered since its handshake still apply
+        /// to the next request.
+        @Test func newOptionsApplyToTheNextHTTPRequest() async throws {
+            let server = try TLSOptionsTests.server(serverP12, behavior: .respond(status: 404))
+            defer { server.cancel() }
+            let url = try await Self.https(server.url())
+            let evaluator = RecordingEvaluator(refuses: true)
+
+            try await with(TLSOptions(trustRoots: rootCA())) {
+                let (_, response) = try await HTTP.request(URLRequest(url: url))
+                #expect(response.statusCode == 404)
+                try LiveKitSDK.setTLSOptions(TLSOptions(trustRoots: rootCA(), evaluator: evaluator.evaluate),
+                                             forHost: "127.0.0.1")
+                await #expect(throws: (any Error).self) { try await HTTP.request(URLRequest(url: url)) }
+            }
+            #expect(evaluator.hosts.copy() == ["127.0.0.1"])
+            #expect(server.requests.copy().count == 1)
+        }
+
         /// URLSession checks the certificate against the name, though it sends the URL host as SNI.
         @Test func anHTTPRequestChecksTheName() async throws {
             let (server, url) = try await Self.notFound(hubP12)
