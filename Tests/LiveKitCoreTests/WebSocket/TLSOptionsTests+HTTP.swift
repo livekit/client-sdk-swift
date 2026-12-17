@@ -125,7 +125,7 @@ extension TLSOptionsTests {
             let (server, url) = try await Self.notFound(serverP12, requireClientCertificate: true)
             defer { server.cancel() }
 
-            let (_, response) = try await with(TLSOptions(trustRoots: rootCA(), clientIdentity: identity(clientP12))) {
+            let (_, response) = try await with(TLSOptions(trustRoots: rootCA(), clientIdentity: clientIdentity(clientP12))) {
                 try await HTTP.request(URLRequest(url: url))
             }
             #expect(response.statusCode == 404)

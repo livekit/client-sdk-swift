@@ -33,25 +33,21 @@ import Security
 /// // A paired device, or a development server, with a long-lived certificate:
 /// TLSOptions(trustRoots: .only([vendorCA]), serverIdentity: .publicKey([pinFromPairing]))
 /// // Mutual TLS with a public certificate:
-/// TLSOptions(clientIdentity: identity, clientCertificateChain: [intermediate])
+/// TLSOptions(clientIdentity: TLSClientIdentity(identity: identity, chain: [intermediate]))
 /// ```
 ///
 /// Media is not affected: WebRTC secures it with DTLS.
 @objcMembers
-public final class TLSOptions: NSObject, @unchecked Sendable { // Immutable; SecIdentity is not Sendable-annotated.
+public final class TLSOptions: NSObject, @unchecked Sendable { // Immutable; SecTrust is not Sendable-annotated.
     /// The certificate authorities that may issue the server certificate.
     public let trustRoots: TLSTrustRoots
 
     /// How the SDK decides that the server is the one the app meant.
     public let serverIdentity: TLSServerIdentity
 
-    /// Presented when the server asks for a client certificate. With none, the system default applies: on macOS, the
-    /// keychain's preferred identity for the URL; elsewhere, no certificate.
-    public let clientIdentity: SecIdentity?
-
-    /// The certificates after ``clientIdentity``'s own, in order, that chain it to the server's anchor. The leaf is not
-    /// repeated here.
-    @nonobjc public let clientCertificateChain: [SecCertificate]
+    /// Presented, with its chain, when the server asks for a client certificate. With none, the system default
+    /// applies: on macOS, the keychain's preferred identity for the URL; elsewhere, no certificate.
+    public let clientIdentity: TLSClientIdentity?
 
     /// Runs only after the SDK's evaluation passes, with the evaluated trust and the URL host. It can refuse, by
     /// throwing, but never accept a certificate the SDK refused.
@@ -63,19 +59,16 @@ public final class TLSOptions: NSObject, @unchecked Sendable { // Immutable; Sec
     /// - Parameters:
     ///   - trustRoots: Who may issue the server certificate.
     ///   - serverIdentity: How the server is recognized.
-    ///   - clientIdentity: Presented when the server asks for a client certificate.
-    ///   - clientCertificateChain: The intermediates after `clientIdentity`'s certificate, in order.
+    ///   - clientIdentity: Presented, with its chain, when the server asks for a client certificate.
     ///   - evaluator: Runs after the SDK's evaluation passes; throw to refuse the server.
     @nonobjc public init(trustRoots: TLSTrustRoots = .system,
                          serverIdentity: TLSServerIdentity = .hostName,
-                         clientIdentity: SecIdentity? = nil,
-                         clientCertificateChain: [SecCertificate] = [],
+                         clientIdentity: TLSClientIdentity? = nil,
                          evaluator: (@Sendable (SecTrust, _ host: String) throws -> Void)? = nil)
     {
         self.trustRoots = trustRoots
         self.serverIdentity = serverIdentity
         self.clientIdentity = clientIdentity
-        self.clientCertificateChain = clientCertificateChain
         self.evaluator = evaluator
     }
 
@@ -84,22 +77,14 @@ public final class TLSOptions: NSObject, @unchecked Sendable { // Immutable; Sec
     /// The options without a client certificate or an evaluator, for Objective-C.
     @available(swift, obsoleted: 1.0)
     public convenience init(trustRoots: TLSTrustRoots, serverIdentity: TLSServerIdentity) {
-        self.init(trustRoots: trustRoots, serverIdentity: serverIdentity, clientIdentity: nil, clientCertificateChain: [])
+        self.init(trustRoots: trustRoots, serverIdentity: serverIdentity, clientIdentity: nil, evaluator: nil)
     }
 
-    /// The options without an evaluator, for Objective-C. `clientCertificateChain` holds `SecCertificateRef`s; anything
-    /// else in it is ignored.
+    /// The options without an evaluator, for Objective-C.
     @available(swift, obsoleted: 1.0)
-    public convenience init(trustRoots: TLSTrustRoots, serverIdentity: TLSServerIdentity,
-                            clientIdentity: SecIdentity?, clientCertificateChain: [Any])
-    {
-        self.init(trustRoots: trustRoots, serverIdentity: serverIdentity, clientIdentity: clientIdentity,
-                  clientCertificateChain: SecCertificate.certificates(in: clientCertificateChain), evaluator: nil)
+    public convenience init(trustRoots: TLSTrustRoots, serverIdentity: TLSServerIdentity, clientIdentity: TLSClientIdentity?) {
+        self.init(trustRoots: trustRoots, serverIdentity: serverIdentity, clientIdentity: clientIdentity, evaluator: nil)
     }
-
-    /// ``clientCertificateChain`` for Objective-C, as `SecCertificateRef`s.
-    @available(swift, obsoleted: 1.0)
-    @objc(clientCertificateChain) public var objCClientCertificateChain: [Any] { clientCertificateChain }
 }
 
 public extension LiveKitSDK {
@@ -200,14 +185,6 @@ extension TLSOptions {
         return decide(trust, trusted: SecTrustEvaluateWithError(trust, nil), host: host)
     }
 
-    /// The client identity with its chain, as Network.framework presents it.
-    var secIdentity: sec_identity_t? {
-        guard let clientIdentity else { return nil }
-        return clientCertificateChain.isEmpty
-            ? sec_identity_create(clientIdentity)
-            : sec_identity_create_with_certificates(clientIdentity, clientCertificateChain as CFArray)
-    }
-
     /// Applies the options to the signal connection's handshake with `host`: the server name, the trust decision in
     /// the verify block, the client identity as the local identity. Without an identity the caller keeps the default
     /// selection.
@@ -222,7 +199,7 @@ extension TLSOptions {
                 complete(decide(trust, trusted: trusted, host: host))
             }
         }, queue)
-        if let secIdentity {
+        if let secIdentity = clientIdentity?.secIdentity {
             sec_protocol_options_set_local_identity(options, secIdentity)
         }
     }
@@ -238,8 +215,7 @@ extension TLSOptions {
             return (.useCredential, URLCredential(trust: trust))
         case NSURLAuthenticationMethodClientCertificate:
             guard let clientIdentity else { return nil }
-            let certificates = clientCertificateChain.isEmpty ? nil : clientCertificateChain as [Any]
-            return (.useCredential, URLCredential(identity: clientIdentity, certificates: certificates, persistence: .none))
+            return (.useCredential, clientIdentity.credential)
         default:
             return nil
         }

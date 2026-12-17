@@ -139,7 +139,7 @@ extension TLSOptionsTests {
 
             try await with(TLSOptions(trustRoots: .only([certificate(rootCADER)]),
                                       serverIdentity: .publicKey([pin(cameraPin)]),
-                                      clientIdentity: identity(clientP12)))
+                                      clientIdentity: clientIdentity(clientP12)))
             {
                 try await connect(server)
             }

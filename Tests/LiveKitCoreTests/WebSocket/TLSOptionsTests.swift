@@ -231,7 +231,7 @@ struct TLSOptionsTests {
         let server = try Self.server(Self.serverP12, requireClientCertificate: true)
         defer { server.cancel() }
 
-        try await Self.with(TLSOptions(trustRoots: Self.rootCA(), clientIdentity: Self.identity(Self.clientP12))) {
+        try await Self.with(TLSOptions(trustRoots: Self.rootCA(), clientIdentity: Self.clientIdentity(Self.clientP12))) {
             try await Self.connect(server)
         }
         #expect(server.clientCertificatePresented.copy())
@@ -245,8 +245,8 @@ struct TLSOptionsTests {
         defer { server.cancel() }
 
         try await Self.with(TLSOptions(trustRoots: Self.rootCA(),
-                                       clientIdentity: Self.identity(Self.chainedClientP12),
-                                       clientCertificateChain: [Self.certificate(Self.clientIntermediateDER)]))
+                                       clientIdentity: Self.clientIdentity(Self.chainedClientP12,
+                                                                           chain: [Self.certificate(Self.clientIntermediateDER)])))
         {
             try await Self.connect(server)
         }
@@ -259,7 +259,7 @@ struct TLSOptionsTests {
                                      clientCertificateAnchor: Self.certificate(Self.clientRootDER))
         defer { server.cancel() }
 
-        try await Self.with(TLSOptions(trustRoots: Self.rootCA(), clientIdentity: Self.identity(Self.chainedClientP12))) {
+        try await Self.with(TLSOptions(trustRoots: Self.rootCA(), clientIdentity: Self.clientIdentity(Self.chainedClientP12))) {
             await #expect(throws: (any Error).self) { try await Self.connect(server) }
         }
         #expect(!server.clientCertificatePresented.copy())
@@ -272,7 +272,7 @@ struct TLSOptionsTests {
     @Test func anotherHostGetsNeitherTheRootsNorTheIdentity() async throws {
         let server = try Self.server(Self.serverP12, requireClientCertificate: true)
         defer { server.cancel() }
-        let options = try TLSOptions(trustRoots: Self.rootCA(), clientIdentity: Self.identity(Self.clientP12))
+        let options = try TLSOptions(trustRoots: Self.rootCA(), clientIdentity: Self.clientIdentity(Self.clientP12))
 
         try await Self.with(TLSOptions(trustRoots: Self.rootCA()), forHost: "127.0.0.1") {
             try await Self.with(options, forHost: "LOCALHOST.") {

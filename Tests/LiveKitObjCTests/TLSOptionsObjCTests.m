@@ -18,7 +18,8 @@
 @import Security;
 @import LiveKit;
 
-// TLSOptions, its trust roots, server identities and pins, and their registration are reachable from Objective-C.
+// TLSOptions, its trust roots, server identities, pins and client identity, and their registration are reachable from
+// Objective-C.
 @interface TLSOptionsObjCTests : XCTestCase
 @end
 
@@ -39,14 +40,14 @@
                                                  serverIdentity:[TLSServerIdentity publicKeyPins:@[ pin ]]];
     TLSOptions *named = [[TLSOptions alloc] initWithTrustRoots:[TLSTrustRoots systemPlusCertificates:@[ (__bridge id)anchor ]]
                                                 serverIdentity:[TLSServerIdentity name:@"hub.local"]
-                                                clientIdentity:NULL
-                                        clientCertificateChain:@[]];
+                                                clientIdentity:nil];
     TLSOptions *standard = [[TLSOptions alloc] initWithTrustRoots:TLSTrustRoots.system serverIdentity:TLSServerIdentity.hostName];
     CFRelease(anchor);
     XCTAssertNotNil(pinned.trustRoots);
     XCTAssertNotNil(named.serverIdentity);
-    XCTAssertTrue(standard.clientIdentity == NULL);
-    XCTAssertEqual(named.clientCertificateChain.count, 0);
+    XCTAssertNil(standard.clientIdentity);
+    XCTAssertNil(named.clientIdentity);
+    XCTAssertTrue([TLSClientIdentity instancesRespondToSelector:@selector(initWithIdentity:chain:)]);
 
     [LiveKitSDK setTLSOptions:pinned forHost:@"camera.example"];
     [LiveKitSDK removeTLSOptionsForHost:@"camera.example"];

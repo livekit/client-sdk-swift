@@ -81,6 +81,11 @@ extension TLSOptionsTests {
         return identity as! SecIdentity // swiftlint:disable:this force_cast
     }
 
+    /// A P12's identity as a client certificate, followed by `chain`.
+    static func clientIdentity(_ base64: String, chain: [SecCertificate] = []) throws -> TLSClientIdentity {
+        try TLSClientIdentity(identity: identity(base64), chain: chain)
+    }
+
     /// The certificate of a P12's identity.
     static func leaf(_ base64: String) throws -> SecCertificate {
         var certificate: SecCertificate?
