@@ -22,6 +22,7 @@ import Testing
 extension TLSOptionsTests {
     /// The SDK's own HTTP requests use the options of the host they go to. Nested, so they run serialized with the
     /// socket tests that register options for the same host.
+    @Suite(TestLimits.unit)
     struct HTTPRequests {
         static func https(_ url: URL) throws -> URL {
             var components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
@@ -132,8 +133,7 @@ extension TLSOptionsTests {
 
         /// Registering options replaces the session, also while requests are starting on it: each request still runs,
         /// on the old session or the new one.
-        @Test(.timeLimit(.minutes(1)))
-        func requestsRunWhileTheOptionsChange() async throws {
+        @Test func requestsRunWhileTheOptionsChange() async throws {
             let server = try TLSOptionsTests.server(serverP12, behavior: .respond(status: 404))
             defer { server.cancel() }
             let url = try await Self.https(server.url())
