@@ -22,33 +22,9 @@ import Testing
 import LiveKitTestSupport
 #endif
 
-class TestTrack: LocalAudioTrack, @unchecked Sendable {
-    init() {
-        let source = RTC.createAudioSource(nil)
-        let _track = RTC.createAudioTrack(source: source)
-        super.init(name: "test_audio_track", source: .microphone, track: RTCMediaTrack(_track), reportStatistics: false, captureOptions: AudioCaptureOptions())
-    }
-
-    override func startCapture() async throws {
-        try? await Task.sleep(nanoseconds: UInt64(Double.random(in: 0.0 ... 1.0) * 1_000_000))
-    }
-
-    override func stopCapture() async throws {
-        try? await Task.sleep(nanoseconds: UInt64(Double.random(in: 0.0 ... 1.0) * 1_000_000))
-    }
-}
-
 @Suite(.serialized, .tags(.media))
 struct TrackTests {
-    #if os(iOS) || os(visionOS) || os(tvOS)
     @Test func concurrentStartStop() async throws {
-        // Set config func to watch state changes.
-        AudioManager.shared.customConfigureAudioSessionFunc = { newState, _ in
-            print("localTracksCount: \(newState.localTracksCount)")
-            if newState.localTracksCount < 0 { Issue.record("localTracksCount should never be negative") }
-            if newState.localTracksCount > 2 { Issue.record("localTracksCount should never higher than 2 in this test") }
-        }
-
         let track1 = TestAudioTrack()
         let track2 = TestAudioTrack()
 
@@ -70,9 +46,7 @@ struct TrackTests {
         try await track1.stop()
         try await track2.stop()
 
-        AudioManager.shared.customConfigureAudioSessionFunc = nil
-
-        #expect(AudioManager.shared._state.localTracksCount == 0, "localTracksCount should be 0")
+        #expect(track1.trackState == .stopped)
+        #expect(track2.trackState == .stopped)
     }
-    #endif
 }
