@@ -146,3 +146,10 @@ extension Room {
             }
     }
 }
+
+/// A track settings update that was applied, with the state it replaced.
+struct TrackSettingsChange {
+    let previous: TrackPublication.State
+    let trackSettings: TrackSettings
+    let fecProtection: FECProtection?
+}

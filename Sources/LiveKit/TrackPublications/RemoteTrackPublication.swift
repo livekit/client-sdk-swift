@@ -245,13 +245,6 @@ extension RemoteTrackPublication {
 
 // MARK: - TrackSettings
 
-/// A track settings update that was applied, with the state it replaced.
-private struct TrackSettingsChange {
-    let previous: TrackPublication.State
-    let trackSettings: TrackSettings
-    let fecProtection: FECProtection?
-}
-
 extension RemoteTrackPublication {
     // reset track settings
     func resetTrackSettings() {
