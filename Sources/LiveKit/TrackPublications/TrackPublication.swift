@@ -14,9 +14,7 @@
  * limitations under the License.
  */
 
-#if !COCOAPODS && !LK_XCFRAMEWORK
-import LiveKitNanopb
-#endif
+internal import LiveKitFFI
 import Combine
 import Foundation
 
@@ -24,31 +22,31 @@ import Foundation
 public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, Loggable {
     // MARK: - Public properties
 
-    public var sid: Track.Sid { _state.sid }
+    public var sid: Track.Sid { _localState.sid }
 
-    public var kind: Track.Kind { _state.kind }
+    public var kind: Track.Kind { _localState.kind }
 
-    public var source: Track.Source { _state.source }
+    public var source: Track.Source { _localState.source }
 
     public var name: String { _state.name }
 
-    public var track: Track? { _state.track }
+    public var track: Track? { _localState.track }
 
     public var isMuted: Bool { track?._state.isMuted ?? false }
 
-    public var streamState: StreamState { _state.streamState }
+    public var streamState: StreamState { _localState.streamState }
 
     /// video-only
-    public var dimensions: Dimensions? { _state.dimensions }
+    public var dimensions: Dimensions? { _localState.dimensions }
 
-    public var isSimulcasted: Bool { _state.isSimulcasted }
+    public var isSimulcasted: Bool { _state.simulcasted }
 
     /// MIME type of the ``Track``.
     public var mimeType: String { _state.mimeType }
 
-    public var isSubscribed: Bool { _state.track != nil }
+    public var isSubscribed: Bool { _localState.track != nil }
 
-    public var encryptionType: EncryptionType { _state.encryptionType }
+    public var encryptionType: EncryptionType { _localState.encryptionType }
 
     // MARK: - Internal
 
@@ -57,15 +55,12 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
     /// Reference to the ``Participant`` this publication belongs to.
     weak var participant: Participant?
 
-    struct State: Equatable, Hashable {
+    struct LocalState: Equatable, Hashable {
         let sid: Track.Sid
         let kind: Track.Kind
         let source: Track.Source
 
         var track: Track?
-        var name: String
-        var mimeType: String
-        var isSimulcasted: Bool = false
         var dimensions: Dimensions?
         // subscription permission
         var isSubscriptionAllowed = true
@@ -86,29 +81,24 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         var isSubscribePreferred: Bool?
         var isMetadataMuted: Bool = false
         var encryptionType: EncryptionType = .none
-
-        var latestInfo: Livekit_TrackInfo?
-
-        var audioTrackFeatures: Set<Livekit_AudioTrackFeature>?
     }
 
-    let _state: StateSync<State>
+    typealias State = LiveKitFFI.PublicationValues
 
-    init(info: Livekit_TrackInfo, participant: Participant) {
-        _state = StateSync(State(
+    let nativeAssociation: NativePublicationHandle?
+    let _state: StateSync<State>
+    let _localState: StateSync<LocalState>
+
+    init(info: NativeTrackPublication, participant: Participant) {
+        nativeAssociation = info.association
+        _state = StateSync(info.values)
+        _localState = StateSync(LocalState(
             sid: Track.Sid(from: info.sid),
-            kind: info.type.toLKType(),
-            source: info.source.toLKType(),
-            name: info.name,
-            mimeType: info.mimeType,
-            isSimulcasted: info.simulcast,
-            dimensions: info.type == .video ? Dimensions(width: Int32(info.width), height: Int32(info.height)) : nil,
-            isMetadataMuted: info.muted,
-            encryptionType: info.encryption.toLKType(),
-            // owned: `info` is a view into the decoded signal message, which a
-            // stored view would pin for this publication's whole lifetime
-            latestInfo: info.owned(),
-            audioTrackFeatures: Set(info.audioFeatures),
+            kind: info.kind == .audio ? .audio : .video,
+            source: info.source.lkType,
+            dimensions: info.kind == .video ? Dimensions(width: Int32(info.width), height: Int32(info.height)) : nil,
+            isMetadataMuted: info.isMuted,
+            encryptionType: info.encryptionType.lkType,
         ))
 
         self.participant = participant
@@ -116,7 +106,7 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         super.init()
 
         // trigger events when state mutates
-        _state.onDidMutate = { [weak self] newState, oldState in
+        _localState.onDidMutate = { [weak self] newState, oldState in
             guard let self else { return }
 
             if newState.streamState != oldState.streamState,
@@ -154,22 +144,16 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         }
     }
 
-    func updateFromInfo(info: Livekit_TrackInfo) {
-        _state.mutate {
-            // only muted and name can conceivably update
-            $0.name = info.name
-            $0.isSimulcasted = info.simulcast
-            $0.mimeType = info.mimeType
-            $0.dimensions = info.type == .video ? Dimensions(width: Int32(info.width), height: Int32(info.height)) : nil
-
-            // store the whole info (owned: `info` is a view into the decoded
-            // signal message, which it would otherwise pin in memory)
-            $0.latestInfo = info.owned()
+    func updateFromInfo(info: NativeTrackPublication) {
+        // Keep the local lock outermost, also when taking an equality snapshot.
+        _localState.mutate { local in
+            local.dimensions = info.kind == .video ? Dimensions(width: Int32(info.width), height: Int32(info.height)) : nil
+            _state.mutate { $0 = info.values }
         }
     }
 
     @discardableResult
-    func set(track newValue: Track?) async -> Track? {
+    func set(track newValue: Track?) -> Track? {
         // keep ref to old value
         let oldValue = track
         // continue only if updated
@@ -180,7 +164,7 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         track?.remove(delegate: self)
         newValue?.add(delegate: self)
 
-        _state.mutate { $0.track = newValue }
+        _localState.mutate { $0.track = newValue }
 
         return oldValue
     }
@@ -205,7 +189,8 @@ extension TrackPublication: TrackDelegateInternal {
             let room = try participant.requireRoom()
 
             if shouldSendSignal {
-                try await room.signalClient.sendMuteTrack(trackSid: self.sid, muted: isMuted)
+                guard let native = self.nativeAssociation else { throw LiveKitError(.invalidState) }
+                do { try await native.publication.setMuted(muted: isMuted) } catch { throw LiveKitError.mappingNative(error) }
             }
 
             participant.delegates.notify {

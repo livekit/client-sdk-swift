@@ -26,6 +26,8 @@ public extension LiveKitSDK {
     /// Receiving needs no switch: WebRTC always accepts `flexfec-03` on subscribed video tracks,
     /// see ``RemoteTrackPublication/set(fecProtection:)``.
     ///
+    /// - Note: The native room does not use this switch yet, see ``VideoPublishOptions/fecProtection``.
+    ///
     /// ```swift
     /// try LiveKitSDK.setFlexFECEnabled(true)
     /// let room = Room()

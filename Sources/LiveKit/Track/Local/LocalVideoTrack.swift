@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+internal import LiveKitFFI
 internal import LiveKitWebRTC
 import Foundation
 
@@ -31,9 +32,6 @@ public class LocalVideoTrack: Track, LocalTrackProtocol, @unchecked Sendable {
          videoSource: LKRTCVideoSource,
          reportStatistics: Bool)
     {
-        let rtcTrack = RTC.createVideoTrack(source: videoSource)
-        rtcTrack.isEnabled = true
-
         self.capturer = capturer
         capturer.set(repeatsLastFrameWhileIdle: source == .screenShareVideo)
         videoSourceBox = RTCBox(videoSource)
@@ -41,7 +39,7 @@ public class LocalVideoTrack: Track, LocalTrackProtocol, @unchecked Sendable {
         super.init(name: name,
                    kind: .video,
                    source: source,
-                   track: RTCMediaTrack(rtcTrack),
+                   track: nil,
                    reportStatistics: reportStatistics)
     }
 
@@ -52,6 +50,9 @@ public class LocalVideoTrack: Track, LocalTrackProtocol, @unchecked Sendable {
     public func unmute() async throws {
         try await super._unmute()
     }
+
+    let nativeVideo = StateSync<LiveKitFFI.LocalVideoTrack?>(nil)
+    let nativeCapture = StateSync<NativeVideoCapture?>(nil)
 
     // MARK: - Internal
 

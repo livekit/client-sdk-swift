@@ -70,7 +70,7 @@ import LiveKitTestSupport
 
                 let publication = try await publisherRoom.localParticipant.publish(audioTrack: recorder.track)
 
-                agentRoom.localParticipant._state.mutate { $0.kind = .agent } // override kind
+                agentRoom.localParticipant._state.mutate { $0?.kind = .agent } // override kind
                 buffer.room(publisherRoom, participant: agentRoom.localParticipant, didUpdateState: .active)
 
                 buffer.stopRecording()
@@ -152,7 +152,7 @@ import LiveKitTestSupport
             try await buffer.startRecording(recorder: recorder)
 
             // Agent becomes active before the track is published...
-            agentRoom.localParticipant._state.mutate { $0.kind = .agent } // override kind
+            agentRoom.localParticipant._state.mutate { $0?.kind = .agent } // override kind
             buffer.room(publisherRoom, participant: agentRoom.localParticipant, didUpdateState: .active)
 
             // Let the agent activation land before the publish resolves the track id...

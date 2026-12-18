@@ -195,7 +195,12 @@ open class OSLogger: Logger, @unchecked Sendable {
 
             let ffiLog = OSLog(subsystem: Self.subsystem, category: "FFI")
 
-            ffiTask = AsyncStream(unfolding: logForwardReceive).subscribe(self, priority: .utility) { _, entry in
+            let cancel = Cancellation()
+            // The cancel wakes the parked receive. UniFFI 0.31 can deadlock on that wake inside a
+            // cancellation handler, so it runs on a detached task.
+            let entries = AsyncStream(unfolding: { await logForwardReceive(cancel: cancel) },
+                                      onCancel: { Task.detached { cancel.cancel() } })
+            ffiTask = entries.subscribe(self, priority: .utility) { _, entry in
                 os_log("%{public}@", log: ffiLog, type: entry.level.osLogType, "\(entry.target) \(entry.message)")
             }
         }

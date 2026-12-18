@@ -42,7 +42,7 @@ public class LKObjCRoomHelper: NSObject {
     /// in a process pays one-time WebRTC and audio-stack initialization that can
     /// exceed the connect timeout on a simulator.
     @objc(connectWithRoom:url:token:completionHandler:)
-    public static func connect(room: Room,
+    public static func connect(room: LiveKit.Room,
                                url: String,
                                token: String,
                                completionHandler: @escaping @Sendable (Error?) -> Void)

@@ -16,7 +16,6 @@
 
 import Foundation
 @testable import LiveKit
-import LiveKitFFI
 
 public struct RoomTestingOptions {
     public let delegate: RoomDelegate?
@@ -32,13 +31,7 @@ public struct RoomTestingOptions {
     /// `withRooms` enables E2EE (with a shared key) by default; set `false` for a plaintext room.
     public let isE2eeEnabled: Bool
     public let encryptionOptions: EncryptionOptions?
-    /// `nil` runs whatever the SDK defaults to, so the shared suites follow the shipped
-    /// default instead of pinning a mode the product no longer uses.
-    public let singlePeerConnection: Bool?
-    /// Skips the negotiated-mode check for this room, for a case whose subject *is* the fallback
-    /// to the legacy path. Everything else wants the check: a silent fallback would otherwise let
-    /// the whole suite pass while measuring dual PC.
-    public let toleratesTransportFallback: Bool
+    public let singlePeerConnection: Bool
 
     /// Override the client protocol version advertised to peers. When `nil`, uses the SDK default.
     public let clientProtocol: ClientProtocol?
@@ -62,8 +55,7 @@ public struct RoomTestingOptions {
                 enableMicrophone: Bool = false,
                 isE2eeEnabled: Bool = true,
                 encryptionOptions: EncryptionOptions? = nil,
-                singlePeerConnection: Bool? = nil,
-                toleratesTransportFallback: Bool = false,
+                singlePeerConnection: Bool = false,
                 clientProtocol: ClientProtocol? = nil,
                 dataStreamOptions: DataStreamOptions = DataStreamOptions(),
                 defaultAudioPublishOptions: AudioPublishOptions = AudioPublishOptions(),
@@ -81,7 +73,6 @@ public struct RoomTestingOptions {
         self.isE2eeEnabled = isE2eeEnabled
         self.encryptionOptions = encryptionOptions
         self.singlePeerConnection = singlePeerConnection
-        self.toleratesTransportFallback = toleratesTransportFallback
         self.clientProtocol = clientProtocol
         self.dataStreamOptions = dataStreamOptions
         self.defaultAudioPublishOptions = defaultAudioPublishOptions

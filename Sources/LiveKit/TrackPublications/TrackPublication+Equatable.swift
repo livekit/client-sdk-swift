@@ -21,12 +21,28 @@ import Foundation
 public extension TrackPublication {
     override var hash: Int {
         var hasher = Hasher()
-        hasher.combine(_state.copy())
+        hasher.combine(equalityState())
         return hasher.finalize()
     }
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? Self else { return false }
-        return _state.copy() == other._state.copy()
+        return equalityState() == other.equalityState()
+    }
+}
+
+// Only the fields compared by the v2 wrapper participate; native transport fields do not.
+private extension TrackPublication {
+    struct EqualityState: Hashable {
+        let local: LocalState
+        let name: String
+        let mimeType: String
+        let isSimulcasted: Bool
+    }
+
+    func equalityState() -> EqualityState {
+        _localState.read { local in
+            _state.read { EqualityState(local: local, name: $0.name, mimeType: $0.mimeType, isSimulcasted: $0.simulcasted) }
+        }
     }
 }
