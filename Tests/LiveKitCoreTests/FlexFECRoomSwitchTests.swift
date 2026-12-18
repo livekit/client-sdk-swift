@@ -132,6 +132,22 @@ struct FlexFECRoomSwitchTests {
         #expect(publication.fecProtection == .adaptive)
     }
 
+    @Test func unchangedSetterCallDoesNotThrowWhenUnsubscribed() async throws {
+        let room = Room()
+        let participant = room._state.mutate { $0.updateRemoteParticipant(info: Self.participantInfo, room: room) }
+        let publication = try #require(participant.trackPublications[Track.Sid(from: "TR_other")] as? RemoteTrackPublication)
+        let settings = publication._state.trackSettings
+
+        // a call that changes nothing returns, as it did before updates were queued
+        try await publication.set(enabled: settings.isEnabled)
+        try await publication.set(preferredFPS: settings.preferredFPS)
+        try await publication.set(preferredDimensions: settings.dimensions)
+        try await publication.set(videoQuality: settings.videoQuality)
+
+        await #expect(throws: LiveKitError.self) { try await publication.set(enabled: !settings.isEnabled) }
+        #expect(publication._state.trackSettings == settings)
+    }
+
     @Test func changingBackToPreviousValueIsSent() async throws {
         let room = Room()
         await room.signalClient._state.mutate { $0.connectionState = .connecting }

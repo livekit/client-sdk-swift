@@ -89,18 +89,14 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     ///
     /// This is useful when the participant is off screen, you may disable streaming down their video to reduce bandwidth requirements.
     public func set(enabled newValue: Bool) async throws {
-        try await checkUserCanModifyTrackSettings()
-
         // Attempt to set the new settings, a no-op if already the desired value
-        try await send(trackSettings: { $0.copyWith(isEnabled: .value(newValue)) }, skipIfUnchanged: true)
+        try await send(trackSettings: { $0.copyWith(isEnabled: .value(newValue)) }, skipIfUnchanged: true, checkUserCanModify: true)
     }
 
     /// Set preferred video FPS for this track.
     public func set(preferredFPS newValue: UInt) async throws {
-        try await checkUserCanModifyTrackSettings()
-
         // Attempt to set the new settings, a no-op if already the desired value
-        try await send(trackSettings: { $0.copyWith(preferredFPS: .value(newValue)) }, skipIfUnchanged: true)
+        try await send(trackSettings: { $0.copyWith(preferredFPS: .value(newValue)) }, skipIfUnchanged: true, checkUserCanModify: true)
     }
 
     /// Set preferred video dimensions for this track.
@@ -108,10 +104,8 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     /// Based on this value, server will decide which layer to send.
     /// Use ``RemoteTrackPublication/set(videoQuality:)`` to explicitly set layer instead.
     public func set(preferredDimensions newValue: Dimensions) async throws {
-        try await checkUserCanModifyTrackSettings()
-
         // Attempt to set the new settings, a no-op if already the desired value
-        try await send(trackSettings: { $0.copyWith(dimensions: .value(newValue)) }, skipIfUnchanged: true)
+        try await send(trackSettings: { $0.copyWith(dimensions: .value(newValue)) }, skipIfUnchanged: true, checkUserCanModify: true)
     }
 
     /// For tracks that support simulcasting, adjust subscribed quality.
@@ -120,10 +114,8 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     /// bandwidth does not allow, server will automatically reduce quality to
     /// optimize for uninterrupted video.
     public func set(videoQuality newValue: VideoQuality) async throws {
-        try await checkUserCanModifyTrackSettings()
-
         // Attempt to set the new settings, a no-op if already the desired value
-        try await send(trackSettings: { $0.copyWith(videoQuality: .value(newValue)) }, skipIfUnchanged: true)
+        try await send(trackSettings: { $0.copyWith(videoQuality: .value(newValue)) }, skipIfUnchanged: true, checkUserCanModify: true)
     }
 
     @discardableResult
@@ -264,9 +256,13 @@ extension RemoteTrackPublication {
     ///
     /// With `skipIfUnchanged`, an update that changes nothing, judged against the state the previous
     /// update left, sends nothing.
+    ///
+    /// With `checkUserCanModify`, an update that changes something throws unless the user can modify
+    /// the track settings. An update that changes nothing returns without the check.
     func send(trackSettings update: @escaping @Sendable (TrackSettings) -> TrackSettings = { $0 },
               fecProtection: ValueOrAbsent<FECProtection?> = .absent,
-              skipIfUnchanged: Bool = false) async throws
+              skipIfUnchanged: Bool = false,
+              checkUserCanModify: Bool = false) async throws
     {
         let participant = try await requireParticipant()
         let room = try participant.requireRoom()
@@ -274,6 +270,13 @@ extension RemoteTrackPublication {
 
         try await _trackSettingsSerialRunner.run { [weak self] in
             guard let self else { return }
+            if checkUserCanModify {
+                let changesNothing = _state.read {
+                    update($0.trackSettings) == $0.trackSettings && fecProtection.value(ifAbsent: $0.fecProtection) == $0.fecProtection
+                }
+                if changesNothing { return }
+                try await checkUserCanModifyTrackSettings()
+            }
             let changes = _state.mutate { state -> TrackSettingsChange? in
                 let previous = state
                 let newSettings = update(state.trackSettings)
