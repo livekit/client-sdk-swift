@@ -68,6 +68,49 @@ extension TLSOptionsTests {
             error?.type == .network && (error?.internalError as? URLError)?.code == .serverCertificateUntrusted
         }
 
+        /// A host without options that redirects to a host whose options refuse the server: the refusal still reads as
+        /// an untrusted certificate, though the host requested has no options.
+        @Test func aRefusalAtARedirectTargetReadsAsUntrusted() async throws {
+            let target = try TLSOptionsTests.server(serverP12, behavior: .reject(status: 404))
+            defer { target.cancel() }
+            let destination = try await Self.https(target.url(host: "localhost"))
+            let redirect = try FakeWebSocketServer(.upgradeResponse(
+                head: "HTTP/1.1 302 Found\r\nLocation: \(destination.absoluteString)\r\nContent-Length: 0\r\n\r\n",
+            ))
+            defer { redirect.cancel() }
+            let redirectURL = try await redirect.url()
+            var components = try #require(URLComponents(url: redirectURL, resolvingAgainstBaseURL: false))
+            components.scheme = "http"
+            let url = try #require(components.url)
+            let evaluator = RecordingEvaluator(refuses: true)
+
+            let error = try await with(TLSOptions(trustRoots: rootCA(), evaluator: evaluator.evaluate), forHost: "localhost") {
+                await #expect(throws: LiveKitError.self) { try await HTTP.request(URLRequest(url: url)) }
+            }
+            #expect(Self.isUntrusted(error))
+            #expect(evaluator.hosts.copy() == ["localhost"])
+            #expect(redirect.requests.copy().count == 1)
+            #expect(target.requests.copy().isEmpty)
+        }
+
+        /// Options removed between the refusal and the failure of the request: the refusal still reads as an
+        /// untrusted certificate.
+        @Test func aRefusalReadsAsUntrustedOnceTheOptionsAreRemoved() async throws {
+            let (server, url) = try await Self.notFound(serverP12)
+            defer { server.cancel() }
+            let evaluator = RecordingEvaluator(refuses: true)
+
+            let error = try await with(TLSOptions(trustRoots: rootCA(), evaluator: { trust, host in
+                LiveKitSDK.removeTLSOptions(forHost: host)
+                try evaluator.evaluate(trust, host: host)
+            })) {
+                await #expect(throws: LiveKitError.self) { try await HTTP.request(URLRequest(url: url)) }
+            }
+            #expect(Self.isUntrusted(error))
+            #expect(evaluator.hosts.copy() == ["127.0.0.1"])
+            #expect(server.requests.copy().isEmpty)
+        }
+
         /// The session keeps a connection alive between requests: options registered since its handshake still apply
         /// to the next request.
         @Test func newOptionsApplyToTheNextHTTPRequest() async throws {

@@ -64,17 +64,7 @@ class HTTP: NSObject {
         var request = request
         request.cachePolicy = cachePolicy
         request.timeoutInterval = timeoutInterval
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await Self.data(for: request)
-        } catch let error as URLError where error.code == .cancelled && !Task.isCancelled
-            && LiveKitSDK.tlsOptions(forHost: request.url?.host ?? "") != nil
-        {
-            // The host's TLSOptions refused the server: the session reports that as a cancelled request.
-            throw LiveKitError(.network, message: "The host's TLS options refused the server",
-                               internalError: URLError(.serverCertificateUntrusted, userInfo: error.userInfo))
-        }
+        let (data, response) = try await Self.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
         }
@@ -90,7 +80,7 @@ class HTTP: NSObject {
                 let created = _session.mutate { session in
                     session.dataTask(with: request) { data, response, error in
                         if let error {
-                            continuation.resume(throwing: error)
+                            continuation.resume(throwing: Self.refusal(of: task.copy(), error) ?? error)
                         } else if let data, let response {
                             continuation.resume(returning: (data, response))
                         } else {
@@ -105,6 +95,14 @@ class HTTP: NSObject {
         } onCancel: {
             task.copy()?.cancel()
         }
+    }
+
+    /// The error to report for a task that failed with `error` because a host's ``TLSOptions`` refused its server, at
+    /// the URL requested or at a redirect target: the session reports the refusal as a cancelled request.
+    private static func refusal(of task: URLSessionTask?, _ error: Error) -> LiveKitError? {
+        guard let task, TLSOptionsSessionDelegate.takeRefusal(of: task) else { return nil }
+        return LiveKitError(.network, message: "The host's TLS options refused the server",
+                            internalError: URLError(.serverCertificateUntrusted, userInfo: (error as NSError).userInfo))
     }
 
     static func requestValidation(from url: URL, token: String) async throws {

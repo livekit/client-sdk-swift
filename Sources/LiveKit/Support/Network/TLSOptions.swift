@@ -249,10 +249,23 @@ private let tlsOptionsByHost = StateSync<[String: TLSOptions]>([:])
 /// Answers the SDK's HTTP challenges with the ``TLSOptions`` registered for the challenge's host, or the system
 /// default. The answer is synchronous: nothing outlives the challenge.
 final class TLSOptionsSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(_: URLSession, task _: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+    /// The tasks whose server the options refused, which the session then fails as cancelled. Kept by the task, and
+    /// not by the host of its request: a redirect takes the task to another host, and the options can change before
+    /// the task fails.
+    private static let refused = StateSync<Set<ObjectIdentifier>>([])
+
+    /// Whether the options refused the server of `task`, which has failed: true once.
+    static func takeRefusal(of task: URLSessionTask) -> Bool {
+        refused.mutate { $0.remove(ObjectIdentifier(task)) != nil }
+    }
+
+    func urlSession(_: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void)
     {
         let answer = LiveKitSDK.tlsOptions(forHost: challenge.protectionSpace.host)?.answer(challenge)
+        if answer?.0 == .cancelAuthenticationChallenge {
+            Self.refused.mutate { _ = $0.insert(ObjectIdentifier(task)) }
+        }
         completionHandler(answer?.0 ?? .performDefaultHandling, answer?.1)
     }
 }
