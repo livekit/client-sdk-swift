@@ -98,6 +98,14 @@ public final class TLSOptions: NSObject, @unchecked Sendable { // Immutable; Sec
                   })
     }
 
+    /// ``evaluator`` for Objective-C, as a block that returns `NO` where the Swift closure throws.
+    @available(swift, obsoleted: 1.0)
+    @objc(evaluator)
+    public var objCEvaluator: (@Sendable (SecTrust, _ host: String) -> Bool)? {
+        guard let evaluator else { return nil }
+        return { trust, host in (try? evaluator(trust, host)) != nil }
+    }
+
     private struct RefusedByEvaluator: Error {}
 }
 

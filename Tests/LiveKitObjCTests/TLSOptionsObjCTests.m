@@ -48,12 +48,21 @@
                                                          evaluator:^BOOL(SecTrustRef trust, NSString *host) {
                                                            return [host isEqualToString:@"camera.example"];
                                                          }];
+    SecTrustRef trust = NULL;
+    SecPolicyRef policy = SecPolicyCreateBasicX509();
+    XCTAssertEqual(SecTrustCreateWithCertificates(anchor, policy, &trust), errSecSuccess);
+    CFRelease(policy);
     CFRelease(anchor);
     XCTAssertNotNil(pinned.trustRoots);
     XCTAssertNotNil(named.serverIdentity);
     XCTAssertNil(standard.clientIdentity);
     XCTAssertNil(named.clientIdentity);
     XCTAssertNotNil(evaluated.serverIdentity);
+    XCTAssertNil(standard.evaluator);
+    XCTAssertNotNil(evaluated.evaluator);
+    XCTAssertTrue(evaluated.evaluator(trust, @"camera.example"));
+    XCTAssertFalse(evaluated.evaluator(trust, @"other.example"));
+    CFRelease(trust);
     XCTAssertTrue([TLSClientIdentity instancesRespondToSelector:@selector(initWithIdentity:chain:)]);
 
     [LiveKitSDK setTLSOptions:pinned forHost:@"camera.example"];
