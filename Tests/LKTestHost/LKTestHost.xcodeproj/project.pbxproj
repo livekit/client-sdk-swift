@@ -15,6 +15,9 @@
 		AC99ED662E95320700DD50B6 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC99ED5F2E95320700DD50B6 /* LiveKit */; };
 		AC99ED672E95320700DD50B6 /* JWTKit in Frameworks */ = {isa = PBXBuildFile; productRef = AC99ED602E95320700DD50B6 /* JWTKit */; };
 		AC99EE682E9532C700DD50B6 /* Audio.xctestplan in Resources */ = {isa = PBXBuildFile; fileRef = AC99EE672E9532C700DD50B6 /* Audio.xctestplan */; };
+		A10000032F00000100000001 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000022F00000100000001 /* LiveKit */; };
+		A10000042F00000100000001 /* libLiveKitTestSupport.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000012F00000100000001 /* libLiveKitTestSupport.a */; };
+		A10000052F00000100000001 /* libLiveKitTestSupport.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000012F00000100000001 /* libLiveKitTestSupport.a */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -32,6 +35,20 @@
 			remoteGlobalIDString = 7B7356692D9CB603003BB6F4;
 			remoteInfo = LKTestHost;
 		};
+		A100000C2F00000100000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7B7356622D9CB603003BB6F4 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A100000B2F00000100000001;
+			remoteInfo = LiveKitTestSupport;
+		};
+		A100000E2F00000100000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7B7356622D9CB603003BB6F4 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A100000B2F00000100000001;
+			remoteInfo = LiveKitTestSupport;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -40,6 +57,7 @@
 		7BEF53112D9CD13100214147 /* Core.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = Core.xctestplan; sourceTree = "<group>"; };
 		AC99ED6C2E95320700DD50B6 /* LiveKitAudioTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LiveKitAudioTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AC99EE672E9532C700DD50B6 /* Audio.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = Audio.xctestplan; sourceTree = "<group>"; };
+		A10000012F00000100000001 /* libLiveKitTestSupport.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libLiveKitTestSupport.a; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -96,6 +114,7 @@
 				7BF642E72D9CC1FE0058A1F7 /* LiveKit in Frameworks */,
 				7B7356972D9CB629003BB6F4 /* LiveKit in Frameworks */,
 				7B73570F2D9CB6B9003BB6F4 /* JWTKit in Frameworks */,
+				A10000042F00000100000001 /* libLiveKitTestSupport.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -106,6 +125,15 @@
 				AC99ED652E95320700DD50B6 /* LiveKit in Frameworks */,
 				AC99ED662E95320700DD50B6 /* LiveKit in Frameworks */,
 				AC99ED672E95320700DD50B6 /* JWTKit in Frameworks */,
+				A10000052F00000100000001 /* libLiveKitTestSupport.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000072F00000100000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000032F00000100000001 /* LiveKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -131,6 +159,7 @@
 				7B73566A2D9CB603003BB6F4 /* LKTestHost.app */,
 				7B7356782D9CB604003BB6F4 /* LiveKitCoreTests.xctest */,
 				AC99ED6C2E95320700DD50B6 /* LiveKitAudioTests.xctest */,
+				A10000012F00000100000001 /* libLiveKitTestSupport.a */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -172,10 +201,10 @@
 			);
 			dependencies = (
 				7B73567A2D9CB604003BB6F4 /* PBXTargetDependency */,
+				A100000D2F00000100000001 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				AC99ED112E9530C700DD50B6 /* LiveKitCoreTests */,
-				AC99ED532E95311100DD50B6 /* LiveKitTestSupport */,
 			);
 			name = LiveKitCoreTests;
 			packageProductDependencies = (
@@ -199,10 +228,10 @@
 			);
 			dependencies = (
 				AC99ED5D2E95320700DD50B6 /* PBXTargetDependency */,
+				A100000F2F00000100000001 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				AC99ECDC2E9530C700DD50B6 /* LiveKitAudioTests */,
-				AC99ED532E95311100DD50B6 /* LiveKitTestSupport */,
 			);
 			name = LiveKitAudioTests;
 			packageProductDependencies = (
@@ -213,6 +242,28 @@
 			productName = LKTestHostTests;
 			productReference = AC99ED6C2E95320700DD50B6 /* LiveKitAudioTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		A100000B2F00000100000001 /* LiveKitTestSupport */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A100000A2F00000100000001 /* Build configuration list for PBXNativeTarget "LiveKitTestSupport" */;
+			buildPhases = (
+				A10000062F00000100000001 /* Sources */,
+				A10000072F00000100000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AC99ED532E95311100DD50B6 /* LiveKitTestSupport */,
+			);
+			name = LiveKitTestSupport;
+			packageProductDependencies = (
+				A10000022F00000100000001 /* LiveKit */,
+			);
+			productName = LiveKitTestSupport;
+			productReference = A10000012F00000100000001 /* libLiveKitTestSupport.a */;
+			productType = "com.apple.product-type.library.static";
 		};
 /* End PBXNativeTarget section */
 
@@ -252,6 +303,7 @@
 			projectRoot = "";
 			targets = (
 				7B7356692D9CB603003BB6F4 /* LKTestHost */,
+				A100000B2F00000100000001 /* LiveKitTestSupport */,
 				AC99ED5C2E95320700DD50B6 /* LiveKitAudioTests */,
 				7B7356772D9CB604003BB6F4 /* LiveKitCoreTests */,
 			);
@@ -306,6 +358,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000062F00000100000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -318,6 +377,16 @@
 			isa = PBXTargetDependency;
 			target = 7B7356692D9CB603003BB6F4 /* LKTestHost */;
 			targetProxy = AC99ED5E2E95320700DD50B6 /* PBXContainerItemProxy */;
+		};
+		A100000D2F00000100000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A100000B2F00000100000001 /* LiveKitTestSupport */;
+			targetProxy = A100000C2F00000100000001 /* PBXContainerItemProxy */;
+		};
+		A100000F2F00000100000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A100000B2F00000100000001 /* LiveKitTestSupport */;
+			targetProxy = A100000E2F00000100000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -622,6 +691,42 @@
 			};
 			name = Release;
 		};
+		A10000082F00000100000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 76TVFCUKK7;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.3;
+				MACOSX_DEPLOYMENT_TARGET = 15.3;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2,7";
+				XROS_DEPLOYMENT_TARGET = 2.4;
+			};
+			name = Debug;
+		};
+		A10000092F00000100000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 76TVFCUKK7;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.3;
+				MACOSX_DEPLOYMENT_TARGET = 15.3;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx xros xrsimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2,7";
+				XROS_DEPLOYMENT_TARGET = 2.4;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -657,6 +762,15 @@
 			buildConfigurations = (
 				AC99ED6A2E95320700DD50B6 /* Debug */,
 				AC99ED6B2E95320700DD50B6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A100000A2F00000100000001 /* Build configuration list for PBXNativeTarget "LiveKitTestSupport" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000082F00000100000001 /* Debug */,
+				A10000092F00000100000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -713,6 +827,10 @@
 			productName = JWTKit;
 		};
 		AC99ED622E95320700DD50B6 /* LiveKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LiveKit;
+		};
+		A10000022F00000100000001 /* LiveKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = LiveKit;
 		};
