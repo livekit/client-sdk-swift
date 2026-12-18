@@ -22,6 +22,71 @@ import Testing
 /// peer connection.
 @Suite(.tags(.media))
 struct TransportCloseTests {
+    @Test(arguments: [false, true])
+    func localDescriptionCompletingAfterCloseIsNotSignaled(closeBeforeCompletion: Bool) async throws {
+        let applied = AsyncCompleter<Void>(label: "Local description applied", defaultTimeout: 5)
+        let completion = StateSync<CheckedContinuation<Void, Never>?>(nil)
+        let offers = StateSync(0)
+        let transport = try await Transport(config: .liveKitDefault(),
+                                            target: .publisher,
+                                            primary: true,
+                                            singlePCMode: true,
+                                            delegate: StubTransportDelegate(),
+                                            setLocalDescription: { pc, sd in
+                                                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                                                    pc.setLocalDescription(sd) { @Sendable error in
+                                                        if let error {
+                                                            continuation.resume(throwing: error)
+                                                        } else {
+                                                            continuation.resume()
+                                                        }
+                                                    }
+                                                }
+                                                // Model a successful native callback delivered after close. This
+                                                // continuation deliberately ignores task cancellation, like the bridge.
+                                                await withCheckedContinuation { continuation in
+                                                    completion.mutate { $0 = continuation }
+                                                    applied.resume(returning: ())
+                                                }
+                                            })
+        await transport.set { _, _ in offers.mutate { $0 += 1 } }
+        try await RTC.run {
+            let config = LKRTCRtpTransceiverInit()
+            config.direction = .recvOnly
+            _ = try transport.addTransceiver(ofType: .audio, transceiverInit: config)
+        }
+
+        async let negotiation: Void = transport.createAndSendOffer()
+        do {
+            try await applied.wait()
+        } catch {
+            completion.mutate { continuation in
+                let pending = continuation
+                continuation = nil
+                return pending
+            }?.resume()
+            await transport.close()
+            throw error
+        }
+        if closeBeforeCompletion { await transport.close() }
+        completion.mutate { continuation in
+            let pending = continuation
+            continuation = nil
+            return pending
+        }?.resume()
+        try await negotiation
+        #expect(offers.copy() == (closeBeforeCompletion ? 0 : 1))
+        if !closeBeforeCompletion { await transport.close() }
+    }
+
+    @Test func negotiateAfterCloseDoesNotCreateAnOffer() async throws {
+        try await withLiveTransport(singlePCMode: true) { transport in
+            await transport.set { _, _ in Issue.record("Signaled an offer after close") }
+            await transport.close()
+            try await transport.createAndSendOffer()
+        }
+    }
+
     private final class StubTransportDelegate: TransportDelegate {
         func transport(_: Transport, didUpdateState _: LKRTCPeerConnectionState) {}
         func transport(_: Transport, didGenerateIceCandidate _: IceCandidate) {}
