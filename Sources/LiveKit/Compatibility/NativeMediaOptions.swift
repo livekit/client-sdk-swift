@@ -44,6 +44,9 @@ extension VideoPublishOptions {
         guard preferredBackupCodec == nil else {
             throw LiveKitError(.invalidParameter, message: "Core publishing does not expose a backup codec")
         }
+        guard fecProtection == .disabled else {
+            throw LiveKitError(.invalidParameter, message: "Core publishing does not expose FEC protection")
+        }
         var ffi = LiveKitFFI.TrackPublishOptions(source: screenShare ? .screenshare : .camera, simulcast: simulcast, stream: streamName ?? "")
         ffi.videoEncoding = try (screenShare ? screenShareEncoding : encoding)?.ffiEncoding()
         let layers = screenShare ? screenShareSimulcastLayers : simulcastLayers

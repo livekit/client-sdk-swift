@@ -50,6 +50,7 @@ public extension AVAudioPCMBuffer {
 
         // Won't be accessed concurrently, marking as nonisolated(unsafe) to avoid Atomics.
         nonisolated(unsafe) var isDone = false
+        nonisolated(unsafe) let source = self
         let inputBlock: AVAudioConverterInputBlock = { _, outStatus in
             if isDone {
                 outStatus.pointee = .noDataNow
@@ -57,7 +58,7 @@ public extension AVAudioPCMBuffer {
             }
             outStatus.pointee = .haveData
             isDone = true
-            return self
+            return source
         }
 
         var error: NSError?

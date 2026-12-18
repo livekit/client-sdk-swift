@@ -41,7 +41,7 @@ public final class SoundPlayer: Loggable {
     let engine = AVAudioEngine()
     let playerNodePool: AVAudioPlayerNodePool
     let notificationCenter: NotificationCenter
-    var engineConfigurationObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var engineConfigurationObserver: NSObjectProtocol?
 
     var sounds: [UUID: PreparedSound] = [:]
     var soundIdsByName: [String: UUID] = [:]

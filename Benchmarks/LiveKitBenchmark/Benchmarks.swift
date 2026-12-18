@@ -48,6 +48,7 @@ let benchmarks: @Sendable () -> Void = {
     connectionBenchmarks()
     sessionLifecycleBenchmarks()
     lateJoinerBenchmarks()
+    memoryBenchmarks()
     dataChannelBenchmarks()
     rpcBenchmarks()
 }

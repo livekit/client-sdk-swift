@@ -42,7 +42,6 @@ import LiveKitTestSupport
         AVLinearPCMIsBigEndianKey: false,
     ]
 
-    // swiftlint:disable:next function_body_length
     @Test func record() async throws {
         // Sample audio 1
         let audio1Url = try #require(URL(string: "https://github.com/audio-samples/audio-samples.github.io/raw/refs/heads/master/samples/mp3/music/sample-3.mp3"))
@@ -87,16 +86,7 @@ import LiveKitTestSupport
 
         recorder.stop()
 
-        do {
-            // Play the recorded file...
-            let player = try AVAudioPlayer(contentsOf: recordFilePath)
-            player.prepareToPlay()
-            print("Playing audio file, duration: \(player.duration) seconds...")
-            #expect(player.play(), "Failed to start audio playback")
-            while player.isPlaying {
-                try? await Task.sleep(nanoseconds: 1 * 100_000_000) // 10ms
-            }
-        }
+        try verifyRecording(at: recordFilePath, sampleRate: 16000)
 
         // Record session 2 (Re-use recorder)
 
@@ -118,16 +108,19 @@ import LiveKitTestSupport
 
         recorder.stop()
 
-        do {
-            // Play the recorded file...
-            let player = try AVAudioPlayer(contentsOf: recordFilePath)
-            player.prepareToPlay()
-            print("Playing audio file, duration: \(player.duration) seconds...")
-            #expect(player.play(), "Failed to start audio playback")
-            while player.isPlaying {
-                try? await Task.sleep(nanoseconds: 1 * 100_000_000) // 10ms
-            }
-        }
+        try verifyRecording(at: recordFilePath, sampleRate: 8000)
+    }
+
+    private func verifyRecording(at url: URL, sampleRate: Double) throws {
+        // Decode the output directly: AVAudioPlayer's completion/teardown can crash under ASan,
+        // and device playback is not needed to verify a recorded file.
+        let file = try AVAudioFile(forReading: url)
+        #expect(file.processingFormat.sampleRate == sampleRate)
+        #expect(file.processingFormat.channelCount == 1)
+        try #require(file.length > 0)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096))
+        try file.read(into: buffer)
+        #expect(buffer.frameLength > 0)
     }
 
     @Test func scheduleToRemovedSource() async throws {

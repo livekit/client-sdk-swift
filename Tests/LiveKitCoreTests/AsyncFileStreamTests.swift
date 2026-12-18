@@ -28,7 +28,7 @@ struct AsyncFileStreamTests {
         extraBytes: 100,
     )
 
-    @Test func nonExistentFile() throws {
+    @Test func nonExistentFile() {
         #expect(throws: AsyncFileStream<ReadMode>.Error.self) {
             _ = try AsyncFileStream(
                 readingFrom: URL(fileURLWithPath: "/non/existent/file"),

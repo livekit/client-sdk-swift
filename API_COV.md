@@ -2,7 +2,7 @@
 
 ## Local Room/media integration
 
-This SDK uses the host-transport package from the [Rust media branch](https://github.com/livekit/rust-sdks/tree/blaze/swift-to-rust-media) at [bed7b3b2](https://github.com/livekit/rust-sdks/commit/bed7b3b2e11e416eea4a9df53edbb53f148ddd92). It has the Room boundary of rust-sdks #1739 at `10793736`, and adds the capture and frame-delivery APIs that the Swift SDK uses. [Local build](#local-build) explains how to generate matching Swift bindings and an XCFramework.
+This SDK uses the host-transport package from the [Rust media branch](https://github.com/livekit/rust-sdks/tree/blaze/swift-to-rust-media) at [1e779004](https://github.com/livekit/rust-sdks/commit/1e779004054e68b2e20e2231175a874ad2fe5083). It has the Room boundary of rust-sdks #1739 at `7174e513`, and adds the capture and frame-delivery APIs that the Swift SDK uses. [Local build](#local-build) explains how to generate matching Swift bindings and an XCFramework.
 
 The SDK edits the value returned by `defaultRoomOptions()`. Local publishing
 returns the core participant/publication association. Remote controls, frame
@@ -52,6 +52,10 @@ the public declaration remains without equivalent native behavior; `blocked`
 means the required native/core access is absent. Throwing unsupported activation
 fails with LiveKitError; nonthrowing APIs cannot provide that failure contract.
 
+The FlexFEC API (`FECProtection`, `VideoPublishOptions.fecProtection`,
+`RemoteTrackPublication.set(fecProtection:)` and `LiveKitSDK.setFlexFECEnabled`) is
+`compile-only`. A value other than `FECProtection.disabled` throws `LiveKitError`.
+
 ## Local build
 
 TODO: When a `livekit-ffi-xcframework` release ships the room API, replace the local
@@ -66,7 +70,7 @@ To build for macOS arm64, start in a directory alongside your Swift SDK checkout
 ```sh
 git clone --single-branch --branch blaze/swift-to-rust-media https://github.com/livekit/rust-sdks.git rust-sdks-media
 cd rust-sdks-media
-git checkout --detach bed7b3b2e11e416eea4a9df53edbb53f148ddd92
+git checkout --detach 1e779004054e68b2e20e2231175a874ad2fe5083
 git submodule update --init --recursive
 cd livekit-ffi
 SPM_PLATFORMS=macos SPM_TARGET_FLAG='--target aarch64-apple-darwin' cargo make swift-room-host-package

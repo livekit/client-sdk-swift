@@ -33,6 +33,7 @@ public class LocalVideoTrack: Track, LocalTrackProtocol, @unchecked Sendable {
          reportStatistics: Bool)
     {
         self.capturer = capturer
+        capturer.set(repeatsLastFrameWhileIdle: source == .screenShareVideo)
         videoSourceBox = RTCBox(videoSource)
 
         super.init(name: name,

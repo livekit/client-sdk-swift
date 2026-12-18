@@ -213,7 +213,9 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
                                       roomOptions: roomOptions ?? RoomOptions()))
 
         super.init()
+        // Lazy initialization is not atomic: force these while `self` is still owned by this initializer.
         _ = localParticipant
+        _ = preConnectBuffer
 
         dataStreams.attach(room: self)
 

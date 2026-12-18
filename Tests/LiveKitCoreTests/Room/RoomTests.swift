@@ -90,7 +90,7 @@ import LiveKitTestSupport
     /// Once teardown has begun there is no session to send through, so the send has to fail rather
     /// than hang — `.disconnecting` included.
     @Test(arguments: [ConnectionState.disconnected, .disconnecting])
-    func sendDataPacketFailsWhileTearingDown(state: ConnectionState) async throws {
+    func sendDataPacketFailsWhileTearingDown(state: ConnectionState) async {
         let room = Room()
         room._state.mutate { $0.connectionState = state }
 

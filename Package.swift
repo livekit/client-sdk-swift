@@ -21,7 +21,7 @@ let package = Package(
     ],
     dependencies: [
         // LK-Prefixed Dynamic WebRTC XCFramework
-        .package(url: "https://github.com/livekit/webrtc-xcframework.git", exact: "150.7871.08"),
+        .package(url: "https://github.com/livekit/webrtc-xcframework.git", exact: "150.7871.10"),
         // TODO: Use a versioned livekit-ffi-xcframework release when one ships the room API.
         // Until then this is a local package. See "Local build" in API_COV.md.
         .package(

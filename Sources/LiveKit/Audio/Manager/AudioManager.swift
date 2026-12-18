@@ -82,6 +82,9 @@ public final class SessionRequirementHandle: @unchecked Sendable {
     /// Releases the associated audio session requirement.
     ///
     /// Releasing the same handle multiple times is a no-op.
+    ///
+    /// - Throws: ``LiveKitError`` if the audio session fails to reconfigure or deactivate
+    ///   afterwards. The requirement is released even then, so there is nothing to retry.
     public func release() throws {
         try releaseIfNeeded()
     }
@@ -194,12 +197,12 @@ public class AudioManager: Loggable {
 
     // MARK: - AudioProcessingModule
 
-    private lazy var capturePostProcessingDelegateAdapter = AudioCustomProcessingDelegateAdapter(
+    private let capturePostProcessingDelegateAdapter = AudioCustomProcessingDelegateAdapter(
         label: "capturePost",
         rtcDelegateSetter: { RTC.audioProcessingModule.capturePostProcessingDelegate = $0 },
     )
 
-    private lazy var renderPreProcessingDelegateAdapter = AudioCustomProcessingDelegateAdapter(
+    private let renderPreProcessingDelegateAdapter = AudioCustomProcessingDelegateAdapter(
         label: "renderPre",
         rtcDelegateSetter: { RTC.audioProcessingModule.renderPreProcessingDelegate = $0 },
     )
