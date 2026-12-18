@@ -69,10 +69,17 @@ class AVAudioPlayerNodePool: @unchecked Sendable, Loggable {
                 throw LiveKitError(.audioEngine, message: "No available player nodes")
             }
 
+            let node = items[index].node
+            guard let engine = node.engine,
+                  engine.isRunning,
+                  !engine.outputConnectionPoints(for: node, outputBus: 0).isEmpty
+            else {
+                throw LiveKitError(.audioEngine, message: "Player node is not connected to a running engine")
+            }
+
             items[index].state = .inUse
             items[index].generation &+= 1
 
-            let node = items[index].node
             let generation = items[index].generation
             node.volume = 1.0
             node.pan = 0.0
