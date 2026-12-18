@@ -126,12 +126,12 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
     let activeParticipantCompleters = CompleterMapActor<Void>(label: "Participant active", defaultTimeout: .defaultParticipantActiveTimeout)
 
     let nativeDriver = NativeRoomDriver()
-    let nativeRoom = StateSync<FfiRoom?>(nil)
+    let nativeRoom = StateSync<LiveKitFFI.Room?>(nil)
     let nativeEncryptionRequested = StateSync(false)
     let nativeE2EE = StateSync<E2EEManager?>(nil)
     let dataStreams = DataStreams()
 
-    func requireNativeRoom(forEncryptedPayload: Bool = false, forMedia: Bool = false) throws -> FfiRoom {
+    func requireNativeRoom(forEncryptedPayload: Bool = false, forMedia: Bool = false) throws -> LiveKitFFI.Room {
         let options = _state.roomOptions
         let configured = options.encryptionOptions != nil || options.e2eeOptions != nil
         let encryptedOperation = (forMedia && configured) || (forEncryptedPayload && options.encryptionOptions != nil)

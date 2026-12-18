@@ -69,9 +69,9 @@ public class RemoteAudioTrack: Track, RemoteTrackProtocol, AudioTrackProtocol, @
         mediaTrack?.park { ($0 as? LKRTCAudioTrack)?.remove(adapter) }
     }
 
-    private let nativeFrames = StateSync<(task: AnyTaskCancellable, stream: NativeAudioFrames)?>(nil)
+    private let nativeFrames = StateSync<(task: AnyTaskCancellable, stream: AudioFrames)?>(nil)
 
-    func receiveNativeAudio(_ frames: NativeAudioFrames) {
+    func receiveNativeAudio(_ frames: AudioFrames) {
         let adapter = _adapter
         nativeFrames.mutate {
             let task = Task {

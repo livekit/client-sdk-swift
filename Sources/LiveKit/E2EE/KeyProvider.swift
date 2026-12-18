@@ -154,7 +154,7 @@ public final class BaseKeyProvider: NSObject, Loggable, Sendable {
     // MARK: - State
 
     struct State {
-        var native: NativeKeyProvider?
+        var native: LiveKitFFI.KeyProvider?
         var keys: [String: [Int32: Data]] = [:]
         var currentKeyIndex: Int32 = 0
     }
@@ -222,10 +222,8 @@ public final class BaseKeyProvider: NSObject, Loggable, Sendable {
         }
         _state.mutate {
             $0.keys[options.sharedKey ? "" : participantId ?? "", default: [:]][targetIndex] = keyData
-            do {
-                try $0.native?.setKey(key: keyData, participantIdentity: options.sharedKey ? nil : participantId, index: targetIndex)
-            } catch {
-                log("Native key update failed: \(error)", .error)
+            if let native = $0.native, !native.set(key: keyData, identity: options.sharedKey ? nil : participantId, index: targetIndex) {
+                log("Native key update failed", .error)
             }
         }
 
@@ -246,7 +244,7 @@ public final class BaseKeyProvider: NSObject, Loggable, Sendable {
     public func ratchetKey(participantId: String? = nil, index: Int32? = nil) -> Data? {
         let targetIndex = index ?? getCurrentKeyIndex()
         if let native = _state.native {
-            return try? native.ratchetKey(participantIdentity: options.sharedKey ? nil : participantId, index: targetIndex)
+            return native.ratchet(identity: options.sharedKey ? nil : participantId, index: targetIndex)
         }
 
         if options.sharedKey {
@@ -268,7 +266,7 @@ public final class BaseKeyProvider: NSObject, Loggable, Sendable {
     public func exportKey(participantId: String? = nil, index: Int32? = nil) -> Data? {
         let targetIndex = index ?? getCurrentKeyIndex()
         if let native = _state.native {
-            return try? native.exportKey(participantIdentity: options.sharedKey ? nil : participantId, index: targetIndex)
+            return native.export(identity: options.sharedKey ? nil : participantId, index: targetIndex)
         }
 
         if options.sharedKey {
@@ -284,7 +282,7 @@ public final class BaseKeyProvider: NSObject, Loggable, Sendable {
     }
 
     public func setSifTrailer(trailer: Data) {
-        do { try _state.native?.setSifTrailer(trailer: trailer) } catch { log("Native SIF trailer update failed: \(error)", .error) }
+        _state.native?.setSifTrailer(trailer: trailer)
         rtcKeyProvider.setSifTrailer(trailer)
     }
 
@@ -308,28 +306,39 @@ public final class BaseKeyProvider: NSObject, Loggable, Sendable {
 
     // MARK: - Internal
 
-    func nativeProvider() throws -> NativeKeyProvider {
-        try _state.mutate { state in
+    func nativeProvider() throws -> LiveKitFFI.KeyProvider {
+        // The core has no AES-256 and no discard option. Fail instead of a silent downgrade.
+        guard options.keySize == .bits128, !options.discardFrameWhenCryptorNotReady else {
+            throw LiveKitError(.invalidParameter, message: "Native encryption supports only AES-128 and discardFrameWhenCryptorNotReady=false")
+        }
+        return try _state.mutate { state in
             if let native = state.native { return native }
             guard state.currentKeyIndex == 0 else {
                 throw LiveKitError(.invalidParameter, message: "Native media key-index switching is not exported")
             }
-            let native = try NativeKeyProvider(options: .init(sharedKey: options.sharedKey,
-                                                              ratchetSalt: options.ratchetSalt, ratchetWindowSize: options.ratchetWindowSize,
-                                                              failureTolerance: options.failureTolerance, keyRingSize: options.keyRingSize,
-                                                              keyDerivationAlgorithm: options.keyDerivationAlgorithm == .pbkdf2 ? .pbkdf2 : .hkdf,
-                                                              uncryptedMagicBytes: options.uncryptedMagicBytes,
-                                                              discardFrameWhenCryptorNotReady: options.discardFrameWhenCryptorNotReady,
-                                                              keySize: UInt16(options.keySize.rawValue)), sharedKey: state.keys[""]?[0])
+            let core = LiveKitFFI.KeyProviderOptions(ratchetWindowSize: options.ratchetWindowSize, ratchetSalt: options.ratchetSalt,
+                                                     failureTolerance: options.failureTolerance, keyRingSize: options.keyRingSize,
+                                                     keyDerivationAlgorithm: options.keyDerivationAlgorithm == .pbkdf2 ? .pbkdf2 : .hkdf)
+            // The core picks shared mode by constructor, so shared mode needs its first key now.
+            let native: LiveKitFFI.KeyProvider
+            if options.sharedKey {
+                guard let key = state.keys[""]?[0] else {
+                    throw LiveKitError(.invalidParameter, message: "Native shared-key mode requires a key at index 0")
+                }
+                native = .withSharedKey(options: core, sharedKey: key)
+            } else {
+                native = LiveKitFFI.KeyProvider(options: core)
+            }
+            native.setSifTrailer(trailer: options.uncryptedMagicBytes)
             for (identity, keys) in state.keys {
                 for (index, key) in keys {
-                    try native.setKey(key: key, participantIdentity: options.sharedKey ? nil : identity, index: index)
+                    native.set(key: key, identity: options.sharedKey ? nil : identity, index: index)
                 }
             }
             // Core setKey also changes the outgoing data index. Restore index zero after
             // populating the ring; native media cryptors currently support only that index.
             if let initial = state.keys.first(where: { $0.value[0] != nil }), let key = initial.value[0] {
-                try native.setKey(key: key, participantIdentity: options.sharedKey ? nil : initial.key, index: 0)
+                native.set(key: key, identity: options.sharedKey ? nil : initial.key, index: 0)
             }
             state.native = native
             return native
@@ -358,5 +367,24 @@ extension KeyDerivationAlgorithm {
         case .pbkdf2: LKRTCKeyDerivationAlgorithm(rawValue: 0)!
         case .hkdf: LKRTCKeyDerivationAlgorithm(rawValue: 1)!
         }
+    }
+}
+
+extension LiveKitFFI.KeyProvider {
+    /// The core splits each key call by mode. A nil identity means the shared key.
+    @discardableResult
+    func set(key: Data, identity: String?, index: Int32) -> Bool {
+        if let identity { return setKey(identity: identity, keyIndex: index, key: key) }
+        return setSharedKey(sharedKey: key, keyIndex: index)
+    }
+
+    func ratchet(identity: String?, index: Int32) -> Data? {
+        if let identity { return ratchetKey(identity: identity, keyIndex: index) }
+        return ratchetSharedKey(keyIndex: index)
+    }
+
+    func export(identity: String?, index: Int32) -> Data? {
+        if let identity { return getKey(identity: identity, keyIndex: index) }
+        return getSharedKey(keyIndex: index)
     }
 }

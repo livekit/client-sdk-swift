@@ -79,7 +79,7 @@ public class LocalAudioTrack: Track, LocalTrackProtocol, AudioTrackProtocol, @un
                         reportStatistics: reportStatistics, captureOptions: options ?? AudioCaptureOptions())
     }
 
-    let nativeAudio = StateSync<NativeLocalAudioTrack?>(nil)
+    let nativeAudio = StateSync<LiveKitFFI.LocalAudioTrack?>(nil)
 
     public func mute() async throws {
         try await super._mute()

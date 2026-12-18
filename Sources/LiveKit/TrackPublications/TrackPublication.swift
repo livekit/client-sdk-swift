@@ -79,7 +79,7 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
 
     typealias State = LiveKitFFI.PublicationValues
 
-    let nativeAssociation: FfiPublication?
+    let nativeAssociation: NativePublicationHandle?
     let _state: StateSync<State>
     let _localState: StateSync<LocalState>
 

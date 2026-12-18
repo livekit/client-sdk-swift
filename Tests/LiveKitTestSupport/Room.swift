@@ -16,7 +16,6 @@
 
 import Foundation
 @testable import LiveKit
-import LiveKitFFI
 
 public struct RoomTestingOptions {
     public let delegate: RoomDelegate?

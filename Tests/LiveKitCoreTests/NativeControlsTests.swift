@@ -120,7 +120,7 @@ extension NativeRoomTests {
 
         // The native command is video-only and rejects audio, so success shows audio never reaches it.
         let audio = await LocalAudioTrack.createTrack(reportStatistics: false)
-        let source = try await NativeLocalAudioTrack(name: audio.name, channels: 1)
+        let source = try await LiveKitFFI.LocalAudioTrack(name: audio.name, channels: 1)
         audio.nativeAudio.mutate { $0 = source }
         try await sender.localParticipant.publish(audioTrack: audio)
         try await eventually { receiver.remoteParticipants.values.first?.audioTracks.first?.track != nil }

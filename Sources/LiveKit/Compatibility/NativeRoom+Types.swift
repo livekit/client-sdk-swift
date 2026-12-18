@@ -144,7 +144,7 @@ extension NativeRoomDriver {
         return UInt64(interval * 1000)
     }
 
-    static func options(_ connect: ConnectOptions, _ room: RoomOptions) throws -> FfiRoomOptions {
+    static func options(_ connect: ConnectOptions, _ room: RoomOptions) throws -> LiveKitFFI.RoomOptions {
         let defaults = ConnectOptions()
         #warning("TODO: Export nondefault connection options from the native session before accepting them here")
         guard connect.reconnectAttempts == defaults.reconnectAttempts,
@@ -159,14 +159,16 @@ extension NativeRoomDriver {
             throw LiveKitError(.invalidParameter, message: "A nondefault connection/media/encryption option is not exported by the native session")
         }
         let payload = room.dataStreamOptions.maxPayloadByteLength
-        let encryption: NativeEncryptionOptions?
+        var keyProvider: LiveKitFFI.KeyProvider?
+        var legacyMediaOnly = false
         if let options = room.encryptionOptions {
             guard options.encryptionType == .gcm else { throw LiveKitError(.invalidParameter, message: "Only native AES-GCM is supported") }
-            encryption = try .init(keyProvider: options.keyProvider.nativeProvider())
+            keyProvider = try options.keyProvider.nativeProvider()
         } else if let options = room.e2eeOptions {
             guard options.encryptionType == .gcm else { throw LiveKitError(.invalidParameter, message: "Only native AES-GCM is supported") }
-            encryption = try .init(keyProvider: options.keyProvider.nativeProvider(), legacyMediaOnly: true)
-        } else { encryption = nil }
+            keyProvider = try options.keyProvider.nativeProvider()
+            legacyMediaOnly = true
+        }
         _ = try milliseconds(connect.socketConnectTimeoutInterval)
         var options = defaultRoomOptions()
         options.autoSubscribe = connect.autoSubscribe
@@ -177,7 +179,8 @@ extension NativeRoomDriver {
         options.sdk = "swift"
         options.sdkVersion = LiveKitSDK.version
         options.maxStreamPayloadBytes = payload.map(UInt64.init)
-        options.encryption = encryption
+        options.keyProvider = keyProvider
+        options.legacyMediaOnly = legacyMediaOnly
         options.iceServers = connect.iceServers.map { .init(urls: $0.urls, username: $0.username ?? "", password: $0.credential ?? "") }
         options.iceTransportPolicy = connect.iceTransportPolicy == .relay ? .relay : connect.iceTransportPolicy == .noHost ? .noHost : .all
         options.continualGatheringPolicy = .gatherContinually

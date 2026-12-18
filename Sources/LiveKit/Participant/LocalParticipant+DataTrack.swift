@@ -69,7 +69,7 @@ public extension LocalParticipant {
         }
         do {
             try await room.requireNativeRoom().defineSchema(id: id.ffi, definition: definition)
-        } catch let error as LiveKitFFI.FfiRoomError {
+        } catch let error as LiveKitFFI.RoomError {
             throw LiveKitError(.invalidState, message: error.localizedDescription)
         }
     }
@@ -88,7 +88,7 @@ public extension LocalParticipant {
         }
         do {
             return try await room.requireNativeRoom().getSchema(id: id.ffi, participant: participant.stringValue)
-        } catch let error as LiveKitFFI.FfiRoomError {
+        } catch let error as LiveKitFFI.RoomError {
             throw LiveKitError(.invalidState, message: error.localizedDescription)
         }
     }

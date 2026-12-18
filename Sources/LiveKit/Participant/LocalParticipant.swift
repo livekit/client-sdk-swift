@@ -155,8 +155,8 @@ public class LocalParticipant: Participant, @unchecked Sendable {
         }
         let session = try room.requireNativeRoom(forEncryptedPayload: true)
         do {
-            try await session.publishData(payload: data, options: .init(reliable: options.reliable, topic: options.topic ?? "",
-                                                                        destinationIdentities: options.destinationIdentities.map(\.stringValue)))
+            try await session.publishData(packet: DataPacket(payload: data, topic: options.topic ?? "", reliable: options.reliable,
+                                                             destinationIdentities: options.destinationIdentities.map(\.stringValue)))
         } catch { throw LiveKitError.mappingNative(error) }
     }
 

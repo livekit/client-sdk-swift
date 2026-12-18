@@ -82,7 +82,7 @@ extension NativeRoomTests {
                 Issue.record("Expected server permission rejection")
             } catch let error as LiveKitError {
                 #expect(error.type == .insufficientPermissions)
-                guard case .RequestFailure(code: .notAllowed, reason: _) = error.internalError as? FfiRoomError else {
+                guard case .RequestFailure(code: .notAllowed, reason: _) = error.internalError as? RoomError else {
                     Issue.record("Original typed request error missing")
                     await room.disconnect()
                     return

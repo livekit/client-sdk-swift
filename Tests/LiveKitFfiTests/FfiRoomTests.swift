@@ -25,36 +25,33 @@ struct FfiRoomTests {
     @Test(arguments: 0 ..< 3) func generatedRoomLifecycle(round: Int) async throws {
         LiveKitTransport.initialize()
         let name = "direct-\(round)-\(UUID())"
-        weak var releasedParticipant: FfiParticipant?
-        weak var releasedPublication: FfiTrackPublication?
-        weak var releasedTrack: FfiTrack?
+        weak var releasedParticipant: LiveKitFFI.Participant?
+        weak var releasedPublication: LiveKitFFI.TrackPublication?
+        weak var releasedTrack: LiveKitFFI.Track?
         do {
-            let source = try await NativeLocalAudioTrack(name: "startup", channels: 1)
+            let source = try await LiveKitFFI.LocalAudioTrack(name: "startup", channels: 1)
             let track = try source.info()
             releasedTrack = track
             let connection = try await connect(name: name, tracks: [startupTrack(track: track)])
             let room = connection.room
             let events = connection.events
-            let initial = connection.state
             do {
-                #expect(initial.room.name == name)
-                #expect(initial.localParticipant.identity() == "direct")
-                let participant = initial.localParticipant
-                let relationship = try #require(initial.publications.first)
-                let publication = relationship.publication
+                #expect(room.info().name == name)
+                let participant = room.local()
+                #expect(participant.identity() == "direct")
+                let publication = try #require(connection.publications["direct"]?.first)
                 releasedParticipant = participant
                 releasedPublication = publication
                 checkCoreObjects(participant: participant, publication: publication, track: track)
-                #expect(relationship.participant.identity() == "direct")
                 try await room.setMetadata(metadata: "direct metadata")
                 await expectMetadata(events: events)
                 #expect(participant.info().metadata == "direct metadata", "A retained core handle observes the update")
-                try await relationship.publication.setMuted(muted: true)
+                try await publication.setMuted(muted: true)
                 #expect(publication.isMuted())
                 room.shutdown()
                 await room.closed()
                 #expect(participant.info().metadata == "direct metadata")
-                await #expect(throws: FfiRoomError.Closed) { try await room.setName(name: "closed") }
+                await #expect(throws: RoomError.Closed) { try await room.setName(name: "closed") }
                 #expect(room.info().state == .disconnected)
                 while await events.next() != nil {}
             } catch {
@@ -71,13 +68,13 @@ struct FfiRoomTests {
 
     @Test func generatedTypedObservationOwnsValuesAndCancellation() async throws {
         LiveKitTransport.initialize()
-        let source = try await NativeLocalAudioTrack(name: "observed", channels: 1)
+        let source = try await LiveKitFFI.LocalAudioTrack(name: "observed", channels: 1)
         let track = try source.info()
         let connection = try await connect(name: "observe-\(UUID())", tracks: [startupTrack(track: track)])
         let room = connection.room
         let events = connection.events
-        let participant = connection.state.localParticipant
-        let publication = try #require(connection.state.publications.first?.publication)
+        let participant = room.local()
+        let publication = try #require(connection.publications[participant.identity()]?.first)
         let observer = participant.observe()
         let sibling = participant.observe()
         let trackChanges = track.observe()
@@ -120,11 +117,9 @@ struct FfiRoomTests {
         let receiving = try await connect(name: name)
         let receiver = receiving.room
         let events = receiving.events
-        let audio = try await NativeLocalAudioTrack(name: "remote observation", channels: 1)
+        let audio = try await LiveKitFFI.LocalAudioTrack(name: "remote observation", channels: 1)
         let sender = try await connect(name: name, identity: "sender", tracks: [startupTrack(track: audio.info())]).room
-        let entry = try await subscribedPublication(events)
-        let participant = entry.participant
-        let publication = entry.publication
+        let (participant, publication) = try await subscribedPublication(events)
         let track = try #require(publication.currentTrack())
         #expect(!publication.isEnded())
         if closeReceiver {
@@ -155,7 +150,7 @@ struct FfiRoomTests {
         LiveKitTransport.initialize()
         let name = "dropped-\(UUID())"
         let watching = try await connect(name: name)
-        var dropped: FfiRoomConnection? = try await connect(name: name, identity: "dropped")
+        var dropped: RoomConnection? = try await connect(name: name, identity: "dropped")
         // The server announces a join in batches, and the core ignores the leave of an unknown participant.
         while let event = await watching.events.next() {
             if case let .participantConnected(participant) = event, participant.identity() == "dropped" { break }
@@ -171,19 +166,19 @@ struct FfiRoomTests {
         await watching.room.closed()
     }
 
-    private func connect(name: String, identity: String = "direct", tracks: [NativeStartupTrack] = []) async throws -> FfiRoomConnection {
+    private func connect(name: String, identity: String = "direct", tracks: [StartupTrack] = []) async throws -> RoomConnection {
         let url = ProcessInfo.processInfo.environment["LIVEKIT_TESTING_URL"] ?? "ws://127.0.0.1:19980"
-        return try await connectRoom(url: url, token: roomToken(name: name, identity: identity), options: defaultRoomOptions(), tracks: tracks, cancel: FfiCancellation())
+        return try await connectRoom(url: url, token: roomToken(name: name, identity: identity), options: defaultRoomOptions(), tracks: tracks, cancel: Cancellation())
     }
 
-    private func subscribedPublication(_ events: FfiRoomEvents) async throws -> FfiPublication {
+    private func subscribedPublication(_ events: RoomEvents) async throws -> (LiveKitFFI.Participant, LiveKitFFI.TrackPublication) {
         while let event = await events.next() {
-            if case let .trackSubscribed(publication, _) = event { return publication }
+            if case let .trackSubscribed(participant, publication, _) = event { return (participant, publication) }
         }
-        throw FfiRoomError.Closed
+        throw RoomError.Closed
     }
 
-    private func expectMetadata(events: FfiRoomEvents) async {
+    private func expectMetadata(events: RoomEvents) async {
         var received = false
         while let event = await events.next() {
             if case let .participantMetadataChanged(participant, _, metadata) = event {
@@ -196,7 +191,7 @@ struct FfiRoomTests {
         #expect(received)
     }
 
-    private func checkCoreObjects(participant: FfiParticipant, publication: FfiTrackPublication, track: FfiTrack) {
+    private func checkCoreObjects(participant: LiveKitFFI.Participant, publication: LiveKitFFI.TrackPublication, track: LiveKitFFI.Track) {
         #expect(participant.isLocal())
         #expect(publication.values().name == "startup")
         #expect(publication.values().publishOptions?.source == .microphone)
@@ -206,10 +201,10 @@ struct FfiRoomTests {
         #expect(track.values().streamState == .active)
     }
 
-    private func startupTrack(track: FfiTrack) -> NativeStartupTrack {
+    private func startupTrack(track: LiveKitFFI.Track) -> StartupTrack {
         var publish = defaultTrackPublishOptions()
         publish.source = .microphone
-        return NativeStartupTrack(track: track, options: publish)
+        return StartupTrack(track: track, options: publish)
     }
 
     private func roomToken(name: String, identity: String = "direct") throws -> String {
@@ -225,9 +220,9 @@ struct FfiRoomTests {
     @Test func cancellationBeforeConnect() async throws {
         let url = ProcessInfo.processInfo.environment["LIVEKIT_TESTING_URL"] ?? "ws://127.0.0.1:19980"
         let token = try roomToken(name: "cancelled")
-        let cancel = FfiCancellation()
+        let cancel = Cancellation()
         await Task.detached { cancel.cancel() }.value
-        await #expect(throws: FfiRoomError.Cancelled) {
+        await #expect(throws: RoomError.Cancelled) {
             _ = try await connectRoom(url: url, token: token, options: defaultRoomOptions(), tracks: [], cancel: cancel)
         }
     }
@@ -261,19 +256,19 @@ struct FfiRoomTests {
         publish.simulcastLayers = [.init(encoding: .init(maxBitrate: 100_000, maxFramerate: 15), width: 320, height: 180)]
         publish.videoCodec = .vp9
         publish.scalabilityMode = "L3T3_KEY"
-        publish.frameMetadataFeatures = .init(userTimestamp: true, frameId: true, userData: true)
+        publish.frameMetadataFeatures = [.ptfUserTimestamp, .ptfFrameId, .ptfUserData]
         #expect(publish.simulcastLayers?.first?.encoding.maxFramerate == 15)
-        #expect(publish.frameMetadataFeatures.userData)
+        #expect(publish.frameMetadataFeatures.contains(.ptfUserData))
         // A media handle needs no room.
-        let source = try await NativeLocalVideoTrack(name: "options", width: 640, height: 360, screencast: false)
+        let source = try await LiveKitFFI.LocalVideoTrack(name: "options", width: 640, height: 360, screencast: false)
         let track = try source.info()
-        let startup = NativeStartupTrack(track: track, options: publish)
+        let startup = StartupTrack(track: track, options: publish)
         #expect(startup.options == publish)
         #expect(configured.maxStreamPayloadBytes == 1 << 33)
         #expect(track.values().name == "options")
         try await source.setMuted(muted: true)
         #expect(track.values().muted)
         await source.release()
-        #expect(throws: FfiRoomError.self) { try source.info() }
+        #expect(throws: RoomError.self) { try source.info() }
     }
 }

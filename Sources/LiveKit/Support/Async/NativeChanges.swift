@@ -18,7 +18,7 @@ internal import LiveKitFFI
 
 /// The latest values of one native object: a wait for a change, and then a read.
 ///
-/// - Each iterator owns one `FfiChanges`, so iterators are independent.
+/// - Each iterator owns one `Changes`, so iterators are independent.
 /// - Nothing is buffered and no task runs between waits. Changes between two pulls are one
 ///   element, so a reader can skip intermediate values. Ordered delegates use the event cursor.
 /// - The first element comes at once. The end of the object is one last element, and then
@@ -27,7 +27,7 @@ struct NativeChanges<Value: Sendable>: AsyncSequence, Sendable {
     typealias Element = Value
 
     /// A new reader of the object.
-    let observe: @Sendable () -> FfiChanges
+    let observe: @Sendable () -> Changes
     /// The current values of the object.
     let read: @Sendable () -> Value
 
@@ -36,11 +36,11 @@ struct NativeChanges<Value: Sendable>: AsyncSequence, Sendable {
     struct Iterator: AsyncIteratorProtocol, Sendable {
         /// Task cancellation cancels it through ``cancellingNative(_:_:)``, and it stays
         /// cancelled: later pulls return `nil`.
-        private let changes: FfiChanges
+        private let changes: Changes
         private let read: @Sendable () -> Value
         private var finished = false
 
-        fileprivate init(changes: FfiChanges, read: @escaping @Sendable () -> Value) {
+        fileprivate init(changes: Changes, read: @escaping @Sendable () -> Value) {
             self.changes = changes
             self.read = read
         }
@@ -57,6 +57,6 @@ struct NativeChanges<Value: Sendable>: AsyncSequence, Sendable {
     }
 }
 
-extension FfiRoom {
+extension LiveKitFFI.Room {
     var states: NativeChanges<NativeRoomInfo> { .init(observe: observe, read: info) }
 }

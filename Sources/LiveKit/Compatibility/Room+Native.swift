@@ -133,7 +133,7 @@ extension Room {
         }
     }
 
-    func applyNativeSubscription(_ handle: FfiPublication, track expected: FfiTrack?, removing: FfiTrack? = nil, session: FfiRoom) async {
+    func applyNativeSubscription(_ handle: NativePublicationHandle, track expected: LiveKitFFI.Track?, removing: LiveKitFFI.Track? = nil, session: LiveKitFFI.Room) async {
         guard nativeRoom.copy() === session,
               let participant = remoteParticipants[Participant.Identity(from: handle.participant.identity())],
               let publication = participant.trackPublications[Track.Sid(from: handle.publication.sid())] as? RemoteTrackPublication,
@@ -171,7 +171,7 @@ extension Room {
         }
     }
 
-    private func attachNativeFrames(to expected: FfiTrack, publication: RemoteTrackPublication, handle: FfiPublication,
+    private func attachNativeFrames(to expected: LiveKitFFI.Track, publication: RemoteTrackPublication, handle: NativePublicationHandle,
                                     report: Bool) async throws -> Track?
     {
         switch expected.values().kind {

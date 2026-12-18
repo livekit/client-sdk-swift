@@ -16,9 +16,15 @@
 
 internal import LiveKitFFI
 
+/// A core publication with its participant. The core publication does not name its participant.
+struct NativePublicationHandle {
+    let participant: LiveKitFFI.Participant
+    let publication: LiveKitFFI.TrackPublication
+}
+
 // Value projections belong to the removable v2 compatibility layer.
 struct NativeTrackPublication: Equatable, Sendable {
-    var association: FfiPublication?
+    var association: NativePublicationHandle?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.values == rhs.values && lhs.participantIdentity == rhs.participantIdentity
@@ -41,7 +47,7 @@ struct NativeTrackPublication: Equatable, Sendable {
 }
 
 extension NativeTrackPublication {
-    init(_ entry: FfiPublication) {
+    init(_ entry: NativePublicationHandle) {
         let ffi = entry.publication
         let values = ffi.values()
         association = entry
@@ -63,17 +69,22 @@ struct NativeRoomState: Equatable, Sendable {
 }
 
 extension NativeRoomState {
-    init(_ ffi: FfiRoomState) {
+    init(_ ffi: RoomConnection) {
+        let local = ffi.room.local()
         connection = .connected
-        room = ffi.room
-        localParticipant = ffi.localParticipant.info()
+        room = ffi.room.info()
+        localParticipant = local.info()
         remoteParticipants = ffi.remoteParticipants.map { $0.info() }
-        publications = ffi.publications.map(NativeTrackPublication.init)
+        publications = ([local] + ffi.remoteParticipants).flatMap { participant in
+            (ffi.publications[participant.identity()] ?? []).map {
+                NativeTrackPublication(NativePublicationHandle(participant: participant, publication: $0))
+            }
+        }
     }
 }
 
 extension NativeRoomState {
-    mutating func updatePublication(_ entry: FfiPublication, replacing previous: String? = nil) {
+    mutating func updatePublication(_ entry: NativePublicationHandle, replacing previous: String? = nil) {
         let publication = NativeTrackPublication(entry)
         publications.removeAll { $0.sid == publication.sid || $0.sid == previous }
         publications.append(publication)
@@ -89,7 +100,7 @@ extension NativeRoomState {
 }
 
 extension NativeRoomState {
-    mutating func applyParticipantEvent(_ event: NativeRoomEvent) {
+    mutating func applyParticipantEvent(_ event: RoomEvent) {
         switch event {
         case let .participantConnected(participant):
             updateParticipant(participant.info(), isLocal: participant.isLocal(), allowInsert: true)

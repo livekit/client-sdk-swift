@@ -50,7 +50,7 @@ public class LocalVideoTrack: Track, LocalTrackProtocol, @unchecked Sendable {
         try await super._unmute()
     }
 
-    let nativeVideo = StateSync<NativeLocalVideoTrack?>(nil)
+    let nativeVideo = StateSync<LiveKitFFI.LocalVideoTrack?>(nil)
     let nativeCapture = StateSync<NativeVideoCapture?>(nil)
 
     // MARK: - Internal

@@ -82,10 +82,10 @@ extension NativeRoomTests {
         }
     }
 
-    private func publishAudio(_ sender: Room, microphone: Bool) async throws -> (LocalTrackPublication, NativeLocalAudioTrack?) {
+    private func publishAudio(_ sender: Room, microphone: Bool) async throws -> (LocalTrackPublication, LiveKitFFI.LocalAudioTrack?) {
         if microphone { return try (#require(try await sender.localParticipant.setMicrophone(enabled: true)), nil) }
         let track = await LocalAudioTrack.createTrack(reportStatistics: true)
-        let source = try await NativeLocalAudioTrack(name: track.name, channels: 1)
+        let source = try await LiveKitFFI.LocalAudioTrack(name: track.name, channels: 1)
         track.nativeAudio.mutate { $0 = source }
         let publication = try await sender.localParticipant.publish(audioTrack: track)
         #expect(publication.track === track)
@@ -94,7 +94,7 @@ extension NativeRoomTests {
 
     @Test func invalidDecodedFrameDoesNotStopDelivery() {
         let track = RemoteVideoTrack(name: "decode", source: .camera, track: nil, reportStatistics: false)
-        let valid = NativeVideoFrame(format: .bgra, data: Data(repeating: 128, count: 16), width: 2, height: 2, stride: 8, timestampUs: 1, rotation: 0)
+        let valid = LiveKitFFI.VideoFrame(format: .bgra, data: Data(repeating: 128, count: 16), width: 2, height: 2, stride: 8, timestampUs: 1, rotation: 0)
         var malformed = valid
         malformed.data = Data([0])
         track.receiveNativeFrame(malformed)
@@ -110,10 +110,10 @@ extension NativeRoomTests {
         do {
             try await sender.connect(url: url, token: token("sender", room: name))
             _ = try await publishAudio(sender, microphone: false)
-            let connection = try await connectRoom(url: url, token: token("receiver", room: name), options: defaultRoomOptions(), tracks: [], cancel: FfiCancellation())
+            let connection = try await connectRoom(url: url, token: token("receiver", room: name), options: defaultRoomOptions(), tracks: [], cancel: Cancellation())
             let core = connection.room
             projection.nativeRoom.mutate { $0 = core }
-            let initial = NativeRoomState(connection.state)
+            let initial = NativeRoomState(connection)
             await projection.applyNativeSnapshot(initial)
             let publication = try #require(projection.remoteParticipants.values.first?.audioTracks.first as? RemoteTrackPublication)
             let handle = try #require(publication.nativeAssociation)
@@ -195,7 +195,7 @@ extension NativeRoomTests {
             try await session.unpublish(publication: retired.publication)
             var options = defaultTrackPublishOptions()
             options.source = .microphone
-            let current = try await source.publish(room: session, options: options)
+            let current = try await NativePublicationHandle(participant: session.local(), publication: source.publish(room: session, options: options))
             let other = try await connectNative("other").room
             await room.localParticipant.replaceNativePublication(previous: old.sid.stringValue, association: current, session: other)
             other.shutdown()

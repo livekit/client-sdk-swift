@@ -91,15 +91,15 @@ public class Track: NSObject, @unchecked Sendable, Loggable {
     let delegates = MulticastDelegate<TrackDelegate>(label: "TrackDelegate")
 
     let mediaTrack: RTCMediaTrack?
-    let nativeSubscriptionTrack = StateSync<FfiTrack?>(nil)
-    let nativePublication = StateSync<FfiPublication?>(nil)
+    let nativeSubscriptionTrack = StateSync<LiveKitFFI.Track?>(nil)
+    let nativePublication = StateSync<NativePublicationHandle?>(nil)
 
     struct State {
         let name: String
         let kind: Kind
         let source: Source
 
-        weak var nativeRoom: FfiRoom?
+        weak var nativeRoom: LiveKitFFI.Room?
         var sid: Sid?
         var dimensions: Dimensions?
         var videoFrame: VideoFrame?
@@ -328,7 +328,7 @@ extension Track {
     // workaround for error:
     // @objc can only be used with members of classes, @objc protocols, and concrete extensions of classes
     //
-    func _mute(publication: FfiPublication? = nil) async throws {
+    func _mute(publication: NativePublicationHandle? = nil) async throws {
         // LocalTrack only, already muted
         guard self is LocalTrack, !isMuted else { return }
         if let native = publication ?? nativePublication.copy() {
@@ -345,7 +345,7 @@ extension Track {
         set(muted: true, shouldSendSignal: true)
     }
 
-    func _unmute(publication: FfiPublication? = nil) async throws {
+    func _unmute(publication: NativePublicationHandle? = nil) async throws {
         // LocalTrack only, already un-muted
         guard self is LocalTrack, isMuted else { return }
         if let native = publication ?? nativePublication.copy() {

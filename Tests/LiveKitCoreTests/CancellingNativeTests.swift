@@ -65,8 +65,8 @@ struct CancellingNativeTests {
         let closes = StateSync(0)
         let cancel: @Sendable () -> Void = { closes.mutate { $0 += 1 } }
         #expect(try await cancellingNative(cancel) { 1 } == 1)
-        await #expect(throws: FfiRoomError.Closed) {
-            try await cancellingNative(cancel) { throw FfiRoomError.Closed }
+        await #expect(throws: RoomError.Closed) {
+            try await cancellingNative(cancel) { throw RoomError.Closed }
         }
         #expect(closes.copy() == 0)
     }
@@ -90,7 +90,7 @@ extension NativeRoomTests {
         await connection.room.closed()
     }
 
-    func connectNative(_ identity: String) async throws -> FfiRoomConnection {
-        try await connectRoom(url: url, token: token(identity, room: "native-\(UUID())"), options: defaultRoomOptions(), tracks: [], cancel: FfiCancellation())
+    func connectNative(_ identity: String) async throws -> RoomConnection {
+        try await connectRoom(url: url, token: token(identity, room: "native-\(UUID())"), options: defaultRoomOptions(), tracks: [], cancel: Cancellation())
     }
 }

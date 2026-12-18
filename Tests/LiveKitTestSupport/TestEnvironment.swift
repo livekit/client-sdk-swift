@@ -85,7 +85,7 @@ public enum TestEnvironment {
                                           identity: String,
                                           canPublish: Bool = false,
                                           canPublishData: Bool = false,
-                                          canPublishSources: Set<Track.Source> = [],
+                                          canPublishSources: Set<LiveKit.Track.Source> = [],
                                           canSubscribe: Bool = true) throws -> String
     {
         let apiKey = readEnvironmentString(for: "LIVEKIT_TESTING_API_KEY", defaultValue: "devkey")
@@ -119,7 +119,7 @@ public enum TestEnvironment {
 
     /// Single-room convenience. Connects one Room, executes the block, then disconnects.
     public static func withRoom(_ options: RoomTestingOptions = RoomTestingOptions(),
-                                _ block: @escaping (Room) async throws -> Void) async throws
+                                _ block: @escaping (LiveKit.Room) async throws -> Void) async throws
     {
         try await withRooms([options]) { rooms in
             try await block(rooms[0])
@@ -129,7 +129,7 @@ public enum TestEnvironment {
     // Set up variable number of Rooms, connect them, wait for participants to discover each other,
     // execute the block, then disconnect. Framework-agnostic (no XCTest/Testing dependency).
     public static func withRooms(_ options: [RoomTestingOptions] = [],
-                                 _ block: @escaping ([Room]) async throws -> Void) async throws
+                                 _ block: @escaping ([LiveKit.Room]) async throws -> Void) async throws
     {
         // Rooms without an explicit name share this one, so they meet in the same room.
         let sharedRoomName = UUID().uuidString
@@ -210,7 +210,7 @@ public enum TestEnvironment {
     }
 
     struct RoomFixture {
-        let room: Room
+        let room: LiveKit.Room
         let identity: String
         let url: String
         let token: String
@@ -258,7 +258,7 @@ public enum TestEnvironment {
     }
 
     /// Gracefully unpublish all tracks then disconnect, best-effort.
-    private static func teardown(_ rooms: [Room]) async {
+    private static func teardown(_ rooms: [LiveKit.Room]) async {
         await withTaskGroup(of: Void.self) { group in
             for room in rooms {
                 group.addTask {

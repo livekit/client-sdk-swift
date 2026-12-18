@@ -23,7 +23,7 @@ final class NativeVideoCapture: NSObject, VideoRenderer, Sendable {
     private let continuation: AsyncStream<VideoFrame>.Continuation
     private let task: AnyTaskCancellable
 
-    init(source: NativeLocalVideoTrack) {
+    init(source: LiveKitFFI.LocalVideoTrack) {
         let (frames, continuation) = AsyncStream.makeStream(of: VideoFrame.self, bufferingPolicy: .bufferingNewest(1))
         self.continuation = continuation
         task = Task {
@@ -41,7 +41,7 @@ final class NativeVideoCapture: NSObject, VideoRenderer, Sendable {
     deinit { continuation.finish() }
     func render(frame: VideoFrame) { continuation.yield(frame) }
 
-    private static func copy(_ frame: VideoFrame) throws -> NativeVideoFrame {
+    private static func copy(_ frame: VideoFrame) throws -> LiveKitFFI.VideoFrame {
         guard let buffer = (frame.buffer as? CVPixelVideoBuffer)?.pixelBuffer else {
             throw LiveKitError(.invalidParameter, message: "Native capture needs an NV12 or BGRA pixel buffer")
         }
@@ -51,7 +51,7 @@ final class NativeVideoCapture: NSObject, VideoRenderer, Sendable {
         var data = Data()
         let stride: Int
         let chromaStride: UInt32?
-        let nativeFormat: NativeVideoPixelFormat
+        let nativeFormat: VideoPixelFormat
         if format == kCVPixelFormatType_32BGRA, let base = CVPixelBufferGetBaseAddress(buffer) {
             stride = CVPixelBufferGetBytesPerRow(buffer)
             chromaStride = nil

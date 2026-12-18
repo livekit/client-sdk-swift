@@ -2,7 +2,7 @@
 
 ## Local Room/media integration
 
-This SDK uses the host-transport package from the [Rust media branch](https://github.com/livekit/rust-sdks/tree/blaze/swift-to-rust-media) at [f364a903](https://github.com/livekit/rust-sdks/commit/f364a903695d0fb44f086f77ae2043571b055aab). It extends the Room boundary at `955b6818` with the capture and frame-delivery APIs used by the Swift SDK. [Local build](#local-build) explains how to generate matching Swift bindings and an XCFramework.
+This SDK uses the host-transport package from the [Rust media branch](https://github.com/livekit/rust-sdks/tree/blaze/swift-to-rust-media) at [bed7b3b2](https://github.com/livekit/rust-sdks/commit/bed7b3b2e11e416eea4a9df53edbb53f148ddd92). It has the Room boundary of rust-sdks #1739 at `10793736`, and adds the capture and frame-delivery APIs that the Swift SDK uses. [Local build](#local-build) explains how to generate matching Swift bindings and an XCFramework.
 
 The SDK edits the value returned by `defaultRoomOptions()`. Local publishing
 returns the core participant/publication association. Remote controls, frame
@@ -66,7 +66,7 @@ To build for macOS arm64, start in a directory alongside your Swift SDK checkout
 ```sh
 git clone --single-branch --branch blaze/swift-to-rust-media https://github.com/livekit/rust-sdks.git rust-sdks-media
 cd rust-sdks-media
-git checkout --detach f364a903695d0fb44f086f77ae2043571b055aab
+git checkout --detach bed7b3b2e11e416eea4a9df53edbb53f148ddd92
 git submodule update --init --recursive
 cd livekit-ffi
 SPM_PLATFORMS=macos SPM_TARGET_FLAG='--target aarch64-apple-darwin' cargo make swift-room-host-package
@@ -81,10 +81,11 @@ existing UniFFI 0.31.1 static-vtable concurrency diagnostic.
 
 ## Core-owned state observation
 
-`FfiRoom`, `FfiParticipant`, `FfiTrackPublication`, and `FfiTrack` are the objects of the
-Rust core. A getter returns the current values as a core record: `info()` on the room and
-on a participant, `values()` on a publication and on a track. `observe()` returns an
-`FfiChanges`, the wait for the changes of one object. It holds no value:
+`LiveKitFFI.Room`, `LiveKitFFI.Participant`, `LiveKitFFI.TrackPublication` and
+`LiveKitFFI.Track` are the objects of the Rust core. The bindings use plain names, so Swift
+code writes the module name where a v2 type has the same name. A getter returns the current values as a core record: `info()` on the room and
+on a participant, `values()` on a publication and on a track. `observe()` returns
+`Changes`, the wait for the changes of one object. It holds no value:
 
 ```swift
 let changes = participant.observe()
@@ -99,7 +100,7 @@ Native cancellation remains deferred through the existing helper to avoid the
 pinned UniFFI cancellation-handler deadlock.
 
 State and events are different pulls. State returns the latest values and can
-skip intermediate ones. The event stream (`FfiRoomEvents`) is the event receiver of the
+skip intermediate ones. The event stream (`RoomEvents`) is the event receiver of the
 Rust core: `next()` returns each event in order, and `nil` at the end. It has no item
 or byte limit.
 
@@ -107,20 +108,20 @@ Each record owns its values. A publication and its track are separate objects: r
 track with `currentTrack()`.
 `Room.connect` façade still awaits native teardown in its preexisting catch path.
 
-`FfiRoom` is the room of the Rust core. No room exists before the connection:
-`connectRoom` returns the room, its events and the state at that moment, and an
-`FfiCancellation` cancels a connect in progress. `shutdown()` asks the room to close and
+`LiveKitFFI.Room` is the room of the Rust core. No room exists before the connection:
+`connectRoom` returns the room, its events, the remote participants and the publications
+of each participant at that moment. A `Cancellation` cancels a connect in progress. `shutdown()` asks the room to close and
 returns at once. `closed()` waits for the end. The v2 `disconnect()` calls both and has
 no time limit of its own. A room that Swift releases without `shutdown()` closes itself.
 Foreign callback cancellation is bounded separately by Rust's signaling deadline.
 
-Generated `FfiRoom` is usable with `LiveKitTransport` alone. For the integrated
+The generated `LiveKitFFI.Room` is usable with `LiveKitTransport` alone. For the integrated
 package, edit the `defaultRoomOptions()` record for RTC and encryption settings.
 Pass startup tracks to `connectRoom`. `defaultTrackPublishOptions()` supplies authoritative core defaults
 for the complete generated core publishing record. Participant, publication, track
 and data-track handles retain core objects; property reads are live and may be
 newer than the ordered event carrying the handle. Every event comes after the
-state that `connectRoom` returns.
+membership that `connectRoom` returns.
 
 The v2 NSObject surface uses composition. Its snapshots, option conversions and
 SID validation belong to `Compatibility/`; the detached cancellation helper is

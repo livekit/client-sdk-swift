@@ -29,7 +29,7 @@ xcrun simctl list devices
 ```
 Sources/LiveKit/
 ├── Core/                  # Room and RTC factory
-├── Compatibility/         # Removable FfiRoom-to-v2 state/delegate/error adapters
+├── Compatibility/         # Removable LiveKitFFI.Room-to-v2 state/delegate/error adapters
 ├── Participant/           # LocalParticipant, RemoteParticipant
 ├── Track/                 # LocalAudioTrack, LocalVideoTrack, RemoteTrack, Capturers
 ├── TrackPublications/     # TrackPublication, LocalTrackPublication, RemoteTrackPublication
@@ -55,7 +55,7 @@ Key components:
 
 - `Room` - main entry point; manages connection state, participants, and tracks via `StateSync`
 - `Participant` - base class for `LocalParticipant`/`RemoteParticipant`; holds track publications
-- `NativeRoomDriver` - adapts Rust `FfiRoom` ordered events to v2 `Room` state and delegates; Rust owns signaling, peer connections, data and region failover
+- `NativeRoomDriver` - adapts the ordered events of the Rust core room (`LiveKitFFI.Room`) to v2 `Room` state and delegates; Rust owns signaling, peer connections, data and region failover
 - `StateSync<T>` - thread-safe state container with `@dynamicMemberLookup`; triggers `onDidMutate` callbacks
 - `MulticastDelegate<T>` - weak-reference delegate collection for event broadcasting
 

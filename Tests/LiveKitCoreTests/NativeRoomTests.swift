@@ -271,7 +271,7 @@ struct NativeRoomTests {
 }
 
 extension NativeRoomTests {
-    private func checkEventValues(_ session: FfiRoom) async throws {
+    private func checkEventValues(_ session: LiveKitFFI.Room) async throws {
         let info = session.info()
         var state = NativeRoomState(connection: info.state,
                                     room: info, localParticipant: session.local().info(),
@@ -286,12 +286,12 @@ extension NativeRoomTests {
         #expect(state.localParticipant?.connectionQuality == .poor)
         // A remote handle comes from the start state of a connection, or from an event.
         let name = "swift-native-handle-\(UUID().uuidString)"
-        var raw: [FfiRoomConnection] = []
+        var raw: [RoomConnection] = []
         for identity in ["first", "second"] {
-            try await raw.append(connectRoom(url: url, token: token(identity, room: name), options: defaultRoomOptions(), tracks: [], cancel: FfiCancellation()))
+            try await raw.append(connectRoom(url: url, token: token(identity, room: name), options: defaultRoomOptions(), tracks: [], cancel: Cancellation()))
         }
         defer { raw.forEach { $0.room.shutdown() } }
-        let remote = try #require(raw[1].state.remoteParticipants.first)
+        let remote = try #require(raw[1].remoteParticipants.first)
         state.applyParticipantEvent(.participantsUpdated(participants: [remote]))
         #expect(state.remoteParticipants.isEmpty, "An update cannot insert membership before its join event")
         state.applyParticipantEvent(.participantConnected(participant: remote))

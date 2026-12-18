@@ -155,16 +155,16 @@ struct TransportRegistryTests {
             try await checkPendingConnect(ws, cancelSession: mode == "pending-connect")
         } else {
             do {
-                _ = try await connectRoom(url: "ws://127.0.0.1:1", token: "test", options: defaultRoomOptions(), tracks: [], cancel: FfiCancellation())
+                _ = try await connectRoom(url: "ws://127.0.0.1:1", token: "test", options: defaultRoomOptions(), tracks: [], cancel: Cancellation())
                 Issue.record("Missing client unexpectedly connected")
             } catch {
-                #expect(error as? FfiRoomError == .Signal(failure: .transportNotConfigured))
+                #expect(error as? RoomError == .Signal(failure: .transportNotConfigured))
             }
         }
     }
 
     private func checkPendingConnect(_ ws: CountingWSClient, cancelSession: Bool) async throws {
-        let cancel = FfiCancellation()
+        let cancel = Cancellation()
         var options = defaultRoomOptions()
         options.joinRetries = 0
         options.connectTimeout = Double(CountingWSClient.connectTimeoutMs) / 1000
@@ -173,7 +173,7 @@ struct TransportRegistryTests {
         if cancelSession {
             let requested = ContinuousClock.now
             await Task.detached { cancel.cancel() }.value
-            await #expect(throws: FfiRoomError.Cancelled) { _ = try await connect.value }
+            await #expect(throws: RoomError.Cancelled) { _ = try await connect.value }
             let publicLatency = requested.duration(to: .now)
             print("Session cancel to public connect result: \(publicLatency)")
             #expect(publicLatency < .seconds(1))
@@ -189,7 +189,7 @@ struct TransportRegistryTests {
         print("Foreign callback cancellation: \(callbackLatency); deadline: \(signalingDeadline); tolerance: \(schedulingTolerance)")
         #expect(callbackLatency < signalingDeadline + schedulingTolerance)
         if !cancelSession {
-            await #expect(throws: FfiRoomError.self) { _ = try await connect.value }
+            await #expect(throws: RoomError.self) { _ = try await connect.value }
         }
         #expect(ws.calls == 1)
     }

@@ -20,7 +20,7 @@ import AVFoundation
 
 @objcMembers
 public class RemoteVideoTrack: Track, RemoteTrackProtocol, @unchecked Sendable {
-    private let nativeFrames = StateSync<(task: AnyTaskCancellable, stream: NativeVideoFrames)?>(nil)
+    private let nativeFrames = StateSync<(task: AnyTaskCancellable, stream: VideoFrames)?>(nil)
 
     override func stopCapture() async throws {
         cancelStatisticsTimer()
@@ -92,7 +92,7 @@ extension RemoteVideoTrack: VideoTrackProtocol {
 }
 
 extension RemoteVideoTrack {
-    func receiveNativeVideo(_ frames: NativeVideoFrames) {
+    func receiveNativeVideo(_ frames: VideoFrames) {
         nativeFrames.mutate {
             let task = Task { [weak self] in
                 await withTaskCancellationHandler {
@@ -108,7 +108,7 @@ extension RemoteVideoTrack {
         }
     }
 
-    func receiveNativeFrame(_ frame: NativeVideoFrame) {
+    func receiveNativeFrame(_ frame: LiveKitFFI.VideoFrame) {
         do {
             try renderNative(frame)
         } catch {
@@ -116,7 +116,7 @@ extension RemoteVideoTrack {
         }
     }
 
-    private func renderNative(_ frame: NativeVideoFrame) throws {
+    private func renderNative(_ frame: LiveKitFFI.VideoFrame) throws {
         guard frame.format == .bgra else { throw LiveKitError(.invalidParameter, message: "Native decoded video must be BGRA") }
         let width = Int(frame.width), height = Int(frame.height), stride = Int(frame.stride)
         let (size, overflow) = stride.multipliedReportingOverflow(by: height)

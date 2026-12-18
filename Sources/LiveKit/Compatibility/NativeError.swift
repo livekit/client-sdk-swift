@@ -19,12 +19,12 @@ import Foundation
 
 extension LiveKitError {
     static func mappingNative(_ error: Error) -> Error {
-        guard let native = error as? FfiRoomError else { return error }
+        guard let native = error as? RoomError else { return error }
         return from(native: native)
     }
 
     // Exhaustive native variants; keep one typed mapping per cause.
-    static func from(native: FfiRoomError) -> LiveKitError {
+    static func from(native: RoomError) -> LiveKitError {
         switch native {
         case .Cancelled: LiveKitError(.cancelled, internalError: native)
         case .Closed, .TrackAlreadyPublished: LiveKitError(.invalidState, internalError: native)
@@ -41,7 +41,7 @@ extension LiveKitError {
 
     // Exhaustive native signal variants; retain typed causes instead of parsing reasons.
     // swiftlint:disable:next cyclomatic_complexity
-    private static func from(signal: NativeSignalFailure, original: FfiRoomError) -> LiveKitError {
+    private static func from(signal: SignalFailure, original: RoomError) -> LiveKitError {
         switch signal {
         case let .urlParse(reason): LiveKitError(.failedToParseUrl, message: reason, internalError: original)
         case .tokenFormat: LiveKitError(.validation, internalError: original)
@@ -72,7 +72,7 @@ extension LiveKitError {
         }
     }
 
-    private static func httpType(source: NativeHttpFailureSource, status: UInt16) -> LiveKitErrorType {
+    private static func httpType(source: HttpFailureSource, status: UInt16) -> LiveKitErrorType {
         if source == .webSocketHandshake || !(400 ..< 500).contains(status) || status == 429 { return .network }
         return status == 404 ? .serviceNotFound : .validation
     }

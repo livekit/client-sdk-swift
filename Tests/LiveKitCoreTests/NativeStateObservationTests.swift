@@ -110,7 +110,7 @@ extension NativeRoomTests {
 
     /// The Rust core closes a room whose last handle is released, so no disconnect is needed.
     @Test func cancelledWaitReleasesItsRoom() async throws {
-        var room: FfiRoom? = try await connectNative("released").room
+        var room: LiveKitFFI.Room? = try await connectNative("released").room
         weak var released = room
         do {
             let states = try #require(room).states
@@ -152,7 +152,7 @@ extension NativeRoomTests {
         let connection = try await connectNative("delayed")
         let room = Room()
         room.nativeRoom.mutate { $0 = connection.room }
-        var stale = LiveKit.NativeRoomState(connection.state)
+        var stale = LiveKit.NativeRoomState(connection)
         stale.room = roomInfo(name: "old", count: 1)
         room.applyNativeRoomValues(roomInfo(name: "new", count: 9))
         // Simulate an event invocation queued before the observation, resumed later.
