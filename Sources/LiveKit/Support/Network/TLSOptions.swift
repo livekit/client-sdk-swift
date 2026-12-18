@@ -122,7 +122,7 @@ public extension LiveKitSDK {
     }
 
     /// The options registered for `host`, if any.
-    internal static func tlsOptions(forHost host: String) -> TLSOptions? {
+    @nonobjc internal static func tlsOptions(forHost host: String) -> TLSOptions? {
         tlsOptionsByHost.copy()[TLSOptions.key(host)]
     }
 }
@@ -131,7 +131,7 @@ private let tlsOptionsByHost = StateSync<[String: TLSOptions]>([:])
 
 // MARK: - The trust decision
 
-extension TLSOptions {
+@nonobjc extension TLSOptions {
     /// `host` as the registry keys it: lowercased, without IPv6 brackets or a trailing dot.
     static func key(_ host: String) -> String {
         var host = host.lowercased()
