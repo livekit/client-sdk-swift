@@ -83,4 +83,49 @@ struct RemoveFlexFECTests {
             }
         }
     }
+
+    /// A room with ``RoomOptions/flexFEC`` disabled strips FlexFEC from the receive-only video
+    /// sections it offers in single peer connection mode, starting from the receiver capabilities.
+    @Test func removesFlexFECFromReceiverWithoutPreferences() async throws {
+        try await withLiveTransport { transport in
+            try await RTC.run {
+                let transceiverInit = LKRTCRtpTransceiverInit()
+                transceiverInit.direction = .recvOnly
+                _ = try transport.addTransceiver(ofType: .video, transceiverInit: transceiverInit)
+            }
+            let before = try await transport.createOffer()
+            try #require(videoCodecs(before.sdp).contains("flexfec-03"), "precondition: receivers accept FlexFEC")
+
+            try await transport.removeFlexFECFromVideoReceivers()
+
+            let after = try await transport.createOffer()
+            #expect(!videoCodecs(after.sdp).contains("flexfec-03"))
+            #expect(videoCodecs(after.sdp).contains("vp8"))
+        }
+    }
+
+    /// In dual peer connection mode the subscriber answers: stripping FlexFEC after applying the
+    /// offer keeps it out of the answer.
+    @Test func removesFlexFECFromAnswer() async throws {
+        try await withLiveTransport { offerer in
+            try await withLiveTransport(target: .subscriber, primary: false) { answerer in
+                try await RTC.run {
+                    let transceiverInit = LKRTCRtpTransceiverInit()
+                    transceiverInit.direction = .sendOnly
+                    _ = try offerer.addTransceiver(ofType: .video, transceiverInit: transceiverInit)
+                }
+                let offer = try await offerer.createOffer()
+                try #require(videoCodecs(offer.sdp).contains("flexfec-03"), "precondition: the sender offers FlexFEC")
+
+                try await answerer.set(remoteDescription: offer)
+                let withFlexFEC = try await answerer.createAnswer()
+                #expect(videoCodecs(withFlexFEC.sdp).contains("flexfec-03"), "Expected the receiver to accept FlexFEC by default")
+
+                try await answerer.removeFlexFECFromVideoReceivers()
+                let answer = try await answerer.createAnswer()
+                #expect(!videoCodecs(answer.sdp).contains("flexfec-03"))
+                #expect(videoCodecs(answer.sdp).contains("vp8"))
+            }
+        }
+    }
 }

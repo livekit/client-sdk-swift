@@ -644,13 +644,15 @@ extension LocalParticipant {
         // The backup codec publishes over its own sender, so it needs the same degradation
         // preference the primary sender resolved to.
         let degradationPreference = publishOptions.degradationPreference.resolve(for: track.source)
+        let isFlexFECEnabled = room._state.roomOptions.flexFEC
+        let fecProtection = isFlexFECEnabled ? publishOptions.fecProtection : .disabled
         log("[Publish/Backup] set degradationPreference to \(degradationPreference)")
 
         let sender = try await RTC.run {
             let startBitrateKbps = Transport.startBitrateKbps(for: encodings, isScreenShare: isScreenShare, connectionSetupTime: publisher.connectionSetupTime)
             let transceiver = try publisher.addTransceiver(with: track.mediaTrack.raw, transceiverInit: transInit, startBitrateKbps: startBitrateKbps)
-            try transceiver.set(preferredVideoCodec: videoCodec, removesFlexFEC: encodings.count > 1)
-            transceiver.sender.set(degradationPreference: degradationPreference, fecProtection: publishOptions.fecProtection)
+            try transceiver.set(preferredVideoCodec: videoCodec, removesFlexFEC: encodings.count > 1 || !isFlexFECEnabled)
+            transceiver.sender.set(degradationPreference: degradationPreference, fecProtection: fecProtection)
             return RTCSender(transceiver.sender)
         }
         log("[Publish] Added transceiver...")
@@ -673,6 +675,12 @@ extension LocalParticipant {
 
             // Attach multi-codec sender...
             setAdditionalVideoSender(sender, qualities: merged, for: videoCodec, on: track)
+
+            // `LocalTrackPublication.set(fecProtection:)` could not reach this sender while it was
+            // being added, so apply what it stored since. Later calls find the sender registered.
+            if isFlexFECEnabled {
+                await RTC.run { track.applyLatestFECProtection() }
+            }
 
             try await room.publisherShouldNegotiate()
         } catch {
@@ -897,18 +905,22 @@ extension LocalParticipant {
                         let publishOptions = (options as? VideoPublishOptions) ?? room._state.roomOptions.defaultVideoPublishOptions
 
                         let degradationPreference = publishOptions.degradationPreference.resolve(for: track.source)
+                        let isFlexFECEnabled = room._state.roomOptions.flexFEC
+                        let fecProtection = isFlexFECEnabled ? publishOptions.fecProtection : .disabled
 
-                        self.log("[publish] set degradationPreference to \(degradationPreference), fecProtection to \(publishOptions.fecProtection)")
-                        transceiver.sender.set(degradationPreference: degradationPreference, fecProtection: publishOptions.fecProtection)
+                        self.log("[publish] set degradationPreference to \(degradationPreference), fecProtection to \(fecProtection)")
+                        transceiver.sender.set(degradationPreference: degradationPreference, fecProtection: fecProtection)
 
                         if let preferredCodec = publishOptions.preferredCodec {
                             try transceiver.set(preferredVideoCodec: preferredCodec)
                         }
 
-                        if transInit.sendEncodings.count > 1 {
-                            if publishOptions.fecProtection != .disabled {
-                                self.log("[publish] fecProtection \(publishOptions.fecProtection) is ignored, a simulcast track does not offer FlexFEC", .warning)
-                            }
+                        let isSimulcast = transInit.sendEncodings.count > 1
+                        if isSimulcast, fecProtection != .disabled {
+                            // Not a warning: simulcast tracks carry the adaptive default too.
+                            self.log("[publish] fecProtection \(fecProtection) is ignored, a simulcast track does not offer FlexFEC")
+                        }
+                        if isSimulcast || !isFlexFECEnabled {
                             try transceiver.removeFlexFEC()
                         }
                     }

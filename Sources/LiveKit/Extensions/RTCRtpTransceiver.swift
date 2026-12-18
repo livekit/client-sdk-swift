@@ -56,14 +56,18 @@ extension LKRTCRtpTransceiver: Loggable {
         }
     }
 
-    /// Stops offering FlexFEC on this transceiver, keeping the order of any codec preferences set.
+    /// Stops negotiating FlexFEC on this transceiver, keeping the order of any codec preferences set.
     ///
-    /// For simulcast senders only: WebRTC allocates them no FlexFEC SSRC, and when FlexFEC is
-    /// negotiated anyway its send statistics read a protected media SSRC that does not exist and
-    /// abort the process. Does nothing when FlexFEC is not offered.
+    /// Used for simulcast senders, which WebRTC allocates no FlexFEC SSRC: when FlexFEC is
+    /// negotiated anyway, its send statistics read a protected media SSRC that does not exist and
+    /// abort the process. Also used for every video transceiver of a room with
+    /// ``RoomOptions/flexFEC`` disabled. Without codec preferences, a receive-only transceiver
+    /// starts from the receiver capabilities and any other from the sender capabilities.
+    /// Does nothing when FlexFEC is not negotiable.
     @RTC
     func removeFlexFEC() throws {
-        let current = codecPreferences.isEmpty ? RTC.videoSenderCapabilities.codecs : codecPreferences
+        let capabilities = direction == .recvOnly ? RTC.videoReceiverCapabilities : RTC.videoSenderCapabilities
+        let current = codecPreferences.isEmpty ? capabilities.codecs : codecPreferences
         let withoutFlexFEC = current.filter { $0.name.lowercased() != Self.flexFECCodecName }
         guard withoutFlexFEC.count != current.count else { return }
 
@@ -73,7 +77,7 @@ extension LKRTCRtpTransceiver: Loggable {
             throw LiveKitError(.webRTC, message: "Failed to remove FlexFEC from codec preferences", internalError: error)
         }
 
-        log("Removed FlexFEC from codecPreferences of a simulcast sender")
+        log("Removed FlexFEC from codecPreferences, direction: \(direction.rawValue)")
     }
 
     private static let flexFECCodecName = "flexfec-03"
