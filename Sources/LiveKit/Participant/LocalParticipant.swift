@@ -678,9 +678,8 @@ extension LocalParticipant {
 
             // `LocalTrackPublication.set(fecProtection:)` could not reach this sender while it was
             // being added, so apply what it stored since. Later calls find the sender registered.
-            let latestFECProtection = track._state.read { ($0.lastPublishOptions as? VideoPublishOptions)?.fecProtection }
-            if isFlexFECEnabled, let latestFECProtection, latestFECProtection != fecProtection {
-                await RTC.run { sender.raw.set(fecProtection: latestFECProtection) }
+            if isFlexFECEnabled {
+                await RTC.run { track.applyLatestFECProtection() }
             }
 
             try await room.publisherShouldNegotiate()

@@ -47,21 +47,16 @@ public extension LocalTrackPublication {
             throw LiveKitError(.invalidState, message: "Track is nil or not a LocalVideoTrack")
         }
 
-        let senders = track._state.mutate { state in
+        track._state.mutate { state in
             let options = (state.lastPublishOptions as? VideoPublishOptions) ?? roomOptions.defaultVideoPublishOptions
             state.lastPublishOptions = options.copyWith(fecProtection: newValue)
-            return [state.rtpSender].compactMap(\.self) + state.rtpSenderForCodec.values
         }
 
         // The value lives in the track state, which doesn't notify observers of the publication
         notifyObjectWillChange()
 
         log("Setting fecProtection to \(newValue) for track \(sid)")
-        await RTC.run {
-            for sender in senders {
-                sender.raw.set(fecProtection: newValue)
-            }
-        }
+        await RTC.run { track.applyLatestFECProtection() }
     }
 
     /// The FlexFEC protection set for this video track, by ``VideoPublishOptions/fecProtection``
@@ -73,5 +68,23 @@ public extension LocalTrackPublication {
               let options = (track as? LocalVideoTrack)?.publishOptions as? VideoPublishOptions
         else { return .disabled }
         return options.fecProtection
+    }
+}
+
+extension LocalVideoTrack {
+    /// Sets the stored FEC protection on every sender of this track.
+    ///
+    /// Reads the value when it runs on the RTC executor, not when the update was requested, so
+    /// overlapping updates leave every sender on the last value stored.
+    @RTC
+    func applyLatestFECProtection() {
+        let (fecProtection, senders) = _state.read { state in
+            ((state.lastPublishOptions as? VideoPublishOptions)?.fecProtection,
+             [state.rtpSender].compactMap(\.self) + state.rtpSenderForCodec.values)
+        }
+        guard let fecProtection else { return }
+        for sender in senders {
+            sender.raw.set(fecProtection: fecProtection)
+        }
     }
 }

@@ -222,6 +222,48 @@ struct FlexFECRoomSwitchTests {
         await publication.set(track: nil)
     }
 
+    @Test func sendersEndOnLastStoredProtection() async throws {
+        try await withLiveTransport { transport in
+            let room = Room()
+            let track = await LocalVideoTrack.createBufferTrack()
+            let (primary, backup) = try await RTC.run {
+                let primary = try transport.addTransceiver(ofType: .video, transceiverInit: LKRTCRtpTransceiverInit())
+                let backup = try transport.addTransceiver(ofType: .video, transceiverInit: LKRTCRtpTransceiverInit())
+                return (RTCSender(primary.sender), RTCSender(backup.sender))
+            }
+            track._state.mutate {
+                $0.lastPublishOptions = VideoPublishOptions(simulcast: false, fecProtection: .disabled)
+                $0.rtpSender = primary
+                $0.rtpSenderForCodec[.vp9] = backup
+            }
+            let publication = LocalTrackPublication(info: Self.localVideoInfo, participant: room.localParticipant)
+            await publication.set(track: track)
+
+            // hold the RTC executor, so a newer value is stored before this update applies its own
+            let release = DispatchSemaphore(value: 0)
+            let (started, startedContinuation) = AsyncStream<Void>.makeStream()
+            let blocker = Task.detached { await RTC.run { startedContinuation.yield(); release.wait() } }
+            for await _ in started { break }
+            let update = Task { try await publication.set(fecProtection: .fixed(.high)) }
+            while publication.fecProtection != .fixed(.high) {
+                await Task.yield()
+            }
+            track._state.mutate { $0.lastPublishOptions = VideoPublishOptions(simulcast: false, fecProtection: .fixed(.low)) }
+            release.signal()
+            await blocker.value
+            try await update.value
+
+            let modes = await RTC.run { [primary.raw.parameters.fecProtection, backup.raw.parameters.fecProtection].map { $0?.protectionFactor } }
+            let expected = await RTC.run {
+                primary.raw.set(fecProtection: .fixed(.low))
+                return primary.raw.parameters.fecProtection?.protectionFactor
+            }
+            #expect(modes == [expected, expected])
+
+            await publication.set(track: nil)
+        }
+    }
+
     @Test func senderSwitchesProtection() async throws {
         try await withLiveTransport { transport in
             let modes = try await RTC.run {
