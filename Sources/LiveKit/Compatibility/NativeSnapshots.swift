@@ -76,7 +76,7 @@ extension NativeRoomState {
         localParticipant = local.info()
         remoteParticipants = ffi.remoteParticipants.map { $0.info() }
         publications = ([local] + ffi.remoteParticipants).flatMap { participant in
-            (ffi.publications[participant.identity()] ?? []).map {
+            (ffi.publications[participant.info().sid] ?? []).map {
                 NativeTrackPublication(NativePublicationHandle(participant: participant, publication: $0))
             }
         }

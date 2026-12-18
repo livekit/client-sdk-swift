@@ -39,7 +39,7 @@ struct FfiRoomTests {
                 #expect(room.info().name == name)
                 let participant = room.local()
                 #expect(participant.identity() == "direct")
-                let publication = try #require(connection.publications["direct"]?.first)
+                let publication = try #require(connection.publications[participant.info().sid]?.first)
                 releasedParticipant = participant
                 releasedPublication = publication
                 checkCoreObjects(participant: participant, publication: publication, track: track)
@@ -74,7 +74,7 @@ struct FfiRoomTests {
         let room = connection.room
         let events = connection.events
         let participant = room.local()
-        let publication = try #require(connection.publications[participant.identity()]?.first)
+        let publication = try #require(connection.publications[participant.info().sid]?.first)
         let observer = participant.observe()
         let sibling = participant.observe()
         let trackChanges = track.observe()
