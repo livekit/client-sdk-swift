@@ -2752,7 +2752,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .offer(let m) = current {v = m}
+          if case .offer(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2765,7 +2765,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .answer(let m) = current {v = m}
+          if case .answer(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2778,7 +2778,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .trickle(let m) = current {v = m}
+          if case .trickle(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2791,7 +2791,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .addTrack(let m) = current {v = m}
+          if case .addTrack(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2804,7 +2804,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .mute(let m) = current {v = m}
+          if case .mute(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2817,7 +2817,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .subscription(let m) = current {v = m}
+          if case .subscription(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2830,7 +2830,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .trackSetting(let m) = current {v = m}
+          if case .trackSetting(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2843,7 +2843,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .leave(let m) = current {v = m}
+          if case .leave(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2856,7 +2856,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .updateLayers(let m) = current {v = m}
+          if case .updateLayers(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2869,7 +2869,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .subscriptionPermission(let m) = current {v = m}
+          if case .subscriptionPermission(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2882,7 +2882,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .syncState(let m) = current {v = m}
+          if case .syncState(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2895,7 +2895,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .simulate(let m) = current {v = m}
+          if case .simulate(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2916,7 +2916,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .updateMetadata(let m) = current {v = m}
+          if case .updateMetadata(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2929,7 +2929,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .pingReq(let m) = current {v = m}
+          if case .pingReq(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2942,7 +2942,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .updateAudioTrack(let m) = current {v = m}
+          if case .updateAudioTrack(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2955,7 +2955,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .updateVideoTrack(let m) = current {v = m}
+          if case .updateVideoTrack(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2968,7 +2968,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .publishDataTrackRequest(let m) = current {v = m}
+          if case .publishDataTrackRequest(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2981,7 +2981,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .unpublishDataTrackRequest(let m) = current {v = m}
+          if case .unpublishDataTrackRequest(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -2994,7 +2994,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .updateDataSubscription(let m) = current {v = m}
+          if case .updateDataSubscription(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3007,7 +3007,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .storeDataBlobRequest(let m) = current {v = m}
+          if case .storeDataBlobRequest(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3020,7 +3020,7 @@ nonisolated extension Livekit_SignalRequest: SwiftProtobuf.Message, SwiftProtobu
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .getDataBlobRequest(let m) = current {v = m}
+          if case .getDataBlobRequest(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3154,7 +3154,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .join(let m) = current {v = m}
+          if case .join(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3167,7 +3167,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .answer(let m) = current {v = m}
+          if case .answer(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3180,7 +3180,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .offer(let m) = current {v = m}
+          if case .offer(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3193,7 +3193,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .trickle(let m) = current {v = m}
+          if case .trickle(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3206,7 +3206,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .update(let m) = current {v = m}
+          if case .update(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3219,7 +3219,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .trackPublished(let m) = current {v = m}
+          if case .trackPublished(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3232,7 +3232,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .leave(let m) = current {v = m}
+          if case .leave(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3245,7 +3245,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .mute(let m) = current {v = m}
+          if case .mute(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3258,7 +3258,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .speakersChanged(let m) = current {v = m}
+          if case .speakersChanged(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3271,7 +3271,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .roomUpdate(let m) = current {v = m}
+          if case .roomUpdate(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3284,7 +3284,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .connectionQuality(let m) = current {v = m}
+          if case .connectionQuality(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3297,7 +3297,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .streamStateUpdate(let m) = current {v = m}
+          if case .streamStateUpdate(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3310,7 +3310,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .subscribedQualityUpdate(let m) = current {v = m}
+          if case .subscribedQualityUpdate(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3323,7 +3323,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .subscriptionPermissionUpdate(let m) = current {v = m}
+          if case .subscriptionPermissionUpdate(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3344,7 +3344,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .trackUnpublished(let m) = current {v = m}
+          if case .trackUnpublished(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3365,7 +3365,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .reconnect(let m) = current {v = m}
+          if case .reconnect(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3378,7 +3378,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .pongResp(let m) = current {v = m}
+          if case .pongResp(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3391,7 +3391,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .subscriptionResponse(let m) = current {v = m}
+          if case .subscriptionResponse(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3404,7 +3404,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .requestResponse(let m) = current {v = m}
+          if case .requestResponse(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3417,7 +3417,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .trackSubscribed(let m) = current {v = m}
+          if case .trackSubscribed(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3430,7 +3430,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .roomMoved(let m) = current {v = m}
+          if case .roomMoved(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3443,7 +3443,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .mediaSectionsRequirement(let m) = current {v = m}
+          if case .mediaSectionsRequirement(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3456,7 +3456,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .subscribedAudioCodecUpdate(let m) = current {v = m}
+          if case .subscribedAudioCodecUpdate(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3469,7 +3469,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .publishDataTrackResponse(let m) = current {v = m}
+          if case .publishDataTrackResponse(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3482,7 +3482,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .unpublishDataTrackResponse(let m) = current {v = m}
+          if case .unpublishDataTrackResponse(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3495,7 +3495,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .dataTrackSubscriberHandles(let m) = current {v = m}
+          if case .dataTrackSubscriberHandles(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3508,7 +3508,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .storeDataBlobResponse(let m) = current {v = m}
+          if case .storeDataBlobResponse(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3521,7 +3521,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .getDataBlobResponse(let m) = current {v = m}
+          if case .getDataBlobResponse(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -3534,7 +3534,7 @@ nonisolated extension Livekit_SignalResponse: SwiftProtobuf.Message, SwiftProtob
         var hadOneofValue = false
         if let current = self.message {
           hadOneofValue = true
-          if case .dataTrackDemandUpdate(let m) = current {v = m}
+          if case .dataTrackDemandUpdate(let m) = current {v = m; self.message = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -6334,7 +6334,7 @@ nonisolated extension Livekit_RequestResponse: SwiftProtobuf.Message, SwiftProto
         var hadOneofValue = false
         if let current = self.request {
           hadOneofValue = true
-          if case .trickle(let m) = current {v = m}
+          if case .trickle(let m) = current {v = m; self.request = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -6347,7 +6347,7 @@ nonisolated extension Livekit_RequestResponse: SwiftProtobuf.Message, SwiftProto
         var hadOneofValue = false
         if let current = self.request {
           hadOneofValue = true
-          if case .addTrack(let m) = current {v = m}
+          if case .addTrack(let m) = current {v = m; self.request = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -6360,7 +6360,7 @@ nonisolated extension Livekit_RequestResponse: SwiftProtobuf.Message, SwiftProto
         var hadOneofValue = false
         if let current = self.request {
           hadOneofValue = true
-          if case .mute(let m) = current {v = m}
+          if case .mute(let m) = current {v = m; self.request = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -6373,7 +6373,7 @@ nonisolated extension Livekit_RequestResponse: SwiftProtobuf.Message, SwiftProto
         var hadOneofValue = false
         if let current = self.request {
           hadOneofValue = true
-          if case .updateMetadata(let m) = current {v = m}
+          if case .updateMetadata(let m) = current {v = m; self.request = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -6386,7 +6386,7 @@ nonisolated extension Livekit_RequestResponse: SwiftProtobuf.Message, SwiftProto
         var hadOneofValue = false
         if let current = self.request {
           hadOneofValue = true
-          if case .updateAudioTrack(let m) = current {v = m}
+          if case .updateAudioTrack(let m) = current {v = m; self.request = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -6399,7 +6399,7 @@ nonisolated extension Livekit_RequestResponse: SwiftProtobuf.Message, SwiftProto
         var hadOneofValue = false
         if let current = self.request {
           hadOneofValue = true
-          if case .updateVideoTrack(let m) = current {v = m}
+          if case .updateVideoTrack(let m) = current {v = m; self.request = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -6412,7 +6412,7 @@ nonisolated extension Livekit_RequestResponse: SwiftProtobuf.Message, SwiftProto
         var hadOneofValue = false
         if let current = self.request {
           hadOneofValue = true
-          if case .publishDataTrack(let m) = current {v = m}
+          if case .publishDataTrack(let m) = current {v = m; self.request = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
@@ -6425,7 +6425,7 @@ nonisolated extension Livekit_RequestResponse: SwiftProtobuf.Message, SwiftProto
         var hadOneofValue = false
         if let current = self.request {
           hadOneofValue = true
-          if case .unpublishDataTrack(let m) = current {v = m}
+          if case .unpublishDataTrack(let m) = current {v = m; self.request = nil}
         }
         try decoder.decodeSingularMessageField(value: &v)
         if let v = v {
