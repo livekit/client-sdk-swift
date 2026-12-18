@@ -100,9 +100,6 @@ public final class MixerEngineObserver: AudioEngineObserver, Loggable {
 
     public func engineDidCreate(_ engine: AVAudioEngine) -> Int {
         log("isManualRenderingMode: \(engine.isInManualRenderingMode)")
-        let (appNode, appMixerNode, micNode, micMixerNode, soundPlayerNodes) = _state.read {
-            ($0.appNode, $0.appMixerNode, $0.micNode, $0.micMixerNode, $0.soundPlayerNodes)
-        }
 
         // Match the outputNode's maximumFramesToRender so our nodes can handle the same
         // buffer sizes the engine expects, preventing kAudioUnitErr_TooManyFramesToProcess (-10874).
@@ -118,55 +115,68 @@ public final class MixerEngineObserver: AudioEngineObserver, Loggable {
         // See: https://developer.apple.com/forums/thread/111968
         let maxFrames = engine.outputNode.maximumFramesToRender
 
-        log("maximumFramesToRender before: " +
-            "appNode=\(appNode.maximumFramesToRender), " +
-            "appMixerNode=\(appMixerNode.maximumFramesToRender), " +
-            "micNode=\(micNode.maximumFramesToRender), " +
-            "micMixerNode=\(micMixerNode.maximumFramesToRender), " +
-            "soundPlayerMixerNode=\(soundPlayerNodes.mixerNode.maximumFramesToRender)", .debug)
+        _state.mutate { state in
+            state.isInputConnected = false
+            state.playerNodeFormat = nil
+            state.converters.removeAll()
 
-        appNode.maximumFramesToRender = maxFrames
-        appMixerNode.maximumFramesToRender = maxFrames
-        micNode.maximumFramesToRender = maxFrames
-        micMixerNode.maximumFramesToRender = maxFrames
-        soundPlayerNodes.setMaximumFramesToRender(maxFrames)
+            log("maximumFramesToRender before: " +
+                "appNode=\(state.appNode.maximumFramesToRender), " +
+                "appMixerNode=\(state.appMixerNode.maximumFramesToRender), " +
+                "micNode=\(state.micNode.maximumFramesToRender), " +
+                "micMixerNode=\(state.micMixerNode.maximumFramesToRender), " +
+                "soundPlayerMixerNode=\(state.soundPlayerNodes.mixerNode.maximumFramesToRender)", .debug)
 
-        log("maximumFramesToRender setting to \(maxFrames): " +
-            "appNode=\(appNode.maximumFramesToRender), " +
-            "appMixerNode=\(appMixerNode.maximumFramesToRender), " +
-            "micNode=\(micNode.maximumFramesToRender), " +
-            "micMixerNode=\(micMixerNode.maximumFramesToRender), " +
-            "soundPlayerMixerNode=\(soundPlayerNodes.mixerNode.maximumFramesToRender)", .debug)
+            state.appNode.maximumFramesToRender = maxFrames
+            state.appMixerNode.maximumFramesToRender = maxFrames
+            state.micNode.maximumFramesToRender = maxFrames
+            state.micMixerNode.maximumFramesToRender = maxFrames
+            state.soundPlayerNodes.setMaximumFramesToRender(maxFrames)
+
+            log("maximumFramesToRender setting to \(maxFrames): " +
+                "appNode=\(state.appNode.maximumFramesToRender), " +
+                "appMixerNode=\(state.appMixerNode.maximumFramesToRender), " +
+                "micNode=\(state.micNode.maximumFramesToRender), " +
+                "micMixerNode=\(state.micMixerNode.maximumFramesToRender), " +
+                "soundPlayerMixerNode=\(state.soundPlayerNodes.mixerNode.maximumFramesToRender)", .debug)
+
+            engine.attach(state.appNode)
+            engine.attach(state.appMixerNode)
+            engine.attach(state.micNode)
+            engine.attach(state.micMixerNode)
+            engine.attach(state.soundPlayerNodes)
+        }
 
         #if os(iOS) || os(visionOS) || os(tvOS)
         let config = LKRTCAudioSessionConfiguration.webRTC()
         log("webRTCPreferredFrames=\(AVAudioFrameCount(config.sampleRate * config.ioBufferDuration))", .debug)
         #endif
 
-        engine.attach(appNode)
-        engine.attach(appMixerNode)
-        engine.attach(micNode)
-        engine.attach(micMixerNode)
-        engine.attach(soundPlayerNodes)
-
-        // Invoke next
+        // Invoke next outside state lock to prevent lock re-entrancy.
         return next?.engineDidCreate(engine) ?? 0
     }
 
     public func engineWillRelease(_ engine: AVAudioEngine) -> Int {
         log("isManualRenderingMode: \(engine.isInManualRenderingMode)")
-        // Invoke next
+        // Invoke next outside state lock to prevent lock re-entrancy.
         let nextResult = next?.engineWillRelease(engine)
 
-        let (appNode, appMixerNode, micNode, micMixerNode, soundPlayerNodes) = _state.read {
-            ($0.appNode, $0.appMixerNode, $0.micNode, $0.micMixerNode, $0.soundPlayerNodes)
-        }
+        _state.mutate { state in
+            state.isInputConnected = false
+            state.playerNodeFormat = nil
+            state.converters.removeAll()
+            state.mainMixerNode = nil
 
-        engine.detach(appNode)
-        engine.detach(appMixerNode)
-        engine.detach(micNode)
-        engine.detach(micMixerNode)
-        engine.detach(soundPlayerNodes)
+            state.appNode.stop()
+            state.micNode.stop()
+            state.soundPlayerNodes.stop()
+
+            engine.detach(state.appNode)
+            engine.detach(state.appMixerNode)
+            engine.detach(state.micNode)
+            engine.detach(state.micMixerNode)
+            engine.detach(state.soundPlayerNodes)
+        }
 
         return nextResult ?? 0
     }
@@ -181,11 +191,6 @@ public final class MixerEngineObserver: AudioEngineObserver, Loggable {
             return next?.engineWillConnectInput(engine, src: src, dst: dst, format: format, context: context) ?? 0
         }
 
-        // Read nodes from state lock.
-        let (appNode, appMixerNode, micNode, micMixerNode, soundPlayerNodes) = _state.read {
-            ($0.appNode, $0.appMixerNode, $0.micNode, $0.micMixerNode, $0.soundPlayerNodes)
-        }
-
         // AVAudioPlayerNode doesn't support Int16 so we ensure to use Float32
         guard let playerNodeFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                                    sampleRate: format.sampleRate,
@@ -196,38 +201,38 @@ public final class MixerEngineObserver: AudioEngineObserver, Loggable {
             return next?.engineWillConnectInput(engine, src: src, dst: dst, format: format, context: context) ?? 0
         }
 
-        log("Connecting app -> appMixer -> mainMixer")
-        // appAudio -> appAudioMixer -> mainMixer
-        engine.connect(appNode, to: appMixerNode, format: playerNodeFormat)
-        engine.connect(appMixerNode, to: mainMixerNode, format: format)
+        _state.mutate { state in
+            log("Connecting app -> appMixer -> mainMixer")
+            // appAudio -> appAudioMixer -> mainMixer
+            engine.connect(state.appNode, to: state.appMixerNode, format: playerNodeFormat)
+            engine.connect(state.appMixerNode, to: mainMixerNode, format: format)
 
-        // src is not null if device rendering mode.
-        if let src {
-            log("Connecting src (device) to micMixer -> mainMixer")
-            // mic (device) -> micMixer -> mainMixer
-            engine.connect(src, to: micMixerNode, format: format)
-        }
-
-        log("Connecting micAudio (player) to micMixer -> mainMixer")
-        // mic (player) -> micMixer -> mainMixer
-        engine.connect(micNode, to: micMixerNode, format: playerNodeFormat)
-        // Always connect micMixer to mainMixer
-        engine.connect(micMixerNode, to: mainMixerNode, format: format)
-
-        log("Connecting soundPlayerNodes -> mainMixer")
-        // soundPlayerNodes -> mainMixer -> WebRTC (remote)
-        engine.connect(soundPlayerNodes, to: mainMixerNode, format: format, playerNodeFormat: playerNodeFormat)
-
-        _state.mutate {
-            if let previousEngineFormat = $0.playerNodeFormat, previousEngineFormat != format {
-                // Clear cached converters when engine format changes
-                $0.converters.removeAll()
+            // src is not null if device rendering mode.
+            if let src {
+                log("Connecting src (device) to micMixer -> mainMixer")
+                // mic (device) -> micMixer -> mainMixer
+                engine.connect(src, to: state.micMixerNode, format: format)
             }
-            $0.playerNodeFormat = playerNodeFormat
-            $0.isInputConnected = true
+
+            log("Connecting micAudio (player) to micMixer -> mainMixer")
+            // mic (player) -> micMixer -> mainMixer
+            engine.connect(state.micNode, to: state.micMixerNode, format: playerNodeFormat)
+            // Always connect micMixer to mainMixer
+            engine.connect(state.micMixerNode, to: mainMixerNode, format: format)
+
+            log("Connecting soundPlayerNodes -> mainMixer")
+            // soundPlayerNodes -> mainMixer -> WebRTC (remote)
+            engine.connect(state.soundPlayerNodes, to: mainMixerNode, format: format, playerNodeFormat: playerNodeFormat)
+
+            if let previousFormat = state.playerNodeFormat, previousFormat != playerNodeFormat {
+                // Clear cached converters when engine format changes
+                state.converters.removeAll()
+            }
+            state.playerNodeFormat = playerNodeFormat
+            state.isInputConnected = true
         }
 
-        // Invoke next
+        // Invoke next outside state lock to prevent lock re-entrancy.
         return next?.engineWillConnectInput(engine, src: src, dst: dst, format: format, context: context) ?? 0
     }
 
@@ -246,67 +251,66 @@ public final class MixerEngineObserver: AudioEngineObserver, Loggable {
 
     public func engineWillStart(_ engine: AVAudioEngine, isPlayoutEnabled: Bool, isRecordingEnabled: Bool) -> Int {
         log("isPlayoutEnabled: \(isPlayoutEnabled), isRecordingEnabled: \(isRecordingEnabled)")
-        let (micNode, appNode, soundPlayerNodes) = _state.read {
-            ($0.micNode, $0.appNode, $0.soundPlayerNodes)
+        _state.read { state in
+            state.micNode.reset()
+            state.appNode.reset()
+            state.soundPlayerNodes.reset()
         }
-
-        micNode.reset()
-        appNode.reset()
-        soundPlayerNodes.reset()
 
         return next?.engineWillStart(engine, isPlayoutEnabled: isPlayoutEnabled, isRecordingEnabled: isRecordingEnabled) ?? 0
     }
 
     public func engineDidStop(_ engine: AVAudioEngine, isPlayoutEnabled: Bool, isRecordingEnabled: Bool) -> Int {
         log("isPlayoutEnabled: \(isPlayoutEnabled), isRecordingEnabled: \(isRecordingEnabled)")
-        // Invoke next first
+        // Invoke next first outside state lock
         let nextResult = next?.engineDidStop(engine, isPlayoutEnabled: isPlayoutEnabled, isRecordingEnabled: isRecordingEnabled)
 
-        let (micNode, appNode) = _state.read {
-            ($0.micNode, $0.appNode)
+        _state.read { state in
+            state.micNode.stop()
+            state.appNode.stop()
+            state.soundPlayerNodes.stop()
         }
-
-        micNode.stop()
-        appNode.stop()
 
         return nextResult ?? 0
     }
 }
 
 extension MixerEngineObserver {
-    // Create or use cached AudioConverter.
-    func converter(for format: AVAudioFormat) -> AudioConverter? {
-        _state.mutate {
-            guard let playerNodeFormat = $0.playerNodeFormat else { return nil }
+    private enum CapturePreparation {
+        case notReady
+        case converterFailed
+        case ready(AudioConverter)
+    }
 
-            if let converter = $0.converters[format] {
-                return converter
-            }
+    private func isAppAudioReady(_ state: State) -> Bool {
+        guard state.isInputConnected, let engine = state.appNode.engine, engine.isRunning else { return false }
+        return !engine.outputConnectionPoints(for: state.appNode, outputBus: 0).isEmpty
+            && !engine.outputConnectionPoints(for: state.appMixerNode, outputBus: 0).isEmpty
+    }
 
-            let newConverter = AudioConverter(from: format, to: playerNodeFormat)
-            $0.converters[format] = newConverter
-            return newConverter
-        }
+    private func isSoundPlayerReady(_ state: State) -> Bool {
+        guard state.isInputConnected, let engine = state.soundPlayerNodes.engine, engine.isRunning else { return false }
+        return !engine.outputConnectionPoints(for: state.soundPlayerNodes.mixerNode, outputBus: 0).isEmpty
     }
 
     /// Play a sound buffer through the input path for remote participants via WebRTC.
     @discardableResult
     func playSound(_ inputBuffer: AVAudioPCMBuffer, loop: Bool = false) -> SoundPlayback? {
-        let (isInputConnected, soundPlayerNodes, playerNodeFormat) = _state.read {
-            ($0.isInputConnected, $0.soundPlayerNodes, $0.playerNodeFormat)
+        let playerNodeFormat: AVAudioFormat? = _state.read { state in
+            guard state.isInputConnected else {
+                log("Remote sound playback skipped because the microphone is not published. Publish the microphone to send SoundPlayer audio to remote participants.", .warning)
+                return nil
+            }
+            guard isSoundPlayerReady(state), let playerNodeFormat = state.playerNodeFormat else {
+                log("Remote sound playback skipped because the remote sound path is temporarily unavailable.", .warning)
+                return nil
+            }
+            return playerNodeFormat
         }
 
-        guard isInputConnected else {
-            log("Remote sound playback skipped because the microphone is not published. Publish the microphone to send SoundPlayer audio to remote participants.", .warning)
-            return nil
-        }
+        guard let playerNodeFormat else { return nil }
 
-        guard let playerNodeFormat, let engine = soundPlayerNodes.engine, engine.isRunning else {
-            log("Remote sound playback skipped because the remote sound path is temporarily unavailable.", .warning)
-            return nil
-        }
-
-        // Convert buffer to engine format with a properly-sized converter.
+        // Convert buffer outside the state lock so resampling does not block lifecycle callbacks.
         let bufferToSchedule: AVAudioPCMBuffer
         if inputBuffer.format != playerNodeFormat {
             let outputBufferCapacity = AudioConverter.frameCapacity(from: inputBuffer.format,
@@ -324,36 +328,66 @@ extension MixerEngineObserver {
             bufferToSchedule = inputBuffer
         }
 
-        do {
-            return try soundPlayerNodes.play(bufferToSchedule, loop: loop)
-        } catch {
-            log("Failed to play sound remotely: \(error)", .debug)
-            return nil
+        return _state.read { state in
+            guard isSoundPlayerReady(state), state.playerNodeFormat == bufferToSchedule.format else {
+                log("Remote sound playback skipped because the remote sound path is temporarily unavailable.", .warning)
+                return nil
+            }
+
+            do {
+                return try state.soundPlayerNodes.play(bufferToSchedule, loop: loop)
+            } catch {
+                log("Failed to play sound remotely: \(error)", .debug)
+                return nil
+            }
         }
     }
 
     // Capture appAudio and apply conversion automatically suitable for internal audio engine.
     public func capture(appAudio inputBuffer: AVAudioPCMBuffer) {
-        guard let converter = converter(for: inputBuffer.format) else {
-            log("Failed to get converter for input buffer format: \(inputBuffer.format)", .warning)
-            return
+        let preparation: CapturePreparation = _state.mutate { state in
+            guard isAppAudioReady(state), let playerNodeFormat = state.playerNodeFormat else {
+                return .notReady
+            }
+
+            if let converter = state.converters[inputBuffer.format] {
+                return .ready(converter)
+            }
+
+            guard let newConverter = AudioConverter(from: inputBuffer.format, to: playerNodeFormat) else {
+                return .converterFailed
+            }
+
+            state.converters[inputBuffer.format] = newConverter
+            return .ready(newConverter)
         }
 
-        let buffer = converter.convert(from: inputBuffer)
-
-        let (isInputConnected, appNode) = _state.read {
-            ($0.isInputConnected, $0.appNode)
-        }
-
-        guard isInputConnected, let engine = appNode.engine, engine.isRunning else {
+        let converter: AudioConverter
+        switch preparation {
+        case .notReady:
             log("Engine is not running", .warning)
             return
+        case .converterFailed:
+            log("Failed to get converter for input buffer format: \(inputBuffer.format)", .warning)
+            return
+        case let .ready(resolved):
+            converter = resolved
         }
 
-        appNode.scheduleBuffer(buffer)
+        // Convert outside the state lock so resampling does not block lifecycle callbacks.
+        let buffer = converter.convert(from: inputBuffer)
 
-        if !appNode.isPlaying, let engine = appNode.engine, engine.isRunning {
-            appNode.play()
+        _state.read { state in
+            guard isAppAudioReady(state), state.playerNodeFormat == buffer.format else {
+                log("Engine is not running", .warning)
+                return
+            }
+
+            state.appNode.scheduleBuffer(buffer)
+
+            if !state.appNode.isPlaying, state.appNode.engine?.isRunning == true {
+                state.appNode.play()
+            }
         }
     }
 }
