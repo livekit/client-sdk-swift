@@ -28,11 +28,14 @@ import LiveKitTestSupport
 @Suite(.serialized, .tags(.networking), TestLimits.e2e)
 struct WebSocketPreparedTests {
     private static let headers = [(name: "Authorization", value: "Bearer test")]
+    /// No other suite registers ``TLSOptions`` for ::1: a registration for a host discards the connection prepared to
+    /// it, and suites run in parallel.
+    private static let host = "[::1]"
 
     @Test func socketOpensOverThePreparedConnection() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let prepared = try await Self.prepared(url)
 
@@ -48,11 +51,11 @@ struct WebSocketPreparedTests {
         let preparedServer = try FakeWebSocketServer(.idle)
         let otherServer = try FakeWebSocketServer(.idle)
         defer { preparedServer.cancel(); otherServer.cancel() }
-        let url = try await preparedServer.url()
+        let url = try await preparedServer.url(host: Self.host)
         defer { Self.discard(url) }
         let prepared = try await Self.prepared(url)
 
-        let socket = try await LiveKit.WebSocket(url: otherServer.url(), headers: Self.headers, timeoutInterval: 5)
+        let socket = try await LiveKit.WebSocket(url: otherServer.url(host: Self.host), headers: Self.headers, timeoutInterval: 5)
         defer { socket.close() }
         #expect(await socket.connection !== prepared)
         #expect(preparedConnection.copy()?.connection === prepared)
@@ -62,7 +65,7 @@ struct WebSocketPreparedTests {
     @Test func socketWithAnotherSchemeLeavesThePreparedConnection() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let prepared = try await Self.prepared(url)
         var components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
@@ -76,11 +79,11 @@ struct WebSocketPreparedTests {
     }
 
     /// A connection prepared under one set of TLS options is not taken once the host's options change: the socket's
-    /// handshake runs under the new ones. Dialed at ::1, a host no other suite registers options for.
+    /// handshake runs under the new ones.
     @Test func connectionPreparedUnderOtherTLSOptionsIsNotTaken() async throws {
         let server = try TLSOptionsTests.server(TLSOptionsTests.serverP12)
         defer { server.cancel() }
-        let url = try await server.url(host: "[::1]")
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         defer { LiveKitSDK.removeTLSOptions(forHost: "::1") }
         let roots = try TLSOptionsTests.rootCA()
@@ -98,10 +101,34 @@ struct WebSocketPreparedTests {
         #expect(prepared.stateUpdateHandler == nil)
     }
 
+    /// Registering the same options again also discards the prepared connection: the socket's handshake runs again,
+    /// and with it the evaluator.
+    @Test func connectionPreparedBeforeTheSameOptionsAreRegisteredAgainIsNotTaken() async throws {
+        let server = try TLSOptionsTests.server(TLSOptionsTests.serverP12)
+        defer { server.cancel() }
+        let url = try await server.url(host: Self.host)
+        defer { Self.discard(url) }
+        defer { LiveKitSDK.removeTLSOptions(forHost: "::1") }
+        let evaluator = TLSOptionsTests.RecordingEvaluator(refuses: false)
+        let options = try TLSOptions(trustRoots: TLSOptionsTests.rootCA(), serverIdentity: .name("localhost"),
+                                     evaluator: evaluator.evaluate)
+        LiveKitSDK.setTLSOptions(options, forHost: "::1")
+        let prepared = try await Self.prepared(url)
+        #expect(evaluator.hosts.copy() == ["::1"])
+
+        LiveKitSDK.setTLSOptions(options, forHost: "::1")
+        #expect(preparedConnection.copy() == nil)
+        let socket = try await LiveKit.WebSocket(url: url, headers: Self.headers, timeoutInterval: 5)
+        defer { socket.close() }
+        #expect(await socket.connection !== prepared)
+        #expect(evaluator.hosts.copy() == ["::1", "::1"])
+        #expect(prepared.stateUpdateHandler == nil)
+    }
+
     @Test func untakenConnectionIsCancelledAfterItsLifetime() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let prepared = try #require(LiveKit.WebSocket.prepare(url: url, lifetime: 0.2))
         try await poll(timeout: 5, for: "the lifetime to end") {
@@ -113,7 +140,7 @@ struct WebSocketPreparedTests {
     @Test func expiredConnectionIsNotTaken() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let prepared = try await Self.prepared(url)
         preparedConnection.mutate { $0?.expiry = 0 }
@@ -128,7 +155,7 @@ struct WebSocketPreparedTests {
     @Test func replacedConnectionIsClosed() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let first = try #require(LiveKit.WebSocket.prepare(url: url))
         try await server.accepted.wait()
@@ -147,7 +174,7 @@ struct WebSocketPreparedTests {
     func failureAfterTheRequestIsNotRetried(sending: Data, reset: Bool) async throws {
         let server = try FakeWebSocketServer(.dropUpgrade(sending: sending, reset: reset))
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         _ = try await Self.prepared(url)
 
@@ -165,7 +192,7 @@ struct WebSocketPreparedTests {
     func peerEndBeforeTheTakeDiscardsThePreparedConnection(closes: Bool) async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         _ = try await Self.prepared(url)
         try await server.accepted.wait()
@@ -183,7 +210,7 @@ struct WebSocketPreparedTests {
     @Test func rejectedTakeLeavesNoIdentityURL() async throws {
         let server = try FakeWebSocketServer(.tlsClientHello)
         defer { server.cancel() }
-        let url = try await #require(URL(string: server.url().absoluteString.replacingOccurrences(of: "ws:", with: "wss:")))
+        let url = try await #require(URL(string: server.url(host: Self.host).absoluteString.replacingOccurrences(of: "ws:", with: "wss:")))
         defer { Self.discard(url) }
         _ = try #require(LiveKit.WebSocket.prepare(url: url))
         let ended = try await Self.ended(server)
@@ -202,7 +229,7 @@ struct WebSocketPreparedTests {
     func firstReadIsHandedOverOnce(bufferFirst: Bool) async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         _ = try await Self.prepared(url)
         try await server.accepted.wait()
@@ -234,7 +261,7 @@ struct WebSocketPreparedTests {
     func socketReleasesThePreparedConnection(outcome: Outcome) async throws {
         let server = try FakeWebSocketServer(outcome == .closed ? .idle : .dropUpgrade(drops: false))
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let connection = try await WeakConnection(value: Self.prepared(url))
         let read = try #require(preparedConnection.copy()?.read)
@@ -274,7 +301,7 @@ struct WebSocketPreparedTests {
     func rejectedUpgradeIsNotSentAgain(status: Int) async throws {
         let server = try FakeWebSocketServer(.reject(status: status))
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         _ = try await Self.prepared(url)
 
@@ -289,7 +316,7 @@ struct WebSocketPreparedTests {
     @Test func stalledUpgradeTimesOutOnce() async throws {
         let server = try FakeWebSocketServer(.dropUpgrade(drops: false))
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         _ = try await Self.prepared(url)
 
@@ -304,7 +331,7 @@ struct WebSocketPreparedTests {
     /// The slot publishes a connection with its state handler installed, so a take that finds it at once cancels it
     /// for good. Each connection the slot displaces, replaced or taken unready, loses its handler.
     @Test func slotPublishesWithTheHandlerAndCancelsWhatItDisplaces() throws {
-        let url = try #require(URL(string: "ws://127.0.0.1:\(FakeWebSocketServer.unusedTCPPort())/rtc"))
+        let url = try #require(URL(string: "ws://\(Self.host):\(FakeWebSocketServer.unusedTCPPort())/rtc"))
         let published = StateSync<[Bool]>([])
         let observer = preparedConnection.onDidMutate
         preparedConnection.onDidMutate = { entry, previous in
@@ -333,7 +360,7 @@ struct WebSocketPreparedTests {
         let tls = upstream.scheme == "wss"
         let forwarder = try FakeWebSocketServer(.forward(host: #require(upstream.host), port: UInt16(upstream.port ?? (tls ? 443 : 80)), tls: tls))
         defer { forwarder.cancel() }
-        let url = try await "ws://127.0.0.1:\(#require(forwarder.url().port))\(upstream.percentEncodedPath)"
+        let url = try await "ws://\(Self.host):\(#require(forwarder.url(host: Self.host).port))\(upstream.percentEncodedPath)"
         let socketURL = try #require(URL(string: url))
         defer { Self.discard(socketURL) }
         let token = try TestEnvironment.liveKitServerToken(for: "prepared-\(UUID().uuidString)", identity: "prepared")

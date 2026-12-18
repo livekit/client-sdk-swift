@@ -21,6 +21,8 @@ import Network
 struct PreparedConnection {
     let id: UUID
     let endpoint: String
+    /// The host, as ``TLSOptions/key(_:)`` gives it.
+    let hostKey: String
     let connection: NWConnection
     /// The host's ``TLSOptions`` when it was prepared, which its handshake ran under.
     let tlsOptions: TLSOptions?
@@ -75,8 +77,8 @@ extension WebSocket {
         let parameters = makeParameters(url: url, timeoutInterval: .defaultSocketConnect, tlsOptions: tlsOptions,
                                         clientIdentityURL: { discardPrepared(id) ? nil : read.copy().takenBy })
         let connection = NWConnection(to: .url(url), using: parameters)
-        let entry = PreparedConnection(id: id, endpoint: endpoint, connection: connection, tlsOptions: tlsOptions,
-                                       expiry: clock_gettime_nsec_np(CLOCK_MONOTONIC) + UInt64(lifetime * 1_000_000_000), read: read)
+        let entry = PreparedConnection(id: id, endpoint: endpoint, hostKey: TLSOptions.key(url.host ?? ""), connection: connection,
+                                       tlsOptions: tlsOptions, expiry: clock_gettime_nsec_np(CLOCK_MONOTONIC) + UInt64(lifetime * 1_000_000_000), read: read)
         let replaced = preparedConnection.mutate { prepared in
             defer { prepared = entry }
             connection.stateUpdateHandler = { [weak connection] state in
@@ -119,8 +121,9 @@ extension WebSocket {
     }
 
     /// Takes the prepared connection when it goes where `url` does and is of use: ready, with nothing read, unexpired,
-    /// on a usable path, and made under the host's ``TLSOptions`` as registered now. The caller sends the upgrade request on it, reads the response with ``receive(_:_:)``,
-    /// and cancels it. One that goes where `url` does but is of no use is cancelled.
+    /// on a usable path, and made under the host's ``TLSOptions`` as registered now (a registration since cancels it).
+    /// The caller sends the upgrade request on it, reads the response with ``receive(_:_:)``, and cancels it. One that
+    /// goes where `url` does but is of no use is cancelled.
     static func takePrepared(for url: URL) -> PreparedConnection? {
         guard let endpoint = endpoint(of: url) else { return nil }
         let (taken, rejected) = preparedConnection.mutate { prepared -> (PreparedConnection?, NWConnection?) in
@@ -164,6 +167,17 @@ extension WebSocket {
         default: failure?.internalError is WebSocketUpgradeFailure ? "an HTTP answer" : "an error"
         }
         log("Prepared connection, \(age) ms old, got \(received) to the upgrade request: \(error)")
+    }
+
+    /// Cancels the prepared connection to `key`'s host, as ``TLSOptions/key(_:)`` gives it: its handshake ran under the
+    /// options registered before.
+    static func discardPrepared(forHostKey key: String) {
+        let discarded = preparedConnection.mutate { prepared -> NWConnection? in
+            guard let entry = prepared, entry.hostKey == key else { return nil }
+            prepared = nil
+            return entry.connection
+        }
+        if let discarded { cancel(discarded) }
     }
 
     /// Whether the connection was still the prepared one, untaken: it is then cancelled.

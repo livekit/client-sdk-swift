@@ -119,8 +119,10 @@ public extension LiveKitSDK {
     ///   - options: The options, or `nil` to remove them.
     ///   - host: The host they apply to.
     static func setTLSOptions(_ options: TLSOptions?, forHost host: String) {
-        tlsOptionsByHost.mutate { $0[TLSOptions.key(host)] = options }
-        // A kept-alive connection would carry on under the decision of its handshake.
+        let key = TLSOptions.key(host)
+        tlsOptionsByHost.mutate { $0[key] = options }
+        // A prepared or kept-alive connection would carry on under the decision of its handshake.
+        WebSocket.discardPrepared(forHostKey: key)
         HTTP.closeConnections()
     }
 
