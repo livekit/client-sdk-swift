@@ -117,16 +117,41 @@ public class CameraCapturer: VideoCapturer, @unchecked Sendable {
     }
 
     /// Switches the camera position between `.front` and `.back` if supported by the device.
+    ///
+    /// - Note: Each call flips the camera once, and overlapping calls run in order. To get one flip
+    ///   per gesture, disable or debounce the control until the call returns.
+    ///
+    /// ```swift
+    /// struct FlipCameraButton: View {
+    ///     let capturer: CameraCapturer
+    ///     @State private var isFlipping = false
+    ///
+    ///     var body: some View {
+    ///         Button("Flip Camera", action: flip)
+    ///             .disabled(isFlipping)
+    ///     }
+    ///
+    ///     private func flip() {
+    ///         isFlipping = true
+    ///         Task {
+    ///             defer { isFlipping = false }
+    ///             _ = try? await capturer.switchCameraPosition()
+    ///         }
+    ///     }
+    /// }
+    /// ```
     @objc
     @discardableResult
     public func switchCameraPosition() async throws -> Bool {
-        // Cannot toggle if current position is unknown
-        guard position != .unspecified else {
-            log("Failed to toggle camera position", .error)
-            throw LiveKitError(.invalidState, message: "Failed to toggle camera position")
+        try await restart {
+            let position = self.position
+            // Cannot toggle if current position is unknown
+            guard position != .unspecified else {
+                self.log("Failed to toggle camera position", .error)
+                throw LiveKitError(.invalidState, message: "Failed to toggle camera position")
+            }
+            return self.options.copyWith(device: .value(nil), position: .value(position == .front ? .back : .front))
         }
-
-        return try await set(cameraPosition: position == .front ? .back : .front)
     }
 
     /// Sets the camera's position to `.front` or `.back` when supported.
@@ -134,20 +159,20 @@ public class CameraCapturer: VideoCapturer, @unchecked Sendable {
     @discardableResult
     public func set(cameraPosition position: AVCaptureDevice.Position) async throws -> Bool {
         log("set(cameraPosition:) \(position)")
-        let newOptions = options.copyWith(
-            device: .value(nil),
-            position: .value(position),
-        )
-        return try await set(options: newOptions)
+        return try await restart { self.options.copyWith(device: .value(nil), position: .value(position)) }
     }
 
     /// Sets new options at runtime and resstarts capturing.
     @objc
     @discardableResult
     public func set(options newOptions: CameraCaptureOptions) async throws -> Bool {
-        log("set(options:) \(options)")
+        try await restart { newOptions }
+    }
 
-        return try await restartSerialRunner.run {
+    private func restart(with makeOptions: @escaping @Sendable () throws -> CameraCaptureOptions) async throws -> Bool {
+        try await restartSerialRunner.run {
+            let newOptions = try makeOptions()
+            self.log("set(options:) \(newOptions)")
             self._cameraCapturerState.mutate { $0.options = newOptions }
             _ = try await self.stopCapture()
             return try await self.startCapture()
