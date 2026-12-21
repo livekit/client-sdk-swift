@@ -147,11 +147,11 @@ public class CameraCapturer: VideoCapturer, @unchecked Sendable {
     public func set(options newOptions: CameraCaptureOptions) async throws -> Bool {
         log("set(options:) \(options)")
 
-        // Update to new options
-        _cameraCapturerState.mutate { $0.options = newOptions }
-
-        // Restart capturer
-        return try await restartCapture()
+        return try await restartSerialRunner.run {
+            self._cameraCapturerState.mutate { $0.options = newOptions }
+            _ = try await self.stopCapture()
+            return try await self.startCapture()
+        }
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
