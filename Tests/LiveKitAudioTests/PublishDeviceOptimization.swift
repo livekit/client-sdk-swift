@@ -15,10 +15,8 @@
  */
 
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 @Suite(.serialized, .tags(.audio, .e2e)) struct PublishDeviceOptimizationTests {
     // For testing remote server:

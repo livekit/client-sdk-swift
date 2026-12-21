@@ -16,11 +16,9 @@
 
 @preconcurrency import AVFoundation
 @testable import LiveKit
+import LiveKitTestSupport
 import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 @Suite(.serialized, .tags(.audio)) struct AudioManagerTests {
     // Test legacy audio device module's startLocalRecording().

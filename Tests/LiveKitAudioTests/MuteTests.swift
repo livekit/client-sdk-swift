@@ -15,11 +15,9 @@
  */
 
 @testable import LiveKit
+import LiveKitTestSupport
 import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 struct TestEngineTransition {
     let outputEnabled: ValueOrAbsent<Bool>

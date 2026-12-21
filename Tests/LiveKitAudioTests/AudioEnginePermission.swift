@@ -16,10 +16,8 @@
 
 @preconcurrency import AVFoundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 @Suite(.serialized, .tags(.audio)) struct AudioEnginePermissionTests {
     #if os(iOS) || os(visionOS) || os(tvOS)
