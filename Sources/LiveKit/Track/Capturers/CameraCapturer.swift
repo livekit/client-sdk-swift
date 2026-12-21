@@ -118,8 +118,9 @@ public class CameraCapturer: VideoCapturer, @unchecked Sendable {
 
     /// Switches the camera position between `.front` and `.back` if supported by the device.
     ///
-    /// - Note: Each call flips the camera once, and overlapping calls run in order. To get one flip
-    ///   per gesture, disable or debounce the control until the call returns.
+    /// - Note: Each queued switch chooses the opposite of the current position when its turn begins.
+    ///   Overlapping calls run in order. To get one flip per gesture, disable or debounce the control
+    ///   until the call returns.
     ///
     /// ```swift
     /// struct FlipCameraButton: View {

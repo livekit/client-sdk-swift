@@ -75,7 +75,7 @@ struct VideoCapturerTests {
         }
         try await firstCalling.wait()
         try await secondCalling.wait()
-        // Lets both switches read the position they start from while the restart still holds the capturer.
+        // Gives both calls time to reach the restart path.
         try await Task.sleep(nanoseconds: 100_000_000)
         capturer.releaseStop.resume(returning: ())
 
