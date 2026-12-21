@@ -268,7 +268,7 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
             logMissingHandler(topic: info.topic, id: info.id, identity: identity)
             return
         }
-        // Awaited by the core, like an ordered text stream.
+        // Acknowledged when this returns, like an ordered text stream.
         do {
             try await handler(reader, Participant.Identity(from: identity))
         } catch {
@@ -290,8 +290,8 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
             Task.detachedDiscarding { try await handler(reader, participantIdentity) }
             return
         }
-        // The core awaits this call, and holds back the streams that follow this one on the wire
-        // until it returns.
+        // Acknowledged when this returns. Until then the core holds back the streams that follow
+        // this one on the wire.
         do {
             try await handler(reader, participantIdentity)
         } catch {

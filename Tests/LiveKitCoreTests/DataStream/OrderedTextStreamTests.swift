@@ -43,9 +43,9 @@ private actor TestGate {
 
 // MARK: - Ordered topics
 
-/// The Rust core keeps the order: it awaits each handler call, and holds back the streams that
-/// follow on the wire until the call returns. These are the v1 behavioral specs, pointed at the
-/// coordinator.
+/// The Rust core keeps the order: it calls the handlers in open order, and holds back the streams
+/// that follow on the wire until the earlier handler returns. These are the v1 behavioral specs,
+/// pointed at the coordinator.
 extension IncomingStreamManagerTests {
     private func isAbnormalEnd(_ error: StreamError) -> Bool {
         if case .abnormalEnd = error { return true }
