@@ -18,10 +18,8 @@ import AVFoundation
 import CoreVideo
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// The binder is what makes a burst of `VideoView.track` / `isEnabled` writes converge on the last
 /// one. No view, no WebRTC: a recording fake stands in for the track. Nothing is polled except

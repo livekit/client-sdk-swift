@@ -16,11 +16,9 @@
 
 import Foundation
 @testable import LiveKit
+import LiveKitTestSupport
 @preconcurrency import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 @Suite(.tags(.e2ee, .concurrency))
 struct E2EEThreadTests {

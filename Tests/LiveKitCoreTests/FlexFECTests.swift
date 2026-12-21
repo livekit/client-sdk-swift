@@ -16,11 +16,9 @@
 
 import Foundation
 @testable import LiveKit
+import LiveKitTestSupport
 import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 @Suite(.tags(.media))
 struct FECProtectionTests {

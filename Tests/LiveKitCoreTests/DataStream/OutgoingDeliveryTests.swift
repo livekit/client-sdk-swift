@@ -17,10 +17,8 @@
 import Foundation
 @testable import LiveKit
 import LiveKitFFI
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// The outgoing delegate is `async`, so a transport failure propagates back to the call that caused
 /// it. While it returned `Void` neither of these held: a failed send was swallowed, `write` resolved

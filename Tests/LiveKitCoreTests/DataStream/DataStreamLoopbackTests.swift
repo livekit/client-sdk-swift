@@ -17,10 +17,8 @@
 import Foundation
 @testable import LiveKit
 import LiveKitFFI
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Sends through an outgoing manager whose delegate hands every packet to an incoming manager, so
 /// each framing the core picks for its recipients (inline, compressed, legacy multi-packet) is

@@ -17,10 +17,8 @@
 import Foundation
 @testable import LiveKit
 import LiveKitFFI
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 @Suite(.tags(.networking))
 struct TokenSourceTests {

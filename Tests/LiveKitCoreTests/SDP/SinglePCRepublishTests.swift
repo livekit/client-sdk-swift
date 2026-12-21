@@ -16,11 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Unpublishing in single PC mode leaves an `inactive` m-section whose transceiver `removeTrack`
 /// has stopped. That section is the only thing the removed `mungeInactiveToRecvOnlyForMedia` ever

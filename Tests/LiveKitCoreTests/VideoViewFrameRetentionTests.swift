@@ -17,10 +17,8 @@
 import CoreVideo
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 #if os(iOS) || os(macOS)
 import MetalKit

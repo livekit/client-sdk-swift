@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 @Suite(.serialized, .tags(.e2e), TestLimits.e2e) final class RoomTests: @unchecked Sendable {
     @Test func roomProperties() async throws {

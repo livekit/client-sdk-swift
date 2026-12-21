@@ -16,11 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Reconnect triggers that fire together must start one reconnect.
 ///

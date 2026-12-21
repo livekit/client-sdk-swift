@@ -16,11 +16,9 @@
 
 import Foundation
 @testable import LiveKit
+import LiveKitTestSupport
 import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 /// The offer bundled with the JOIN request is answered over the signal channel. Were that
 /// answer sent before the JoinResponse, the connect-response gate would drop it.

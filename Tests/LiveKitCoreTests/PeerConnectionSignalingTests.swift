@@ -29,10 +29,8 @@
 import Combine
 import CoreVideo
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 // MARK: - SignalingMode
 

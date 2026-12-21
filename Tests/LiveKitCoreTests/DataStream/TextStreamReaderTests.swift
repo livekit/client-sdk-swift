@@ -17,10 +17,8 @@
 import Foundation
 @testable import LiveKit
 import LiveKitFFI
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Exercises every ``TextStreamReader`` interface (iterating, `readAll()`) against a reader minted by
 /// the UniFFI incoming manager: a real `IncomingDataStreamManager` is fed data stream packets, the

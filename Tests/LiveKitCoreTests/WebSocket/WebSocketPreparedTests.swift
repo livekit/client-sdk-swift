@@ -16,11 +16,9 @@
 
 import Foundation
 @testable import LiveKit
+import LiveKitTestSupport
 import Network
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 /// The connection `WebSocket.prepare` opens ahead of a socket: the next socket to the same endpoint opens over it, a
 /// failure after the upgrade request is sent reaches the caller as on a fresh connection, and nothing keeps it past its

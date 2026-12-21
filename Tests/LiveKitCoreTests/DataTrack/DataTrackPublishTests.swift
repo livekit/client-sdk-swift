@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Publish-time behavior: options and metadata, error cases, and encryption modes.
 @Suite(.serialized, .tags(.dataTrack, .e2e), TestLimits.e2e)

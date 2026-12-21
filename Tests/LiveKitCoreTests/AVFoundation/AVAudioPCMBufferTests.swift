@@ -16,10 +16,8 @@
 
 import AVFoundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 extension AVAudioCommonFormat: @retroactive CustomTestStringConvertible {
     public var testDescription: String {

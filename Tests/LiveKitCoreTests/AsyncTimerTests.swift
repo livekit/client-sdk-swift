@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// `AsyncTimer` only guarantees "fires no earlier than the interval", so "did
 /// fire" assertions wait for the event and "did not fire" assertions are bounded

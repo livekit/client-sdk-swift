@@ -17,10 +17,8 @@
 import CoreVideo
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// After a burst of `track` / `isEnabled` writes, the sink a ``VideoView`` holds on a track and the
 /// native renderer it hosts must both match the last write, never an earlier one. Headless: local

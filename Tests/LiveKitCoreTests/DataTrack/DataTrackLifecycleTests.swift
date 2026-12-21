@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Data track lifecycle: join-time announcements, publication lifetime, and reconnects.
 @Suite(.serialized, .tags(.dataTrack, .e2e), TestLimits.e2e)

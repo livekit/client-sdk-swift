@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// The v2 receive path through the coordinator: single-packet (inline) streams.
 extension IncomingStreamManagerTests {

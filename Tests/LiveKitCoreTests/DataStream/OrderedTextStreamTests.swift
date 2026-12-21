@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// One-shot latch: `wait()` suspends until `open()`; waiters after `open()` pass through.
 private actor TestGate {

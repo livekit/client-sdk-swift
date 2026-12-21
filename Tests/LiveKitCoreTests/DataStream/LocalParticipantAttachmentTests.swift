@@ -17,10 +17,8 @@
 import Foundation
 @testable import LiveKit
 import LiveKitFFI
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Files attached to a one-shot `sendText`: the order and IDs on the wire, and how a failure or a
 /// cancel ends the call.

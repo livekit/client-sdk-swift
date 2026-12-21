@@ -18,10 +18,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 @Suite(.tags(.broadcast), .serialized)
 struct BroadcastScreenCapturerTests {

@@ -16,10 +16,8 @@
 
 import AVFAudio
 import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 @Suite(.tags(.audio)) struct AudioMixRecorderTests {
     let audioSettings16k: [String: Any] = [

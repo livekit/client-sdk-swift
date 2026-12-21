@@ -16,11 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// A resume that fails is not repeated: the next attempt rejoins from scratch.
 @Suite(.tags(.networking, .e2e), TestLimits.e2e)

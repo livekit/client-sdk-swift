@@ -16,11 +16,9 @@
 
 import Foundation
 @testable import LiveKit
+import LiveKitTestSupport
 import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 @Suite(.serialized, .tags(.dataChannel, .e2e, .e2ee), TestLimits.e2e) final class EncryptedDataChannelTests: @unchecked Sendable {
     private let _receivedData = StateSync(Data())
