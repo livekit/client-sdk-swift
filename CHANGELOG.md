@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.22.0
+
+### Minor Changes
+
+- Add `LiveKitSDK.setFlexFECEnabled` and `VideoPublishOptions.fecProtection` to send FlexFEC for a published video track without simulcast with the same modes and levels as subscriber FEC protection, and `fecPacketsSent` and `fecBytesSent` to `OutboundRtpStreamStatistics` - [#1220](https://github.com/livekit/client-sdk-swift/pull/1220) ([@cloudwebrtc](https://github.com/cloudwebrtc))
+- Add `RoomOptions.flexFEC`, enabled by default, and `LocalTrackPublication.set(fecProtection:)`: published video without simulcast and subscribed video now use adaptive FlexFEC by default, kept across full reconnects, and disabling the option keeps `flexfec-03` out of negotiation. `LiveKitSDK.setFlexFECEnabled` now defaults to enabled. - [#1270](https://github.com/livekit/client-sdk-swift/pull/1270) ([@cloudwebrtc](https://github.com/cloudwebrtc))
+- Add `RemoteTrackPublication.set(fecProtection:)` to request FlexFEC protection (disabled, adaptive, fixed or minimum, at a low, medium or high level) from the server for a subscribed video track - [#1220](https://github.com/livekit/client-sdk-swift/pull/1220) ([@cloudwebrtc](https://github.com/cloudwebrtc))
+- Add `TLSOptions` and `LiveKitSDK.setTLSOptions(_:forHost:)` for the SDK's own TLS connections to a host: the Network.framework signal connection and the SDK's HTTP requests (connection validation and the Cloud region lookup). `trustRoots` (`.system`, `.systemPlus`, `.only`) decides who may issue the server certificate and `serverIdentity` (`.hostName`, `.name`, `.publicKey`) how the server is recognized: by the URL host, by a name in place of the URL host for a server dialed by IP address, or by a pinned leaf key (SPKI SHA-256, as in OkHttp and `NSPinnedDomains`) for devices with long-lived certificates. A `TLSClientIdentity`, a client certificate with its chain, answers mutual TLS, and an `evaluator` (a block returning `NO` in Objective-C) can refuse a server after the SDK's checks pass. Hosts without options, and options without a client identity, keep the system defaults, including the macOS keychain's preferred identity. The region lookup now goes through the SDK's own session, like connection validation, so a class registered with `URLProtocol.registerClass(_:)` no longer sees it. `EndpointTokenSource` keeps `URLSession.shared`. - [#1266](https://github.com/livekit/client-sdk-swift/pull/1266) ([@afgarcia86](https://github.com/afgarcia86))
+
+### Patch Changes
+
+- Fix overlapping camera switches leaving `CameraCapturer` unable to switch or restart again. Overlapping switches now run in order. When its turn begins, each one chooses the opposite of the current position. - [#1280](https://github.com/livekit/client-sdk-swift/pull/1280) ([@pblazej](https://github.com/pblazej))
+- The CocoaPods specs (`LiveKitClient` and the generated `LiveKitClient-XCFramework`) now declare Swift 5.9 and 6.2. CocoaPods compiles the SDK in Swift 6 mode by default, and in Swift 5 mode when the Podfile's `supports_swift_versions` excludes 6. LiveKitFFI is updated to 0.18.0, whose podspec keeps the FFI bindings in Swift 5 mode - [#1212](https://github.com/livekit/client-sdk-swift/pull/1212) ([@pblazej](https://github.com/pblazej))
+- Prevent an in-flight SDP offer from being signaled after its peer connection transport closes. - [#1269](https://github.com/livekit/client-sdk-swift/pull/1269) ([@xianshijing-lk](https://github.com/xianshijing-lk))
+- Publishing a track now registers it with the server before negotiating. - [#1224](https://github.com/livekit/client-sdk-swift/pull/1224) ([@xianshijing-lk](https://github.com/xianshijing-lk))
+- prepareConnection now opens the network connection that the next connect to the same server uses for its signal connection, so that connect skips the TCP and TLS handshakes. It throws `LiveKitError(.cancelled)` when the calling task is cancelled, at entry or, with LiveKit Cloud and a token, after the region lookup. - [#1256](https://github.com/livekit/client-sdk-swift/pull/1256) ([@pblazej](https://github.com/pblazej))
+- Prevent an in-flight subscription from restoring a retired remote publication or leaving its track started after unpublish. - [#1224](https://github.com/livekit/client-sdk-swift/pull/1224) ([@xianshijing-lk](https://github.com/xianshijing-lk))
+- Republishing a track after unpublishing it no longer reports the removed publication's SID. - [#1224](https://github.com/livekit/client-sdk-swift/pull/1224) ([@xianshijing-lk](https://github.com/xianshijing-lk))
+- Fix RemoteTrackPublication.set(enabled:) and set(preferredFPS:) lowering a subscribed simulcast track to its lowest layer when adaptive stream is off, since the server starts such a subscription at high quality - [#1220](https://github.com/livekit/client-sdk-swift/pull/1220) ([@cloudwebrtc](https://github.com/cloudwebrtc))
+- Keep the track settings set on a remote track without adaptive stream, such as a pause, when the track is resubscribed or its access is restored, instead of resetting them to defaults - [#1220](https://github.com/livekit/client-sdk-swift/pull/1220) ([@cloudwebrtc](https://github.com/cloudwebrtc))
+- Update LiveKitWebRTC to 150.7871.09, which fixes a crash in send statistics when FlexFEC is negotiated on a simulcast sender - [#1220](https://github.com/livekit/client-sdk-swift/pull/1220) ([@cloudwebrtc](https://github.com/cloudwebrtc))
+
 ## 2.21.0
 
 ### Minor Changes
