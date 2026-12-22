@@ -14,9 +14,7 @@
  * limitations under the License.
  */
 
-#if !COCOAPODS && !LK_XCFRAMEWORK
-import LiveKitNanopb
-#endif
+internal import LiveKitFFI
 import Combine
 import Foundation
 
@@ -41,7 +39,7 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
     /// video-only
     public var dimensions: Dimensions? { _state.dimensions }
 
-    public var isSimulcasted: Bool { _state.isSimulcasted }
+    public var isSimulcasted: Bool { _state.simulcasted }
 
     /// MIME type of the ``Track``.
     public var mimeType: String { _state.mimeType }
@@ -62,10 +60,10 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         let kind: Track.Kind
         let source: Track.Source
 
-        var track: Track?
         var name: String
         var mimeType: String
-        var isSimulcasted: Bool = false
+        var simulcasted: Bool
+        var track: Track?
         var dimensions: Dimensions?
         // subscription permission
         var isSubscriptionAllowed = true
@@ -86,29 +84,23 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         var isSubscribePreferred: Bool?
         var isMetadataMuted: Bool = false
         var encryptionType: EncryptionType = .none
-
-        var latestInfo: Livekit_TrackInfo?
-
-        var audioTrackFeatures: Set<Livekit_AudioTrackFeature>?
     }
 
+    let nativePublication: LiveKitFFI.TrackPublication?
     let _state: StateSync<State>
 
-    init(info: Livekit_TrackInfo, participant: Participant) {
+    init(info: LiveKitFFI.PublicationValues, participant: Participant, native: LiveKitFFI.TrackPublication? = nil) {
+        nativePublication = native
         _state = StateSync(State(
             sid: Track.Sid(from: info.sid),
-            kind: info.type.toLKType(),
-            source: info.source.toLKType(),
+            kind: info.kind == .audio ? .audio : .video,
+            source: info.source.lkType,
             name: info.name,
             mimeType: info.mimeType,
-            isSimulcasted: info.simulcast,
-            dimensions: info.type == .video ? Dimensions(width: Int32(info.width), height: Int32(info.height)) : nil,
-            isMetadataMuted: info.muted,
-            encryptionType: info.encryption.toLKType(),
-            // owned: `info` is a view into the decoded signal message, which a
-            // stored view would pin for this publication's whole lifetime
-            latestInfo: info.owned(),
-            audioTrackFeatures: Set(info.audioFeatures),
+            simulcasted: info.simulcasted,
+            dimensions: info.kind == .video ? Dimensions(width: Int32(info.width), height: Int32(info.height)) : nil,
+            isMetadataMuted: participant is LocalParticipant ? native?.isMuted() ?? info.muted : info.muted,
+            encryptionType: info.encryptionType.lkType,
         ))
 
         self.participant = participant
@@ -132,7 +124,10 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
                 }
             }
 
-            notifyObjectWillChange()
+            // An attached track invalidates its publication when the effective mute changes.
+            if newState.track == nil || newState.isMetadataMuted == oldState.isMetadataMuted {
+                notifyObjectWillChange()
+            }
         }
     }
 
@@ -154,22 +149,24 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         }
     }
 
-    func updateFromInfo(info: Livekit_TrackInfo) {
-        _state.mutate {
-            // only muted and name can conceivably update
-            $0.name = info.name
-            $0.isSimulcasted = info.simulcast
-            $0.mimeType = info.mimeType
-            $0.dimensions = info.type == .video ? Dimensions(width: Int32(info.width), height: Int32(info.height)) : nil
+    func applyMuted(_ muted: Bool) {
+        (self as? RemoteTrackPublication)?.set(metadataMuted: muted)
+        track?.set(muted: muted)
+    }
 
-            // store the whole info (owned: `info` is a view into the decoded
-            // signal message, which it would otherwise pin in memory)
-            $0.latestInfo = info.owned()
+    func updateFromInfo(info: LiveKitFFI.PublicationValues) {
+        let dimensions = info.kind == .video ? Dimensions(width: Int32(info.width), height: Int32(info.height)) : nil
+        guard _state.read({ $0.name != info.name || $0.mimeType != info.mimeType || $0.simulcasted != info.simulcasted || $0.dimensions != dimensions }) else { return }
+        _state.mutate {
+            $0.name = info.name
+            $0.mimeType = info.mimeType
+            $0.simulcasted = info.simulcasted
+            $0.dimensions = dimensions
         }
     }
 
     @discardableResult
-    func set(track newValue: Track?) async -> Track? {
+    func set(track newValue: Track?) -> Track? {
         // keep ref to old value
         let oldValue = track
         // continue only if updated
@@ -200,26 +197,24 @@ extension TrackPublication: TrackDelegateInternal {
     public func track(_: Track, didUpdateIsMuted isMuted: Bool, shouldSendSignal: Bool) {
         log("isMuted: \(isMuted) shouldSendSignal: \(shouldSendSignal)")
 
+        guard shouldSendSignal else {
+            notifyMute(isMuted)
+            return
+        }
         Task.detachedDiscarding {
-            let participant = try await self.requireParticipant()
-            let room = try participant.requireRoom()
+            guard let native = self.nativePublication else { throw LiveKitError(.invalidState) }
+            do { try await native.setMuted(muted: isMuted) } catch { throw LiveKitError.mappingNative(error) }
+            self.notifyMute(isMuted)
+        }
+    }
 
-            if shouldSendSignal {
-                try await room.signalClient.sendMuteTrack(trackSid: self.sid, muted: isMuted)
-            }
-
-            participant.delegates.notify {
-                $0.participant?(participant, trackPublication: self, didUpdateIsMuted: isMuted)
-            }
-            room.delegates.notify {
-                $0.room?(room, participant: participant, trackPublication: self, didUpdateIsMuted: self.isMuted)
-            }
-
-            // TrackPublication.isMuted is a computed property depending on Track.isMuted
-            // so emit event on TrackPublication when Track.isMuted updates
-            Task { @MainActor in
-                self.objectWillChange.send()
-            }
+    private func notifyMute(_ muted: Bool) {
+        guard let participant, let room = participant._room else { return }
+        participant.delegates.notify {
+            $0.participant?(participant, trackPublication: self, didUpdateIsMuted: muted)
+        }
+        room.delegates.notify {
+            $0.room?(room, participant: participant, trackPublication: self, didUpdateIsMuted: muted)
         }
     }
 }

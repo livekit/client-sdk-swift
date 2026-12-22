@@ -26,7 +26,7 @@ public extension Participant {
     }
 
     var agentState: AgentState {
-        _state.agentAttributes?.lkAgentState ?? .idle
+        _state.agentState
     }
 
     @objc
@@ -38,7 +38,7 @@ public extension Participant {
 public extension Participant {
     private var publishingOnBehalf: [Participant.Identity: Participant] {
         guard let _room else { return [:] }
-        return _room.allParticipants.filter { $0.value._state.agentAttributes?.lkPublishOnBehalf == identity?.stringValue }
+        return _room.allParticipants.filter { $0.value._state.publishOnBehalf == identity?.stringValue }
     }
 
     /// The avatar worker participant associated with the agent.

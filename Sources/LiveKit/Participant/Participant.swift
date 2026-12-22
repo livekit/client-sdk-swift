@@ -14,9 +14,7 @@
  * limitations under the License.
  */
 
-#if !COCOAPODS && !LK_XCFRAMEWORK
-import LiveKitNanopb
-#endif
+internal import LiveKitFFI
 internal import LiveKitWebRTC
 import Combine
 import Foundation
@@ -86,8 +84,6 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
         _state.trackPublications.values.filter { $0.kind == .video }
     }
 
-    var info: Livekit_ParticipantInfo?
-
     // Reference to the Room this Participant belongs to
     weak var _room: Room?
 
@@ -102,8 +98,6 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
         var lastSpokeAt: Date?
         var metadata: String?
         var joinedAt: Date?
-        var sessionJoinedAt: Int64 = 0
-        var sessionJoinedAtMs: Int64 = 0
         var kind: Kind = .unknown
         var state: ParticipantState = .unknown
         var connectionQuality: ConnectionQuality = .unknown
@@ -113,21 +107,19 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
         // (SIDs rotate when the publisher republishes after a full reconnect).
         var dataTracks: [RemoteDataTrack] = []
         var attributes = [String: String]()
-        var agentAttributes: AgentAttributes?
-        // Mirrored out of `info` so they can be read off the signaling thread: the outgoing data
-        // stream registry reads both per send, from the FFI's own threads.
+        // Agent properties are server-confirmed. Local commands update raw attributes immediately.
+        var agentState: AgentState = .idle
+        var publishOnBehalf: String?
         var clientProtocol: ClientProtocol = .v0
         var capabilities: [ClientCapability] = []
-    }
 
-    struct InternalState: Equatable, Hashable {
-        var enabledPublishVideoCodecs: [VideoCodec] = []
+        mutating func confirmAgentAttributes() {
+            agentState = attributes["lk.agent.state"].flatMap(AgentState.init(rawValue:)) ?? .idle
+            publishOnBehalf = attributes["lk.publish_on_behalf"]
+        }
     }
 
     let _state: StateSync<State>
-
-    // States that do not require `objectWillChange` for Swift UI.
-    let _internalState = StateSync(InternalState())
 
     let _publishSerialRunner = SerialRunnerActor<LocalTrackPublication?>()
 
@@ -145,8 +137,9 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
             guard let self, let room = _room else { return }
 
             if newState.isSpeaking != oldState.isSpeaking {
-                delegates.notify(label: { "participant.didUpdate isSpeaking: \(self.isSpeaking)" }) {
-                    $0.participant?(self, didUpdateIsSpeaking: self.isSpeaking)
+                let speaking = newState.isSpeaking
+                delegates.notify(label: { "participant.didUpdate isSpeaking: \(speaking)" }) {
+                    $0.participant?(self, didUpdateIsSpeaking: speaking)
                 }
             }
 
@@ -191,6 +184,12 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
                 }
             }
 
+            if self is LocalParticipant, newState.sid != nil, newState.permissions != oldState.permissions {
+                let permissions = newState.permissions
+                delegates.notify { $0.participant?(self, didUpdatePermissions: permissions) }
+                room.delegates.notify { $0.room?(room, participant: self, didUpdatePermissions: permissions) }
+            }
+
             // state updated
             if newState.state != oldState.state {
                 delegates.notify(label: { "participant.didUpdate state: \(newState.state)" }) {
@@ -200,36 +199,23 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
                     $0.room?(room, participant: self, didUpdateState: newState.state)
                 }
 
-                guard let identity = identity?.stringValue else { return }
-                if oldState.state != .active, newState.state == .active {
+                if let identity = newState.identity?.stringValue, newState.state == .active {
                     Task {
                         await room.activeParticipantCompleters.resume(returning: (), for: identity)
                     }
-                } else if oldState.state == .active, newState.state != .active {
+                } else if let identity = newState.identity?.stringValue, oldState.state == .active {
                     Task {
                         await room.activeParticipantCompleters.resume(throwing: LiveKitError(.participantRemoved, message: "Participant removed \(identity)"), for: identity)
                     }
                 }
             }
-
-            // connection quality updated
             if newState.connectionQuality != oldState.connectionQuality {
-                delegates.notify(label: { "participant.didUpdate connectionQuality: \(self.connectionQuality)" }) {
-                    $0.participant?(self, didUpdateConnectionQuality: self.connectionQuality)
-                }
-                room.delegates.notify(label: { "room.didUpdate connectionQuality: \(self.connectionQuality)" }) {
-                    $0.room?(room, participant: self, didUpdateConnectionQuality: self.connectionQuality)
-                }
+                delegates.notify { $0.participant?(self, didUpdateConnectionQuality: newState.connectionQuality) }
+                room.delegates.notify { $0.room?(room, participant: self, didUpdateConnectionQuality: newState.connectionQuality) }
             }
-
-            // Notify when state mutates
             Task { @MainActor in
-                // Notify Participant
                 self.objectWillChange.send()
-                if let room = self._room {
-                    // Notify Room
-                    room.objectWillChange.send()
-                }
+                self._room?.objectWillChange.send()
             }
         }
     }
@@ -254,71 +240,59 @@ public class Participant: NSObject, @unchecked Sendable, ObservableObject, Logga
 
     func add(publication: TrackPublication) {
         _state.mutate { $0.trackPublications[publication.sid] = publication }
-        publication.track?._state.mutate { $0.sid = publication.sid }
     }
 
-    /// Match the server's session order without losing seconds to the public Date's millisecond precision.
-    func isOlderSession(_ info: Livekit_ParticipantInfo) -> Bool {
-        _state.read {
-            guard let sid = $0.sid?.stringValue, !sid.isEmpty, !info.sid.isEmpty, sid != info.sid else { return false }
-            if info.joinedAt != $0.sessionJoinedAt {
-                return info.joinedAt < $0.sessionJoinedAt
+    /// Seed ordered values once. Subsequent aggregate updates can be ahead of queued events.
+    func set(info: LiveKitFFI.ParticipantInfo, initial: Bool = true) {
+        let joined = info.joinedAt == 0 ? nil : Date(timeIntervalSince1970: Double(info.joinedAt) / 1000)
+        let capabilities = self is LocalParticipant ? [] : info.capabilities.compactMap(\.lkType)
+        let version = ClientProtocol(rawValue: min(Int(info.clientProtocol), ClientProtocol.v2.rawValue)) ?? .v0
+        if !initial, _state.read({ state in
+            state.sid?.stringValue == info.sid && state.identity?.stringValue == info.identity
+                && state.state == info.state.lkType && state.kind == info.kind.lkType
+                && (joined == nil || state.joinedAt == joined) && state.capabilities == capabilities
+                && state.clientProtocol == version
+        }) { return }
+        _state.mutate { state in
+            if state.sid?.stringValue != info.sid { state.sid = Sid(from: info.sid) }
+            if state.identity?.stringValue != info.identity { state.identity = Identity(from: info.identity) }
+            if let joined { state.joinedAt = joined }
+            state.state = info.state.lkType
+            state.kind = info.kind.lkType
+            state.capabilities = capabilities
+            state.clientProtocol = version
+            guard initial else { return }
+            if state.name == nil {
+                state.isSpeaking = info.speaking
+                state.audioLevel = info.audioLevel
+                if info.speaking { state.lastSpokeAt = Date() }
             }
-            if info.joinedAtMs != 0, $0.sessionJoinedAtMs != 0, info.joinedAtMs != $0.sessionJoinedAtMs {
-                return info.joinedAtMs < $0.sessionJoinedAtMs
-            }
-            return info.sid < sid
+            state.name = info.name
+            state.metadata = info.metadata
+            state.connectionQuality = info.connectionQuality.lkType
+            state.attributes = info.attributes
+            state.confirmAgentAttributes()
+            state.permissions = info.permission?.lkType ?? ParticipantPermissions()
         }
     }
 
-    func set(info: Livekit_ParticipantInfo, connectionState _: ConnectionState) {
+    func setSpeaking(level: Float, speaking: Bool) {
+        guard _state.read({ $0.isSpeaking != speaking || $0.audioLevel != level }) else { return }
         _state.mutate {
-            $0.sid = Sid(from: info.sid)
-            $0.sessionJoinedAt = info.joinedAt
-            $0.sessionJoinedAtMs = info.joinedAtMs
-            $0.identity = Identity(from: info.identity)
-            $0.name = info.name
-            $0.metadata = info.metadata
-            $0.kind = info.kind.toLKType()
-            $0.attributes = info.attributes
-            $0.agentAttributes = info.attributes.mapped(to: AgentAttributes.self)
-            $0.state = info.state.toLKType()
-            // Each version extends the one before, so a peer newer than this SDK reads as the
-            // newest version it knows, not as a legacy client.
-            $0.clientProtocol = ClientProtocol(rawValue: min(Int(info.clientProtocol), ClientProtocol.v2.rawValue)) ?? .v0
-            $0.capabilities = info.capabilities.compactMap { ClientCapability(rawValue: $0.rawValue) }
+            if speaking, !$0.isSpeaking { $0.lastSpokeAt = Date() }
+            $0.audioLevel = level
+            $0.isSpeaking = speaking
+        }
+    }
 
-            // Attempt to get millisecond precision.
-            if info.joinedAtMs != 0 {
-                $0.joinedAt = Date(timeIntervalSince1970: TimeInterval(Double(info.joinedAtMs) / 1000))
-            } else if info.joinedAt != 0 {
-                $0.joinedAt = Date(timeIntervalSince1970: TimeInterval(info.joinedAt))
+    func applyAttributes(_ changes: [String: String], confirmed: Bool = true) {
+        guard !changes.isEmpty else { return }
+        _state.mutate { state in
+            for (key, value) in changes {
+                state.attributes[key] = value.isEmpty ? nil : value
             }
+            if confirmed { state.confirmAgentAttributes() }
         }
-
-        // Detach: a view from a decoded signal message would otherwise keep
-        // the entire response allocation alive for this participant's lifetime.
-        self.info = info.owned()
-        set(permissions: info.permission.toLKType())
-    }
-
-    func set(enabledPublishCodecs codecs: [Livekit_Codec]) {
-        log("enabledPublishCodecs: \(codecs.map(\.mime).joined(separator: ", "))")
-        _internalState.mutate {
-            $0.enabledPublishVideoCodecs = codecs.map { VideoCodec.from(mimeType: $0.mime) }.compactMap(\.self)
-        }
-    }
-
-    @discardableResult
-    func set(permissions newValue: ParticipantPermissions) -> Bool {
-        guard permissions != newValue else {
-            // no change
-            return false
-        }
-
-        _state.mutate { $0.permissions = newValue }
-
-        return true
     }
 
     public func isCameraEnabled() -> Bool {

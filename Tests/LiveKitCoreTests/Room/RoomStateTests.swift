@@ -16,6 +16,7 @@
 
 import Foundation
 @testable import LiveKit
+import LiveKitFFI
 import Testing
 
 struct RoomStateTests {
@@ -43,15 +44,10 @@ struct RoomStateTests {
                   expectedSid: "RM_new", expectedName: "new"),
     ])
     func applyMergesSidAndName(_ c: ApplyCase) {
-        var state = makeState()
-        if let sid = c.initialSid { state.sid = Room.Sid(from: sid) }
-        state.name = c.initialName
+        let state = Room()
+        state.applyNativeRoomValues(info(sid: c.initialSid, name: c.initialName ?? ""))
 
-        let info = Livekit_Room.with { info in
-            info.sid = c.infoSid
-            info.name = c.infoName
-        }
-        state.apply(roomInfo: info)
+        state.applyNativeRoomValues(info(sid: c.infoSid, name: c.infoName))
 
         #expect(state.sid?.stringValue == c.expectedSid)
         #expect(state.name == c.expectedName)
@@ -59,36 +55,30 @@ struct RoomStateTests {
 
     /// `apply(roomInfo:)` preserves existing `maxParticipants` and `creationTime` when info reports zero.
     @Test func applyPreservesMaxParticipantsAndCreationTimeOnZero() {
-        var state = makeState()
-        state.maxParticipants = 50
-        state.creationTime = Date(timeIntervalSince1970: 1000)
+        let state = Room()
+        var initial = info()
+        initial.maxParticipants = 50
+        initial.creationTime = 1_000_000
+        state.applyNativeRoomValues(initial)
 
-        state.apply(roomInfo: Livekit_Room())
+        state.applyNativeRoomValues(info())
 
         #expect(state.maxParticipants == 50)
         #expect(state.creationTime == Date(timeIntervalSince1970: 1000))
     }
 
-    // MARK: - SignalClient delegate (Room.sid() flow)
+    // MARK: - Room.sid() flow
 
-    /// Issue #1009: SID delivered in a later `RoomUpdate` after an empty `JoinResponse.room.sid`.
+    /// Issue #1009: SID delivered in a later room update after an empty join SID.
     @Test func joinWithEmptySidThenRoomUpdatePopulatesSid() async throws {
         let room = Room()
 
-        let join = Livekit_JoinResponse.with { join in
-            join.room = .with { $0.sid = "" }
-            join.room = .with { $0.name = "my-room" }
-        }
-        await room.signalClient(room.signalClient, didReceiveConnectResponse: .join(join))
+        room.applyNativeRoomValues(info(sid: "", name: "my-room"))
 
         #expect(room.sid == nil)
         #expect(room.name == "my-room")
 
-        let update = Livekit_Room.with { update in
-            update.sid = "RM_delivered_later"
-            update.name = "my-room"
-        }
-        await room.signalClient(room.signalClient, didUpdateRoom: update)
+        room.applyNativeRoomValues(info(sid: "RM_delivered_later", name: "my-room"))
 
         let awaited = try await room.sid()
         #expect(awaited.stringValue == "RM_delivered_later")
@@ -97,36 +87,27 @@ struct RoomStateTests {
     @Test func joinWithSidResolvesAwaitedSid() async throws {
         let room = Room()
 
-        let join = Livekit_JoinResponse.with { join in
-            join.room = .with { $0.sid = "RM_from_join" }
-        }
-        await room.signalClient(room.signalClient, didReceiveConnectResponse: .join(join))
+        room.applyNativeRoomValues(info(sid: "RM_from_join"))
 
         let awaited = try await room.sid()
         #expect(awaited.stringValue == "RM_from_join")
     }
 
-    @Test func roomUpdateWithEmptySidDoesNotClearExistingSid() async {
+    @Test func roomUpdateWithEmptySidDoesNotClearExistingSid() {
         let room = Room()
 
-        let join = Livekit_JoinResponse.with { join in
-            join.room = .with { $0.sid = "RM_initial" }
-        }
-        await room.signalClient(room.signalClient, didReceiveConnectResponse: .join(join))
-
-        let update = Livekit_Room.with { update in
-            update.sid = ""
-        }
-        await room.signalClient(room.signalClient, didUpdateRoom: update)
+        room.applyNativeRoomValues(info(sid: "RM_initial"))
+        room.applyNativeRoomValues(info(sid: ""))
 
         #expect(room.sid?.stringValue == "RM_initial")
     }
 
     // MARK: - Helpers
 
-    private func makeState() -> Room.State {
-        Room.State(connectOptions: ConnectOptions(),
-                   roomOptions: RoomOptions(),
-                   stage: .idle(IdleDependencies(dataStreams: DataStreams())))
+    private func info(sid: String? = nil, name: String = "") -> LiveKitFFI.RoomInfo {
+        LiveKitFFI.RoomInfo(sid: sid, name: name, metadata: "", state: .connected,
+                            lossyDcOptions: .init(bufferedAmountLowThreshold: 0), reliableDcOptions: .init(bufferedAmountLowThreshold: 0),
+                            emptyTimeout: 0, departureTimeout: 0, maxParticipants: 0, creationTime: 0,
+                            numPublishers: 0, numParticipants: 0, activeRecording: false)
     }
 }

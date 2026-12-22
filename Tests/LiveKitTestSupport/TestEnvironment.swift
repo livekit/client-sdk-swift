@@ -85,7 +85,8 @@ public enum TestEnvironment {
                                           identity: String,
                                           canPublish: Bool = false,
                                           canPublishData: Bool = false,
-                                          canPublishSources: Set<Track.Source> = [],
+                                          canUpdateOwnMetadata: Bool = false,
+                                          canPublishSources: Set<LiveKit.Track.Source> = [],
                                           canSubscribe: Bool = true) throws -> String
     {
         let apiKey = readEnvironmentString(for: "LIVEKIT_TESTING_API_KEY", defaultValue: "devkey")
@@ -107,7 +108,7 @@ public enum TestEnvironment {
             canSubscribe: canSubscribe,
             canPublishData: canPublishData,
             canPublishSources: canPublishSources.map(String.init),
-            canUpdateOwnMetadata: false,
+            canUpdateOwnMetadata: canUpdateOwnMetadata,
             ingressAdmin: false,
             hidden: false,
             recorder: false,
@@ -119,7 +120,7 @@ public enum TestEnvironment {
 
     /// Single-room convenience. Connects one Room, executes the block, then disconnects.
     public static func withRoom(_ options: RoomTestingOptions = RoomTestingOptions(),
-                                _ block: @escaping (Room) async throws -> Void) async throws
+                                _ block: @escaping (LiveKit.Room) async throws -> Void) async throws
     {
         try await withRooms([options]) { rooms in
             try await block(rooms[0])
@@ -128,42 +129,8 @@ public enum TestEnvironment {
 
     // Set up variable number of Rooms, connect them, wait for participants to discover each other,
     // execute the block, then disconnect. Framework-agnostic (no XCTest/Testing dependency).
-    /// A room that asked for single PC but negotiated dual has silently fallen back — against a
-    /// server with no `/rtc/v1`, or because the mode was not carried across a reconnect. Every
-    /// assertion in the suite would still pass, measuring the wrong transport, so this fails the
-    /// case instead.
-    private static func assertNegotiatedTransportMode(_ rooms: [RoomFixture]) throws {
-        for fixture in rooms where fixture.room._state.roomOptions.singlePeerConnection
-            && !fixture.toleratesTransportFallback
-        {
-            guard case .publisherOnly = fixture.room._state.transport else {
-                throw TransportModeMismatch(identity: fixture.identity)
-            }
-        }
-    }
-
-    /// A room asked for single peer connection and got two.
-    public struct TransportModeMismatch: Error, CustomStringConvertible {
-        public let identity: String
-        public var description: String {
-            "\(identity) asked for a single peer connection but negotiated dual — it fell back"
-        }
-    }
-
-    /// A case that does not ask for a mode gets the SDK default, so flipping that default is
-    /// actually exercised by the shared suites. Cases that do ask — `PeerConnectionSignalingTests`,
-    /// `TransceiverReleaseTests`, `PublishTrackTests` — keep dual PC covered.
-    private static func makeRoomOptions(_ options: RoomTestingOptions,
-                                        encryptionOptions: EncryptionOptions?) -> RoomOptions
-    {
-        RoomOptions(defaultAudioPublishOptions: options.defaultAudioPublishOptions,
-                    dataStreamOptions: options.dataStreamOptions, encryptionOptions: encryptionOptions,
-                    reportRemoteTrackStatistics: true,
-                    singlePeerConnection: options.singlePeerConnection ?? RoomOptions().singlePeerConnection)
-    }
-
     public static func withRooms(_ options: [RoomTestingOptions] = [],
-                                 _ block: @escaping ([Room]) async throws -> Void) async throws
+                                 _ block: @escaping ([LiveKit.Room]) async throws -> Void) async throws
     {
         // Rooms without an explicit name share this one, so they meet in the same room.
         let sharedRoomName = UUID().uuidString
@@ -178,7 +145,9 @@ public enum TestEnvironment {
             let encryptionOptions = $0.element.isE2eeEnabled
                 ? $0.element.encryptionOptions ?? EncryptionOptions(keyProvider: BaseKeyProvider(isSharedKey: true, sharedKey: sharedKey))
                 : nil
-            let roomOptions = makeRoomOptions($0.element, encryptionOptions: encryptionOptions)
+            let roomOptions = RoomOptions(defaultAudioPublishOptions: $0.element.defaultAudioPublishOptions,
+                                          dataStreamOptions: $0.element.dataStreamOptions, encryptionOptions: encryptionOptions,
+                                          reportRemoteTrackStatistics: true, singlePeerConnection: $0.element.singlePeerConnection)
 
             let room = Room(delegate: $0.element.delegate, connectOptions: connectOptions, roomOptions: roomOptions)
             let roomName = $0.element.roomName ?? sharedRoomName
@@ -190,6 +159,7 @@ public enum TestEnvironment {
                                                  identity: identity,
                                                  canPublish: $0.element.canPublish,
                                                  canPublishData: $0.element.canPublishData,
+                                                 canUpdateOwnMetadata: $0.element.canUpdateOwnMetadata,
                                                  canPublishSources: $0.element.canPublishSources,
                                                  canSubscribe: $0.element.canSubscribe)
             let token = $0.element.token ?? lkToken
@@ -199,8 +169,7 @@ public enum TestEnvironment {
             return RoomFixture(room: room,
                                identity: identity,
                                url: url,
-                               token: token,
-                               toleratesTransportFallback: $0.element.toleratesTransportFallback)
+                               token: token)
         }
 
         let allRooms = rooms.map(\.room)
@@ -213,7 +182,6 @@ public enum TestEnvironment {
         }
         do {
             try await connectAndDiscover(rooms, sharedRoomName: sharedRoomName)
-            try assertNegotiatedTransportMode(rooms)
             try await block(allRooms)
         } catch {
             await teardown(allRooms)
@@ -225,29 +193,35 @@ public enum TestEnvironment {
         try await Task.sleep(nanoseconds: 1_000_000_000)
     }
 
-    private struct RoomFixture {
-        let room: Room
+    /// One setup attempt: connects each room that is not connected, so a retry never reconnects a
+    /// healthy room, then requires an identity from every room, already connected ones included, so
+    /// a retry cannot accept a room whose first attempt failed that check.
+    static func connectAttempt(_ fixtures: [RoomFixture]) async throws {
+        try await withThrowingTaskGroup { group in
+            for fixture in fixtures where fixture.room.connectionState != .connected {
+                group.addTask { try await fixture.room.connect(url: fixture.url, token: fixture.token) }
+            }
+            try await group.waitForAll()
+        }
+        for fixture in fixtures {
+            guard let identity = fixture.room.localParticipant.identity else {
+                throw LiveKitError(.invalidState, message: "LocalParticipant.identity is nil after connect")
+            }
+            print("LocalParticipant.identity: \(identity)")
+        }
+    }
+
+    struct RoomFixture {
+        let room: LiveKit.Room
         let identity: String
         let url: String
         let token: String
-        let toleratesTransportFallback: Bool
     }
 
     private static func connectAndDiscover(_ rooms: [RoomFixture], sharedRoomName: String) async throws {
         // Connect all Rooms concurrently (retry on transient failure)
         try await Task.retrying(totalAttempts: 3, retryDelay: 2) { _, _ in
-            try await withThrowingTaskGroup { group in
-                for element in rooms {
-                    group.addTask {
-                        try await element.room.connect(url: element.url, token: element.token)
-                        guard element.room.localParticipant.identity != nil else {
-                            throw LiveKitError(.invalidState, message: "LocalParticipant.identity is nil after connect")
-                        }
-                        print("LocalParticipant.identity: \(String(describing: element.room.localParticipant.identity))")
-                    }
-                }
-                try await group.waitForAll()
-            }
+            try await connectAttempt(rooms)
         }.value
 
         let observerToken = try liveKitServerToken(for: sharedRoomName,
@@ -286,7 +260,7 @@ public enum TestEnvironment {
     }
 
     /// Gracefully unpublish all tracks then disconnect, best-effort.
-    private static func teardown(_ rooms: [Room]) async {
+    private static func teardown(_ rooms: [LiveKit.Room]) async {
         await withTaskGroup(of: Void.self) { group in
             for room in rooms {
                 group.addTask {

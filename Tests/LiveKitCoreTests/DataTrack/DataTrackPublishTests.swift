@@ -110,7 +110,7 @@ struct DataTrackPublishTests {
     @Test
     func defineAndGetSchema() async throws {
         try await TestEnvironment.withRooms([
-            RoomTestingOptions(canPublishData: true),
+            RoomTestingOptions(canPublishData: true, canUpdateOwnMetadata: true),
             RoomTestingOptions(canSubscribe: true),
         ]) { rooms in
             let publisher = rooms[0]

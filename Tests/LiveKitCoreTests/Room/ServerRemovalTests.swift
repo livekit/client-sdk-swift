@@ -36,7 +36,7 @@ import LiveKitTestSupport
             let track = await LocalVideoTrack.createBufferTrack(options: BufferCaptureOptions(dimensions: dimensions))
             let capturer = try #require(track.capturer as? BufferCapturer)
             capturer.set(dimensions: dimensions)
-            try await room.localParticipant.publish(videoTrack: track)
+            let publication = try await room.localParticipant.publish(videoTrack: track)
             #expect(track.trackState == .started)
             let name = try #require(room.name)
             let identity = try #require(room.localParticipant.identity?.stringValue)
@@ -47,7 +47,9 @@ import LiveKitTestSupport
             #expect(room.connectionState == .disconnected)
             #expect(self.disconnectError.copy()?.type == .participantRemoved)
             #expect(self.reconnects.copy() == 0)
-            #expect(track.trackState == .stopped)
+            #expect(track.trackState == .stopped && track.publishState == .unpublished)
+            #expect(publication.track == nil && track.nativePublication.copy() == nil)
+            #expect(room.localParticipant.trackPublications.isEmpty)
             #expect(self.unpublishes.copy() == 1)
         }
     }

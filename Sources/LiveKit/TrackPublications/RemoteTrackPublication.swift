@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+internal import LiveKitFFI
 internal import LiveKitWebRTC
 
 @objc
@@ -39,12 +40,6 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     // this must be on .main queue
     private var _asTimer = AsyncTimer(interval: 0.3)
 
-    override func updateFromInfo(info: Livekit_TrackInfo) {
-        super.updateFromInfo(info: info)
-        track?.set(muted: info.muted)
-        set(metadataMuted: info.muted)
-    }
-
     override public var isSubscribed: Bool {
         if !isSubscriptionAllowed { return false }
         return _state.isSubscribePreferred != false && super.isSubscribed
@@ -59,28 +54,21 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
         return isSubscribed ? .subscribed : .unsubscribed
     }
 
+    // swiftformat:disable unusedArguments
+
     /// Subscribe or unsubscribe from this track.
     public func set(subscribed newValue: Bool) async throws {
-        guard _state.isSubscribePreferred != newValue else { return }
-
         let participant = try await requireParticipant()
         let room = try participant.requireRoom()
-
-        guard let participantSid = participant.sid else { return }
-
+        guard let association = nativePublication else { throw LiveKitError(.invalidState) }
+        do {
+            _ = try room.requireNativeRoom()
+            try await association.setSubscribed(subscribed: newValue)
+        } catch { throw LiveKitError.mappingNative(error) }
         _state.mutate { $0.isSubscribePreferred = newValue }
-
-        if !newValue {
-            // Proactively clear the track. In single PC mode the transceiver is
-            // reused (direction changes) rather than removed, so the WebRTC
-            // didRemove(rtpReceiver:) callback may never fire.
-            await set(track: nil)
-        }
-
-        try await room.signalClient.sendUpdateSubscription(participantSid: participantSid,
-                                                           trackSid: sid,
-                                                           isSubscribed: newValue)
     }
+
+    // swiftformat:enable unusedArguments
 
     /// Enable or disable server from sending down data for this track.
     ///
@@ -131,6 +119,8 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     /// This indicates the highest quality the client can accept. if network
     /// bandwidth does not allow, server will automatically reduce quality to
     /// optimize for uninterrupted video.
+    /// - Note: Completion means the request was accepted, not that the server selected this layer.
+    ///   The native core ignores it for a track that is not simulcast.
     public func set(videoQuality newValue: VideoQuality) async throws {
         // No-op if already the desired value
         let trackSettings = _state.trackSettings
@@ -144,10 +134,15 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
     }
 
     @discardableResult
-    override func set(track newValue: Track?) async -> Track? {
+    override func set(track newValue: Track?) -> Track? {
+        set(track: newValue, notifyUnsubscribe: true)
+    }
+
+    @discardableResult
+    func set(track newValue: Track?, notifyUnsubscribe: Bool) -> Track? {
         log("RemoteTrackPublication set track: \(String(describing: newValue))")
 
-        let oldValue = await super.set(track: newValue)
+        let oldValue = super.set(track: newValue)
         if newValue != oldValue {
             // always suspend adaptiveStream timer first
             _asTimer.cancel()
@@ -164,12 +159,6 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
 
                 log("[adaptiveStream] did reset trackSettings: \(_state.trackSettings), kind: \(newValue.kind)")
 
-                // a new server subscription starts from defaults, so send what was requested again
-                let state = _state.copy()
-                if Self.shouldReplayTrackSettings(adaptiveStream: isAdaptiveStreamEnabled, hasManualTrackSettings: state.hasManualTrackSettings, fecProtection: state.fecProtection) {
-                    Task { [weak self] in await self?.replayTrackSettings() }
-                }
-
                 // start adaptiveStream timer only if it's a video track
                 if isAdaptiveStreamEnabled {
                     _asTimer.setTimerBlock { [weak self] in
@@ -184,7 +173,7 @@ public class RemoteTrackPublication: TrackPublication, @unchecked Sendable {
                              notify: false)
             }
 
-            if oldValue != nil, newValue == nil,
+            if notifyUnsubscribe, oldValue != nil, newValue == nil,
                let participant = participant as? RemoteParticipant,
                let room = participant._room
             {
@@ -266,49 +255,34 @@ extension RemoteTrackPublication {
 extension RemoteTrackPublication {
     // reset track settings
     func resetTrackSettings() {
-        let adaptiveStream = isAdaptiveStreamEnabled
-        _state.mutate {
-            // Without adaptive stream, settings the user sent are kept for the new track
-            guard adaptiveStream || !$0.hasManualTrackSettings else { return }
-            $0.trackSettings = .initial(adaptiveStream: adaptiveStream)
-        }
+        // track is initially disabled when adaptive stream is enabled
+        let initiallyEnabled = !isAdaptiveStreamEnabled
+        _state.mutate { $0.trackSettings = TrackSettings(enabled: initiallyEnabled) }
     }
 
-    /// Sends `newValue`, along with `fecProtection` when given or the requested FEC protection otherwise.
-    func send(trackSettings newValue: TrackSettings, fecProtection: ValueOrAbsent<FECProtection?> = .absent) async throws {
+    // attempt to send track settings
+    func send(trackSettings settings: TrackSettings) async throws {
+        let previous = _state.trackSettings
+        guard settings.preferredFPS == previous.preferredFPS else {
+            throw LiveKitError(.invalidParameter, message: "Native preferred FPS control is not exported")
+        }
         let participant = try await requireParticipant()
         let room = try participant.requireRoom()
-        let isManual = !isAdaptiveStreamEnabled
-
-        // check and update state atomically, so concurrent sends cannot overwrite each other
-        let previous = try _state.mutate { state -> State in
-            let previous = state
-            guard !previous.isSendingTrackSettings else {
-                throw LiveKitError(.invalidState, message: "Already busy sending new track settings")
-            }
-            state.trackSettings = newValue
-            state.fecProtection = fecProtection.value(ifAbsent: state.fecProtection)
-            state.hasManualTrackSettings = state.hasManualTrackSettings || isManual
-            state.isSendingTrackSettings = true
-            return previous
-        }
-        let newFECProtection = _state.fecProtection
-        log("[adaptiveStream] sending \(newValue), fecProtection: \(String(describing: newFECProtection)), sid: \(sid)")
-
+        guard let association = nativePublication else { throw LiveKitError(.invalidState) }
         do {
-            try await room.signalClient.sendUpdateTrackSettings(trackSid: sid, settings: newValue, fecProtection: newFECProtection)
-            _state.mutate { $0.isSendingTrackSettings = false }
-        } catch {
-            // Revert track settings on failure
-            _state.mutate {
-                $0.trackSettings = previous.trackSettings
-                $0.fecProtection = previous.fecProtection
-                $0.hasManualTrackSettings = previous.hasManualTrackSettings
-                $0.isSendingTrackSettings = false
+            _ = try room.requireNativeRoom()
+            if settings.dimensions != previous.dimensions, settings.dimensions.width > 0, settings.dimensions.height > 0 {
+                try await association.setVideoDimensions(width: UInt32(settings.dimensions.width), height: UInt32(settings.dimensions.height))
             }
-
-            log("Failed to send track settings: \(newValue), sid: \(sid), error: \(error)")
-        }
+            // The server ignores quality for audio, so only video reaches the video-only native command.
+            if settings.videoQuality != previous.videoQuality, kind == .video {
+                try await association.setVideoQuality(quality: settings.videoQuality.toNativeType())
+            }
+            if settings.isEnabled != previous.isEnabled {
+                try await association.setEnabled(enabled: settings.isEnabled)
+            }
+        } catch { throw LiveKitError.mappingNative(error) }
+        _state.mutate { $0.trackSettings = settings }
     }
 }
 

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+internal import LiveKitFFI
 internal import LiveKitWebRTC
 import Foundation
 
@@ -27,9 +28,9 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         _state.dataTracks.reduce(into: [:]) { $0[$1.name] = $1 }
     }
 
-    init(info: Livekit_ParticipantInfo, room: Room, connectionState: ConnectionState) {
+    init(info: LiveKitFFI.ParticipantInfo, room: Room) {
         super.init(room: room, sid: Participant.Sid(from: info.sid), identity: Participant.Identity(from: info.identity))
-        set(info: info, connectionState: connectionState)
+        set(info: info)
     }
 
     /// Adds the track, returning `false` if this exact track is already attached. Identity-based
@@ -60,133 +61,24 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
         _state.mutate { $0.dataTracks = [] }
     }
 
-    override func set(info: Livekit_ParticipantInfo, connectionState: ConnectionState) {
-        super.set(info: info, connectionState: connectionState)
-
-        var validTrackPublications = [Track.Sid: RemoteTrackPublication]()
-        var newTrackPublications = [Track.Sid: RemoteTrackPublication]()
-
-        for trackInfo in info.tracks {
-            let trackSid = Track.Sid(from: trackInfo.sid)
-            var publication = _state.trackPublications[trackSid] as? RemoteTrackPublication
-            if publication == nil {
-                publication = RemoteTrackPublication(info: trackInfo, participant: self)
-                newTrackPublications[trackSid] = publication
-                add(publication: publication!)
-            } else {
-                publication!.updateFromInfo(info: trackInfo)
+    /// A reused SID can identify a different publication after reconnect.
+    func publish(_ handle: LiveKitFFI.TrackPublication, values: LiveKitFFI.PublicationValues, session: LiveKitFFI.Room) async {
+        guard let room = _room, room.nativeRoom.copy() === session else { return }
+        let sid = Track.Sid(from: values.sid)
+        if let old = trackPublications[sid] as? RemoteTrackPublication {
+            if old.nativePublication?.sameInstance(other: handle) == true { return }
+            do {
+                try await unpublish(publication: old)
+            } catch {
+                log("Failed to retire remote publication: \(error)", .error)
             }
-            validTrackPublications[trackSid] = publication!
+            guard room.nativeRoom.copy() === session, trackPublications[sid] == nil else { return }
         }
-
-        guard let room = _room else {
-            log("_room is nil", .error)
-            return
-        }
-
-        if case .connected = connectionState {
-            for publication in newTrackPublications.values {
-                delegates.notify(label: { "participant.didPublish \(publication)" }) {
-                    $0.participant?(self, didPublishTrack: publication)
-                }
-                room.delegates.notify(label: { "room.didPublish \(publication)" }) {
-                    $0.room?(room, participant: self, didPublishTrack: publication)
-                }
-            }
-        }
-
-        let unpublishRemoteTrackPublications = _state.mutate { state in
-            let retired = state.trackPublications.values
-                .filter { validTrackPublications[$0.sid] == nil }
-                .compactMap { $0 as? RemoteTrackPublication }
-            for publication in retired {
-                state.trackPublications.removeValue(forKey: publication.sid)
-            }
-            return retired
-        }
-
-        for unpublishRemoteTrackPublication in unpublishRemoteTrackPublications {
-            Task.detached {
-                do {
-                    try await self.finishUnpublish(publication: unpublishRemoteTrackPublication)
-                } catch {
-                    self.log("Failed to unpublish with error: \(error)", .warning)
-                }
-            }
-        }
-    }
-
-    private func notifyDidFailToSubscribe(trackSid: Track.Sid, room: Room, message: String) -> LiveKitError {
-        let error = LiveKitError(.invalidState, message: message)
-        delegates.notify(label: { "participant.didFailToSubscribe trackSid: \(trackSid)" }) {
-            $0.participant?(self, didFailToSubscribeTrackWithSid: trackSid, error: error)
-        }
-        room.delegates.notify(label: { "room.didFailToSubscribe trackSid: \(trackSid)" }) {
-            $0.room?(room, participant: self, didFailToSubscribeTrackWithSid: trackSid, error: error)
-        }
-        return error
-    }
-
-    func addSubscribedMediaTrack(mediaTrack: RTCMediaTrack, rtpReceiver: RTCReceiver, trackSid: Track.Sid) async throws {
-        let room = try requireRoom()
-        let track: Track
-
-        guard let publication = trackPublications[trackSid] as? RemoteTrackPublication else {
-            log("Could not subscribe to mediaTrack \(trackSid), unable to locate track publication. existing sids: (\(_state.trackPublications.keys.map { String(describing: $0) }.joined(separator: ", ")))", .error)
-            throw notifyDidFailToSubscribe(trackSid: trackSid, room: room,
-                                           message: "Could not find published track with sid: \(trackSid)")
-        }
-
-        // Constructed on the RTC executor: attaching the audio sink an audio track needs is a
-        // signaling-thread BlockingCall, and this runs on a cooperative-pool task.
-        let reportStatistics = room._state.roomOptions.reportRemoteTrackStatistics
-
-        switch mediaTrack.kind {
-        case "audio":
-            track = await RTC.run { () -> Track in
-                RemoteAudioTrack(name: publication.name,
-                                 source: publication.source,
-                                 track: mediaTrack,
-                                 reportStatistics: reportStatistics)
-            }
-        case "video":
-            track = await RTC.run { () -> Track in
-                RemoteVideoTrack(name: publication.name,
-                                 source: publication.source,
-                                 track: mediaTrack,
-                                 reportStatistics: reportStatistics)
-            }
-        default:
-            throw notifyDidFailToSubscribe(trackSid: trackSid, room: room,
-                                           message: "Unsupported type: \(mediaTrack.kind)")
-        }
-
-        guard trackPublications[trackSid] === publication else { return }
-
-        await publication.set(track: track)
-        publication.set(subscriptionAllowed: true)
-
-        if let transport = room._state.transport?.subscriber {
-            await track.set(transport: transport, rtpReceiver: rtpReceiver)
-        } else {
-            log("Transport is nil", .error)
-        }
-
-        try await track.start()
-
-        // Attachment suspends while unpublish can retire this publication. Metadata owns the
-        // publication map; an old attachment must neither restore it nor announce a subscription.
-        guard trackPublications[trackSid] === publication else {
-            try await track.stop()
-            await track.set(transport: nil, rtpReceiver: nil)
-            return
-        }
-
-        delegates.notify(label: { "participant.didSubscribe \(publication)" }) {
-            $0.participant?(self, didSubscribeTrack: publication)
-        }
-        room.delegates.notify(label: { "room.didSubscribe \(publication)" }) {
-            $0.room?(room, participant: self, didSubscribeTrack: publication)
+        let publication = RemoteTrackPublication(info: values, participant: self, native: handle)
+        add(publication: publication)
+        if room.connectionState == .connected {
+            delegates.notify { $0.participant?(self, didPublishTrack: publication) }
+            room.delegates.notify { $0.room?(room, participant: self, didPublishTrack: publication) }
         }
     }
 
@@ -208,7 +100,6 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
             state.dataTracks = []
             return tracks
         }
-        _room?.dataTracks?.retireRemoteTracks(dataTracks)
         guard _notify, let room = _room else { return }
         // `info` crosses the FFI boundary; read it outside the state lock above.
         for sid in dataTracks.map(\.info.sid) {
@@ -222,16 +113,6 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
     }
 
     func unpublish(publication: RemoteTrackPublication, notify _notify: Bool = true) async throws {
-        let removed = _state.mutate { state in
-            guard state.trackPublications[publication.sid] === publication else { return false }
-            state.trackPublications.removeValue(forKey: publication.sid)
-            return true
-        }
-        guard removed else { return }
-        try await finishUnpublish(publication: publication, notify: _notify)
-    }
-
-    private func finishUnpublish(publication: RemoteTrackPublication, notify _notify: Bool = true) async throws {
         let room = try requireRoom()
 
         func _notifyUnpublish() async {
@@ -244,22 +125,28 @@ public class RemoteParticipant: Participant, @unchecked Sendable {
             }
         }
 
+        // Remove the publication
+        guard _state.mutate({ state in
+            guard state.trackPublications[publication.sid] === publication else { return false }
+            state.trackPublications.removeValue(forKey: publication.sid)
+            return true
+        }) else { return }
+
         // Continue if the publication has a track
         guard let track = publication.track else {
             return await _notifyUnpublish()
         }
 
-        try await track.stop()
-
-        if _notify {
-            // Notify unsubscribe
-            delegates.notify(label: { "participant.didUnsubscribe \(publication)" }) {
-                $0.participant?(self, didUnsubscribeTrack: publication)
-            }
-            room.delegates.notify(label: { "room.didUnsubscribe \(publication)" }) {
-                $0.room?(room, participant: self, didUnsubscribeTrack: publication)
-            }
+        if publication.nativePublication != nil {
+            try await track.stopCapture()
+            track.cancelStatisticsTimer()
+            track.set(trackState: .stopped)
+            track.nativePublication.mutate { $0 = nil }
+        } else {
+            try await track.stop()
         }
+
+        publication.set(track: nil, notifyUnsubscribe: _notify)
 
         await _notifyUnpublish()
     }

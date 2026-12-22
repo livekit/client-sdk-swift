@@ -17,8 +17,6 @@
 import Foundation
 
 // Quicktype cannot generate both at the same time
-extension AgentAttributes: Hashable {}
-extension AgentAttributes: Equatable {}
 
 // Bool as String encoding
 extension TranscriptionAttributes {
@@ -47,33 +45,6 @@ extension TranscriptionAttributes {
             try container.encode(boolValue ? "true" : "false", forKey: .lkTranscriptionFinal)
         }
     }
-}
-
-// MARK: - AgentAttributes
-
-struct AgentAttributes: Codable {
-    let lkAgentInputs: [AgentInput]?
-    let lkAgentOutputs: [AgentOutput]?
-    let lkAgentState: AgentState?
-    let lkPublishOnBehalf: String?
-
-    enum CodingKeys: String, CodingKey {
-        case lkAgentInputs = "lk.agent.inputs"
-        case lkAgentOutputs = "lk.agent.outputs"
-        case lkAgentState = "lk.agent.state"
-        case lkPublishOnBehalf = "lk.publish_on_behalf"
-    }
-}
-
-enum AgentInput: String, Codable {
-    case audio
-    case text
-    case video
-}
-
-enum AgentOutput: String, Codable {
-    case audio
-    case transcription
 }
 
 public enum AgentState: String, Codable, Sendable {
