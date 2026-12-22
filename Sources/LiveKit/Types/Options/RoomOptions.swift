@@ -73,6 +73,25 @@ public final class RoomOptions: NSObject, Sendable, Loggable {
     ///   `/rtc/v1` attempt rather than a failed connect.
     public let singlePeerConnection: Bool
 
+    /// Negotiates FlexFEC forward error correction for video in this room, `true` by default.
+    ///
+    /// When enabled, published video tracks without simulcast send repairs as set by
+    /// ``VideoPublishOptions/fecProtection``, which defaults to ``FECProtection/adaptive``, and
+    /// subscribed video tracks request ``FECProtection/adaptive`` repairs from the server until
+    /// changed with ``RemoteTrackPublication/set(fecProtection:)``. Either can be changed per track
+    /// at any time, see ``LocalTrackPublication/set(fecProtection:)``.
+    ///
+    /// When disabled, `flexfec-03` is negotiated in neither direction, and per-track FEC protection
+    /// is ignored.
+    ///
+    /// ```swift
+    /// let room = Room(roomOptions: RoomOptions(flexFEC: false))
+    /// ```
+    ///
+    /// - Note: Publishing FlexFEC also requires the process-wide ``LiveKitSDK/setFlexFECEnabled(_:)``,
+    ///   which is enabled by default, and a server with FlexFEC enabled.
+    public let flexFEC: Bool
+
     override public init() {
         defaultCameraCaptureOptions = CameraCaptureOptions()
         defaultScreenShareCaptureOptions = ScreenShareCaptureOptions()
@@ -89,6 +108,7 @@ public final class RoomOptions: NSObject, Sendable, Loggable {
         encryptionOptions = nil
         reportRemoteTrackStatistics = false
         singlePeerConnection = true
+        flexFEC = true
     }
 
     public init(defaultCameraCaptureOptions: CameraCaptureOptions = CameraCaptureOptions(),
@@ -105,7 +125,8 @@ public final class RoomOptions: NSObject, Sendable, Loggable {
                 e2eeOptions: E2EEOptions? = nil,
                 encryptionOptions: EncryptionOptions? = nil,
                 reportRemoteTrackStatistics: Bool = false,
-                singlePeerConnection: Bool = true)
+                singlePeerConnection: Bool = true,
+                flexFEC: Bool = true)
     {
         self.defaultCameraCaptureOptions = defaultCameraCaptureOptions
         self.defaultScreenShareCaptureOptions = defaultScreenShareCaptureOptions
@@ -122,12 +143,49 @@ public final class RoomOptions: NSObject, Sendable, Loggable {
         self.encryptionOptions = encryptionOptions
         self.reportRemoteTrackStatistics = reportRemoteTrackStatistics
         self.singlePeerConnection = singlePeerConnection
+        self.flexFEC = flexFEC
 
         super.init()
 
         if e2eeOptions != nil, encryptionOptions != nil {
             log("Specifying both 'e2eeOptions' and 'encryptionOptions' is not supported. Migrate to 'EncryptionOptions' to enable data channel encryption (requires support from all platforms).", .error)
         }
+    }
+
+    /// The initializer without `flexFEC`, which defaults to `true`.
+    /// Keeps code and binaries built against the earlier signature working.
+    public convenience init(defaultCameraCaptureOptions: CameraCaptureOptions = CameraCaptureOptions(),
+                            defaultScreenShareCaptureOptions: ScreenShareCaptureOptions = ScreenShareCaptureOptions(),
+                            defaultAudioCaptureOptions: AudioCaptureOptions = AudioCaptureOptions(),
+                            defaultVideoPublishOptions: VideoPublishOptions = VideoPublishOptions(),
+                            defaultAudioPublishOptions: AudioPublishOptions = AudioPublishOptions(),
+                            defaultDataPublishOptions: DataPublishOptions = DataPublishOptions(),
+                            dataStreamOptions: DataStreamOptions = DataStreamOptions(),
+                            adaptiveStream: Bool = false,
+                            dynacast: Bool = false,
+                            stopLocalTrackOnUnpublish: Bool = true,
+                            suspendLocalVideoTracksInBackground: Bool = true,
+                            e2eeOptions: E2EEOptions? = nil,
+                            encryptionOptions: EncryptionOptions? = nil,
+                            reportRemoteTrackStatistics: Bool = false,
+                            singlePeerConnection: Bool = true)
+    {
+        self.init(defaultCameraCaptureOptions: defaultCameraCaptureOptions,
+                  defaultScreenShareCaptureOptions: defaultScreenShareCaptureOptions,
+                  defaultAudioCaptureOptions: defaultAudioCaptureOptions,
+                  defaultVideoPublishOptions: defaultVideoPublishOptions,
+                  defaultAudioPublishOptions: defaultAudioPublishOptions,
+                  defaultDataPublishOptions: defaultDataPublishOptions,
+                  dataStreamOptions: dataStreamOptions,
+                  adaptiveStream: adaptiveStream,
+                  dynacast: dynacast,
+                  stopLocalTrackOnUnpublish: stopLocalTrackOnUnpublish,
+                  suspendLocalVideoTracksInBackground: suspendLocalVideoTracksInBackground,
+                  e2eeOptions: e2eeOptions,
+                  encryptionOptions: encryptionOptions,
+                  reportRemoteTrackStatistics: reportRemoteTrackStatistics,
+                  singlePeerConnection: singlePeerConnection,
+                  flexFEC: true)
     }
 
     /// The initializer without `dataStreamOptions`, which defaults to ``DataStreamOptions/init()``.
@@ -182,7 +240,8 @@ public final class RoomOptions: NSObject, Sendable, Loggable {
             e2eeOptions == other.e2eeOptions &&
             encryptionOptions == other.encryptionOptions &&
             reportRemoteTrackStatistics == other.reportRemoteTrackStatistics &&
-            singlePeerConnection == other.singlePeerConnection
+            singlePeerConnection == other.singlePeerConnection &&
+            flexFEC == other.flexFEC
     }
 
     override public var hash: Int {
@@ -202,6 +261,7 @@ public final class RoomOptions: NSObject, Sendable, Loggable {
         hasher.combine(encryptionOptions)
         hasher.combine(reportRemoteTrackStatistics)
         hasher.combine(singlePeerConnection)
+        hasher.combine(flexFEC)
         return hasher.finalize()
     }
 }

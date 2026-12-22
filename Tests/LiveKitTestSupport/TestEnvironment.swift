@@ -159,7 +159,8 @@ public enum TestEnvironment {
         RoomOptions(defaultAudioPublishOptions: options.defaultAudioPublishOptions,
                     dataStreamOptions: options.dataStreamOptions, encryptionOptions: encryptionOptions,
                     reportRemoteTrackStatistics: true,
-                    singlePeerConnection: options.singlePeerConnection ?? RoomOptions().singlePeerConnection)
+                    singlePeerConnection: options.singlePeerConnection ?? RoomOptions().singlePeerConnection,
+                    flexFEC: options.flexFEC)
     }
 
     public static func withRooms(_ options: [RoomTestingOptions] = [],

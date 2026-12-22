@@ -78,8 +78,6 @@ public class TrackPublication: NSObject, @unchecked Sendable, ObservableObject, 
         /// The FlexFEC protection requested for this track, `nil` until requested.
         /// Kept apart from ``trackSettings`` so that every update sends the latest request.
         var fecProtection: FECProtection?
-        //
-        var isSendingTrackSettings: Bool = false
 
         // Only for RemoteTrackPublications
         // user's preference to subscribe or not

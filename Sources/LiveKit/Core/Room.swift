@@ -212,6 +212,12 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
         // Agents
         var transcriptionReceivedTimes: [String: Date] = [:]
 
+        /// FlexFEC protection requested for remote video tracks before a full reconnect, keyed by
+        /// track SID. The server forgets subscription settings with the old session, so each entry
+        /// is restored when the same track is published again. Kept by every full-reconnect clean up,
+        /// cleared on disconnect.
+        var fecProtectionsToRestore: [Track.Sid: FECProtection] = [:]
+
         // Server can deliver `sid` / `name` in a later `RoomUpdate` (e.g. when the
         // initial `JoinResponse.room.sid` is empty). Don't overwrite a known value
         // with an empty one, otherwise `Room.sid()` resolves with an empty SID and
@@ -249,7 +255,32 @@ public class Room: NSObject, @unchecked Sendable, ObservableObject, Loggable {
             // Create new RemoteParticipant...
             let participant = RemoteParticipant(info: info, room: room, connectionState: connectionState)
             remoteParticipants[identity] = participant
+            applyInitialFECProtection(to: participant)
             return participant
+        }
+
+        /// Updates an existing remote participant from `info`.
+        mutating func update(_ participant: RemoteParticipant, info: Livekit_ParticipantInfo) {
+            participant.set(info: info, connectionState: connectionState)
+            applyInitialFECProtection(to: participant)
+        }
+
+        /// The state a full reconnect starts from: the connection related states, and the FlexFEC
+        /// protections to request again.
+        func keepingConnection(fecProtectionsToRestore: [Track.Sid: FECProtection]) -> State {
+            State(
+                connectOptions: connectOptions,
+                roomOptions: roomOptions,
+                providedUrl: providedUrl,
+                connectedUrl: connectedUrl,
+                token: token,
+                nextReconnectMode: nextReconnectMode,
+                isReconnectingWithMode: isReconnectingWithMode,
+                connectionState: connectionState,
+                reconnectTask: reconnectTask,
+                stage: stage,
+                fecProtectionsToRestore: fecProtectionsToRestore,
+            )
         }
 
         // Find RemoteParticipant by Sid
@@ -633,6 +664,9 @@ extension Room {
         // Both branches fail open data streams (`dataStreams.reset()`) so their handlers return; a
         // handler blocked on a reader that will never finish would stall its topic's ordered queue.
         // After the transports are down, so no late packet can open a reader that outlives the abort.
+        // Snapshot before `cleanUpParticipants`; carried across every full-reconnect clean up, including
+        // each failed region of a failover, until the same tracks are published again.
+        let fecProtections = isFullReconnect ? fecProtectionsToRestore() : [:]
         var retiredConnection: ConnectionDependencies?
         if isFullReconnect {
             // Data tracks are connection-scoped: across a full reconnect only their transport
@@ -667,18 +701,7 @@ extension Room {
         // Reset state
         _state.mutate {
             // if isFullReconnect, keep connection related states
-            $0 = isFullReconnect ? State(
-                connectOptions: $0.connectOptions,
-                roomOptions: $0.roomOptions,
-                providedUrl: $0.providedUrl,
-                connectedUrl: $0.connectedUrl,
-                token: $0.token,
-                nextReconnectMode: $0.nextReconnectMode,
-                isReconnectingWithMode: $0.isReconnectingWithMode,
-                connectionState: $0.connectionState,
-                reconnectTask: $0.reconnectTask,
-                stage: $0.stage,
-            ) : State(
+            $0 = isFullReconnect ? $0.keepingConnection(fecProtectionsToRestore: fecProtections) : State(
                 connectOptions: $0.connectOptions,
                 roomOptions: $0.roomOptions,
                 connectionState: .disconnected,

@@ -17,17 +17,19 @@
 import Foundation
 
 public extension LiveKitSDK {
-    /// Enables sending FlexFEC forward error correction for published video.
+    /// Enables sending FlexFEC forward error correction for published video in this process.
     ///
     /// When enabled, published video tracks without simulcast offer `flexfec-03` and can send
     /// repair packets to the server, see ``VideoPublishOptions/fecProtection``.
-    /// Disabled by default.
+    /// Enabled by default.
     ///
-    /// Receiving needs no switch: WebRTC always accepts `flexfec-03` on subscribed video tracks,
-    /// see ``RemoteTrackPublication/set(fecProtection:)``.
+    /// Use ``RoomOptions/flexFEC`` to turn FlexFEC off for a single room, in both directions.
+    /// This switch only controls whether publishing can offer FlexFEC at all: receiving needs no
+    /// switch, since WebRTC always accepts `flexfec-03` on subscribed video tracks, see
+    /// ``RemoteTrackPublication/set(fecProtection:)``.
     ///
     /// ```swift
-    /// try LiveKitSDK.setFlexFECEnabled(true)
+    /// try LiveKitSDK.setFlexFECEnabled(false)
     /// let room = Room()
     /// try await room.connect(url: url, token: token)
     /// ```

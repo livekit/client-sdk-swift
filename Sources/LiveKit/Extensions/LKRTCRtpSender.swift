@@ -38,6 +38,16 @@ extension LKRTCRtpSender: Loggable {
         parameters = _parameters
     }
 
+    /// Sets the FlexFEC protection on this sender, without renegotiation.
+    ///
+    /// Takes effect on the next media packet, and has no effect unless FlexFEC was negotiated.
+    @RTC
+    func set(fecProtection: FECProtection) {
+        let _parameters = parameters
+        _parameters.fecProtection = fecProtection.toRTCType()
+        parameters = _parameters
+    }
+
     // ...
     @RTC
     func _set(subscribedQualities qualities: [Livekit_SubscribedQuality]) {

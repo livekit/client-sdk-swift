@@ -47,6 +47,8 @@ public struct RoomTestingOptions {
     public let dataStreamOptions: DataStreamOptions
     /// Publish options for an audio track that is published without options of its own.
     public let defaultAudioPublishOptions: AudioPublishOptions
+    /// ``RoomOptions/flexFEC`` for this room.
+    public let flexFEC: Bool
 
     // Perms
     public let canPublish: Bool
@@ -67,6 +69,7 @@ public struct RoomTestingOptions {
                 clientProtocol: ClientProtocol? = nil,
                 dataStreamOptions: DataStreamOptions = DataStreamOptions(),
                 defaultAudioPublishOptions: AudioPublishOptions = AudioPublishOptions(),
+                flexFEC: Bool = true,
                 canPublish: Bool = false,
                 canPublishData: Bool = false,
                 canPublishSources: Set<Track.Source> = [],
@@ -85,6 +88,7 @@ public struct RoomTestingOptions {
         self.clientProtocol = clientProtocol
         self.dataStreamOptions = dataStreamOptions
         self.defaultAudioPublishOptions = defaultAudioPublishOptions
+        self.flexFEC = flexFEC
         self.canPublish = canPublish
         self.canPublishData = canPublishData
         self.canPublishSources = canPublishSources
