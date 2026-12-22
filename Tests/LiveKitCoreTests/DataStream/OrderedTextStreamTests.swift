@@ -43,9 +43,9 @@ private actor TestGate {
 
 // MARK: - Ordered topics
 
-/// The `ordered` text-stream contract is still implemented in Swift (``DataStreams`` chains handler
-/// tasks off the FFI's stream-open and stream-closed callbacks); only chunk assembly moved to the
-/// Rust core. These are the v1 behavioral specs, re-pointed at the coordinator.
+/// The Rust core keeps the order: it calls the handlers in open order, and holds back the streams
+/// that follow on the wire until the earlier handler returns. These are the v1 behavioral specs,
+/// pointed at the coordinator.
 extension IncomingStreamManagerTests {
     private func isAbnormalEnd(_ error: StreamError) -> Bool {
         if case .abnormalEnd = error { return true }
@@ -108,6 +108,50 @@ extension IncomingStreamManagerTests {
         coordinator.unregisterTextStreamHandler(for: topicName)
     }
 
+    /// The public registration takes no flag: back-to-back streams reach its handler in wire order,
+    /// also when an earlier handler takes longer than a later one.
+    @Test func publicRegistrationDeliversTextStreamsInOrder() async throws {
+        let count = 16
+        let received = StateSync<[String]>([])
+
+        try await room.registerTextStreamHandler(for: topicName) { reader, _ in
+            let payload = try await reader.readAll()
+            if payload == "payload-0" { try await Task.sleep(nanoseconds: 50_000_000) }
+            received.mutate { $0.append(payload) }
+        }
+
+        for index in 0 ..< count {
+            await feedTextStream(chunks: ["payload-\(index)"])
+        }
+
+        await waitUntil { received.copy().count >= count }
+        #expect(received.copy() == (0 ..< count).map { "payload-\($0)" })
+        await room.unregisterTextStreamHandler(for: topicName)
+    }
+
+    /// Byte streams follow the same rule as text streams.
+    @Test func byteStreamsAreHandledInOrder() async throws {
+        let count = 16
+        let received = StateSync<[String]>([])
+
+        try await room.registerByteStreamHandler(for: topicName) { reader, _ in
+            let payload = try await String(bytes: reader.readAll(), encoding: .utf8) ?? ""
+            if payload == "payload-0" { try await Task.sleep(nanoseconds: 50_000_000) }
+            received.mutate { $0.append(payload) }
+        }
+
+        for index in 0 ..< count {
+            let streamID = UUID().uuidString
+            feedHeader(streamID: streamID, byte: true)
+            feedChunk(streamID: streamID, index: 0, content: Data("payload-\(index)".utf8))
+            feedTrailer(streamID: streamID, reason: "")
+        }
+
+        await waitUntil { received.copy().count >= count }
+        #expect(received.copy() == (0 ..< count).map { "payload-\($0)" })
+        await room.unregisterByteStreamHandler(for: topicName)
+    }
+
     /// Ordering must compose transitively: C waits on B even while B is itself still waiting on A.
     /// If the chain breaks, B and C complete while A's handler is gated and the order comes out wrong.
     @Test func orderedTopicChainsAcrossFinishingHandlers() async throws {
@@ -144,11 +188,6 @@ extension IncomingStreamManagerTests {
     /// transcript arriving while an earlier message stream is still open). Ordering is a wire
     /// happens-before relation — it applies between streams that don't overlap, so it must be keyed
     /// on streams that have *closed*, not merely on the order streams opened in.
-    ///
-    /// Restored: the FFI now reports stream closes (`onStreamClosed`), so ``DataStreams`` chains a
-    /// newly opened stream behind handlers whose streams have already *closed* — matching v1 — rather
-    /// than behind whatever opened before it. Without that signal an open stream head-of-line-blocked
-    /// every later stream from the same sender on the topic.
     @Test func orderedTopicDoesNotDelayOverlappingStreams() async throws {
         let received = StateSync<[String]>([])
 

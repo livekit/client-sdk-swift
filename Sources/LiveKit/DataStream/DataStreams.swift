@@ -69,48 +69,6 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
 
     private let textStreamHandlers = StateSync<[String: TextEntry]>([:])
 
-    // Ordering is a wire *happens-before* relation: a stream that opened after another one closed
-    // must have its handler run after that one's. Streams that overlap on the wire are concurrent
-    // and must not delay each other — a live transcript arriving while an earlier message stream is
-    // still open has to be delivered immediately.
-    //
-    // So a newly opened stream waits on `finishing` — handlers whose stream has already closed but
-    // which haven't returned yet — and *not* on handlers of streams that are still open. `running`
-    // holds the latter until the FFI reports the close, at which point the entry moves across.
-    // Entries are removed when the handler returns, so neither map grows without bound.
-    //
-    // One lock for all of it: an open reads `finishing` and writes `running` + `openStreams`, a
-    // close moves an entry between the first two, and a completion clears all three — they have to
-    // agree.
-    private struct OrderedHandlers {
-        /// Which entry a close event should move, by the stream id the sender chose.
-        struct OpenStream {
-            let topic: String
-            let token: UInt64
-        }
-
-        // Keyed by a token unique to the handler, not by stream id: nothing stops a sender from
-        // reusing an id, and a successor must neither evict its predecessor's entry nor be evicted
-        // by the predecessor's completion.
-        var running: [String: [UInt64: Task<Void, Never>]] = [:]
-        var finishing: [String: [UInt64: Task<Void, Never>]] = [:]
-        var openStreams: [String: OpenStream] = [:]
-        private var nextToken: UInt64 = 0
-
-        mutating func makeToken() -> UInt64 {
-            defer { nextToken &+= 1 }
-            return nextToken
-        }
-
-        mutating func removeTopic(_ topic: String) {
-            running[topic] = nil
-            finishing[topic] = nil
-            openStreams = openStreams.filter { $0.value.topic != topic }
-        }
-    }
-
-    private let ordered = StateSync(OrderedHandlers())
-
     /// Supplies the back-reference, in `Room.init`'s second phase.
     ///
     /// Split from `init` because this subsystem is staged inside `Room.State` — built in the first
@@ -129,8 +87,8 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
     static func makeIncomingManager(coordinator: DataStreams, maxPayloadByteLength: Int?) -> LiveKitFFI.IncomingDataStreamManager {
         let delegate = IncomingDelegate()
         delegate.coordinator = coordinator
-        return LiveKitFFI.IncomingDataStreamManager(
-            delegate: delegate,
+        return LiveKitFFI.IncomingDataStreamManager.withHandler(
+            handler: delegate,
             maxPayloadByteLength: maxPayloadByteLength.map { UInt64($0) },
         )
     }
@@ -195,7 +153,6 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
 
     func unregisterTextStreamHandler(for topic: String) {
         textStreamHandlers.mutate { $0[topic] = nil }
-        ordered.mutate { $0.removeTopic(topic) }
     }
 
     // MARK: - Sending
@@ -304,18 +261,22 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
 
     // MARK: - Stream open dispatch (called from the incoming delegate)
 
-    func handleByteStreamOpened(_ ffiReader: LiveKitFFI.ByteStreamReader, identity: String) {
+    func handleByteStreamOpened(_ ffiReader: LiveKitFFI.ByteStreamReader, identity: String) async {
         let reader = ByteStreamReader(ffiReader)
         let info = reader.info
         guard let handler = byteStreamHandlers.copy()[info.topic] else {
             logMissingHandler(topic: info.topic, id: info.id, identity: identity)
             return
         }
-        let participantIdentity = Participant.Identity(from: identity)
-        Task.detachedDiscarding { try await handler(reader, participantIdentity) }
+        // Acknowledged when this returns, like an ordered text stream.
+        do {
+            try await handler(reader, Participant.Identity(from: identity))
+        } catch {
+            log("Byte stream handler for topic '\(info.topic)' threw: \(error)", .warning)
+        }
     }
 
-    func handleTextStreamOpened(_ ffiReader: LiveKitFFI.TextStreamReader, identity: String) {
+    func handleTextStreamOpened(_ ffiReader: LiveKitFFI.TextStreamReader, identity: String) async {
         let reader = TextStreamReader(ffiReader)
         let info = reader.info
         guard let entry = textStreamHandlers.copy()[info.topic] else {
@@ -329,48 +290,12 @@ final class DataStreams: NSObject, @unchecked Sendable, Loggable {
             Task.detachedDiscarding { try await handler(reader, participantIdentity) }
             return
         }
-        // Ordered topic. Wait only on handlers whose streams have already closed: this stream opened
-        // after they ended, so it comes after them on the wire. Streams still open right now overlap
-        // with this one and must not gate it.
-        let streamID = info.id
-        ordered.mutate { state in
-            let token = state.makeToken()
-            let predecessors = Array(state.finishing[topic]?.values ?? [:].values)
-            state.openStreams[streamID] = .init(topic: topic, token: token)
-            state.running[topic, default: [:]][token] = Task.detached { [weak self] in
-                for predecessor in predecessors {
-                    await predecessor.value
-                }
-                do {
-                    try await handler(reader, participantIdentity)
-                } catch {
-                    self?.log("Ordered text stream handler for topic '\(topic)' threw: \(error)", .warning)
-                }
-                self?.handlerCompleted(topic: topic, streamID: streamID, token: token)
-            }
-        }
-    }
-
-    /// The stream closed on the wire. Its handler may still be running, and until it returns it gates
-    /// streams that open from now on — so move it out of `runningHandlers` and into the set later
-    /// streams wait for.
-    func handleStreamClosed(streamID: String, identity _: String) {
-        ordered.mutate { state in
-            // Dropped here rather than on completion: the id is free again the moment the stream
-            // ends, and a sender that reuses it must register a fresh entry.
-            guard let entry = state.openStreams.removeValue(forKey: streamID), let task = state.running[entry.topic]?.removeValue(forKey: entry.token) else { return }
-            state.finishing[entry.topic, default: [:]][entry.token] = task
-        }
-    }
-
-    /// Handler returned: it no longer gates anything, so drop it and stop tracking its stream.
-    private func handlerCompleted(topic: String, streamID: String, token: UInt64) {
-        ordered.mutate { state in
-            state.running[topic]?.removeValue(forKey: token)
-            state.finishing[topic]?.removeValue(forKey: token)
-            // Only if this handler is still the one that id maps to: a successor that reused the
-            // id owns the entry now.
-            if state.openStreams[streamID]?.token == token { state.openStreams[streamID] = nil }
+        // Acknowledged when this returns. Until then the core holds back the streams that follow
+        // this one on the wire.
+        do {
+            try await handler(reader, participantIdentity)
+        } catch {
+            log("Ordered text stream handler for topic '\(topic)' threw: \(error)", .warning)
         }
     }
 

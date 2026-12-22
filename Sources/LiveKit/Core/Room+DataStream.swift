@@ -40,9 +40,10 @@ public extension Room {
     ///     ``ByteStreamReader`` for consuming the stream data and the identity of
     ///     the remote participant who initiated the stream.
     ///
-    /// - Note: Each stream gets its own background task, so handlers can run at the same time,
-    ///   also for two streams on the same topic. A handler is not on the main actor; hop there for
-    ///   UI work.
+    /// - Note: Streams sent one after another on the same topic are handled in the order they were
+    ///   sent: the handler for the next stream runs after the handler for the earlier one returns.
+    ///   Streams that are open at the same time do not wait for each other. A handler is not on the
+    ///   main actor; hop there for UI work.
     ///
     func registerByteStreamHandler(for topic: String, onNewStream: @escaping ByteStreamHandler) async throws {
         guard !topic.hasPrefix(Room.reservedTopicPrefix) else {
@@ -62,16 +63,17 @@ public extension Room {
     ///     ``TextStreamReader`` for consuming the stream data and the identity of
     ///     the remote participant who initiated the stream.
     ///
-    /// - Note: Each stream gets its own background task, so handlers can run at the same time,
-    ///   also for two streams on the same topic. A handler is not on the main actor; hop there for
-    ///   UI work.
+    /// - Note: Streams sent one after another on the same topic are handled in the order they were
+    ///   sent: the handler for the next stream runs after the handler for the earlier one returns.
+    ///   Streams that are open at the same time do not wait for each other. A handler is not on the
+    ///   main actor; hop there for UI work.
     ///
     func registerTextStreamHandler(for topic: String, onNewStream: @escaping TextStreamHandler) async throws {
         guard !topic.hasPrefix(Room.reservedTopicPrefix) else {
             throw LiveKitError(.invalidParameter,
                                message: "Stream topic prefix '\(Room.reservedTopicPrefix)' is reserved for internal SDK use")
         }
-        try dataStreams.registerTextStreamHandler(for: topic, onNewStream)
+        try dataStreams.registerTextStreamHandler(for: topic, ordered: true, onNewStream)
     }
 
     /// Unregisters a byte stream handler that was previously registered for the given topic.

@@ -22,22 +22,37 @@ import Foundation
 extension DataStreams {
     // MARK: - Incoming delegate
 
-    /// Receives the incoming manager's stream-open callbacks and forwards them to the coordinator.
-    /// A separate object because the FFI manager retains its delegate strongly; holding the
-    /// coordinator weakly keeps this the weak link so teardown doesn't leak.
-    final class IncomingDelegate: LiveKitFFI.IncomingDataStreamManagerDelegate, @unchecked Sendable {
+    /// Receives the incoming manager's streams and forwards them to the coordinator, acknowledging
+    /// each once its handler returns. A separate object because the FFI manager retains its
+    /// delegate strongly; holding the coordinator weakly keeps this the weak link so teardown
+    /// doesn't leak.
+    final class IncomingDelegate: LiveKitFFI.IncomingDataStreamHandler, @unchecked Sendable {
         weak var coordinator: DataStreams?
 
-        func onByteStreamOpened(reader: LiveKitFFI.ByteStreamReader, identity: String) {
-            coordinator?.handleByteStreamOpened(reader, identity: identity)
+        func handleByteStream(reader: LiveKitFFI.ByteStreamReader, identity: String, ack: LiveKitFFI.IncomingStreamAck) {
+            let coordinator = coordinator
+            Self.start {
+                await coordinator?.handleByteStreamOpened(reader, identity: identity)
+                ack.complete()
+            }
         }
 
-        func onTextStreamOpened(reader: LiveKitFFI.TextStreamReader, identity: String) {
-            coordinator?.handleTextStreamOpened(reader, identity: identity)
+        func handleTextStream(reader: LiveKitFFI.TextStreamReader, identity: String, ack: LiveKitFFI.IncomingStreamAck) {
+            let coordinator = coordinator
+            Self.start {
+                await coordinator?.handleTextStreamOpened(reader, identity: identity)
+                ack.complete()
+            }
         }
 
-        func onStreamClosed(streamId: String, identity: String) {
-            coordinator?.handleStreamClosed(streamID: streamId, identity: identity)
+        /// Starts `work` inside the core's call where the OS allows it, so handlers start in the
+        /// order the core calls them. Elsewhere tasks start in roughly that order.
+        private static func start(_ work: @escaping @Sendable () async -> Void) {
+            if #available(macOS 26.0, iOS 26.0, macCatalyst 26.0, tvOS 26.0, visionOS 26.0, *) {
+                Task.immediate { await work() }
+            } else {
+                Task { await work() }
+            }
         }
     }
 
