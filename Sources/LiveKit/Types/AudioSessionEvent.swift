@@ -26,12 +26,12 @@ public enum AudioSessionEvent: Sendable, Equatable {
     /// The system has usually stopped the audio engine already.
     case interruptionBegan(reason: AVAudioSession.InterruptionReason)
 
-    /// An audio session interruption ended, and the audio engine is about to restart.
+    /// An audio session interruption ended, and the audio engine is about to evaluate resumption.
     ///
     /// Also reported each time the app becomes active and when the session is activated externally
     /// (for example by CallKit), so it can arrive without a preceding ``interruptionBegan(reason:)``.
     /// `shouldResume` is the system's `AVAudioSession.InterruptionOptions.shouldResume` hint.
-    /// The audio engine restarts whatever its value.
+    /// Automatic restart is governed by ``AudioManager/interruptionRecovery``.
     case interruptionEnded(shouldResume: Bool)
 
     /// The system reset its media services. The audio session lost its configuration and every

@@ -51,11 +51,11 @@ public protocol AudioEngineObserver: NextInvokable, Sendable {
     /// - SeeAlso: ``AudioManager/onAudioSessionEvent``
     func audioSessionDidBeginInterruption(reason: AVAudioSession.InterruptionReason)
 
-    /// Called when an audio session interruption ended, right before the engine restarts.
+    /// Called when an audio session interruption ended, right before the engine evaluates resumption.
     ///
     /// Can be called without a preceding ``audioSessionDidBeginInterruption(reason:)``: it is also
     /// reported each time the app becomes active and when the session is activated externally (CallKit).
-    /// The engine restarts whatever the value of `shouldResume`.
+    /// Automatic resumption is governed by ``AudioManager/interruptionRecovery``.
     ///
     /// - Parameter shouldResume: The system's `AVAudioSession.InterruptionOptions.shouldResume` hint.
     /// - Important: Called on WebRTC's worker thread, which blocks until this returns. Return quickly and
