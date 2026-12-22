@@ -16,6 +16,7 @@
 
 import Foundation
 @testable import LiveKit
+import LiveKitFFI
 import Testing
 
 struct CancellingNativeTests {
@@ -58,5 +59,38 @@ struct CancellingNativeTests {
         #expect(try await finished.wait())
         await task.value
         #expect(closes.copy() == 1)
+    }
+
+    @Test func completionAndDomainErrorDoNotCancel() async throws {
+        let closes = StateSync(0)
+        let cancel: @Sendable () -> Void = { closes.mutate { $0 += 1 } }
+        #expect(try await cancellingNative(cancel) { 1 } == 1)
+        await #expect(throws: RoomError.Closed) {
+            try await cancellingNative(cancel) { throw RoomError.Closed }
+        }
+        #expect(closes.copy() == 0)
+    }
+}
+
+extension NativeRoomTests {
+    @Test func taskCancellationEndsThePendingEventPull() async throws {
+        let connection = try await connectNative("pull")
+        let events = connection.events
+        let task = Task {
+            while try await cancellingNative({ events.cancel() }, { await events.next() }) != nil {}
+        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        // The cancel was joined: the stream is already final when the pull returns.
+        #expect(await events.next() == nil)
+        // Only the stream ended. The room is still connected.
+        #expect(connection.room.info().state == .connected)
+        connection.room.shutdown()
+        await connection.room.closed()
+    }
+
+    func connectNative(_ identity: String) async throws -> RoomConnection {
+        try await connectRoom(url: url, token: token(identity, room: "native-\(UUID())"), options: defaultRoomOptions(), tracks: [], cancel: Cancellation())
     }
 }
