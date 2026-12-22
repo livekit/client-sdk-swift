@@ -27,12 +27,15 @@ import LiveKitTestSupport
 /// lifetime. Serialized: the prepared connection is one per process.
 @Suite(.serialized, .tags(.networking), TestLimits.e2e)
 struct WebSocketPreparedTests {
-    private static let headers = [(name: "Authorization", value: "Bearer test")]
+    static let headers = [(name: "Authorization", value: "Bearer test")]
+    /// No other suite registers ``TLSOptions`` for ::1: a registration for a host discards the connection prepared to
+    /// it, and suites run in parallel.
+    static let host = "[::1]"
 
     @Test func socketOpensOverThePreparedConnection() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let prepared = try await Self.prepared(url)
 
@@ -48,11 +51,11 @@ struct WebSocketPreparedTests {
         let preparedServer = try FakeWebSocketServer(.idle)
         let otherServer = try FakeWebSocketServer(.idle)
         defer { preparedServer.cancel(); otherServer.cancel() }
-        let url = try await preparedServer.url()
+        let url = try await preparedServer.url(host: Self.host)
         defer { Self.discard(url) }
         let prepared = try await Self.prepared(url)
 
-        let socket = try await LiveKit.WebSocket(url: otherServer.url(), headers: Self.headers, timeoutInterval: 5)
+        let socket = try await LiveKit.WebSocket(url: otherServer.url(host: Self.host), headers: Self.headers, timeoutInterval: 5)
         defer { socket.close() }
         #expect(await socket.connection !== prepared)
         #expect(preparedConnection.copy()?.connection === prepared)
@@ -62,7 +65,7 @@ struct WebSocketPreparedTests {
     @Test func socketWithAnotherSchemeLeavesThePreparedConnection() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let prepared = try await Self.prepared(url)
         var components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
@@ -78,7 +81,7 @@ struct WebSocketPreparedTests {
     @Test func untakenConnectionIsCancelledAfterItsLifetime() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let prepared = try #require(LiveKit.WebSocket.prepare(url: url, lifetime: 0.2))
         try await poll(timeout: 5, for: "the lifetime to end") {
@@ -90,7 +93,7 @@ struct WebSocketPreparedTests {
     @Test func expiredConnectionIsNotTaken() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let prepared = try await Self.prepared(url)
         preparedConnection.mutate { $0?.expiry = 0 }
@@ -105,7 +108,7 @@ struct WebSocketPreparedTests {
     @Test func replacedConnectionIsClosed() async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let first = try #require(LiveKit.WebSocket.prepare(url: url))
         try await server.accepted.wait()
@@ -124,7 +127,7 @@ struct WebSocketPreparedTests {
     func failureAfterTheRequestIsNotRetried(sending: Data, reset: Bool) async throws {
         let server = try FakeWebSocketServer(.dropUpgrade(sending: sending, reset: reset))
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         _ = try await Self.prepared(url)
 
@@ -142,7 +145,7 @@ struct WebSocketPreparedTests {
     func peerEndBeforeTheTakeDiscardsThePreparedConnection(closes: Bool) async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         _ = try await Self.prepared(url)
         try await server.accepted.wait()
@@ -156,30 +159,13 @@ struct WebSocketPreparedTests {
         #expect(server.requests.copy().count == 1)
     }
 
-    /// A take that rejects a connection still opening closes it and leaves no URL for its client certificate.
-    @Test func rejectedTakeLeavesNoIdentityURL() async throws {
-        let server = try FakeWebSocketServer(.tlsClientHello)
-        defer { server.cancel() }
-        let url = try await #require(URL(string: server.url().absoluteString.replacingOccurrences(of: "ws:", with: "wss:")))
-        defer { Self.discard(url) }
-        _ = try #require(LiveKit.WebSocket.prepare(url: url))
-        let ended = try await Self.ended(server)
-        let entry = try #require(preparedConnection.copy())
-
-        #expect(LiveKit.WebSocket.takePrepared(for: url.appendingPathComponent("v1")) == nil)
-        try await ended.wait()
-        withExtendedLifetime(entry.connection) {}
-        #expect(entry.read.copy().takenBy == nil)
-        #expect(preparedConnection.copy() == nil)
-    }
-
     /// The first read reaches the socket once, whether its bytes arrive before or after the socket continues the read,
     /// and the read state keeps neither the completion nor the bytes.
     @Test(arguments: [true, false])
     func firstReadIsHandedOverOnce(bufferFirst: Bool) async throws {
         let server = try FakeWebSocketServer(.idle)
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         _ = try await Self.prepared(url)
         try await server.accepted.wait()
@@ -211,7 +197,7 @@ struct WebSocketPreparedTests {
     func socketReleasesThePreparedConnection(outcome: Outcome) async throws {
         let server = try FakeWebSocketServer(outcome == .closed ? .idle : .dropUpgrade(drops: false))
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         let connection = try await WeakConnection(value: Self.prepared(url))
         let read = try #require(preparedConnection.copy()?.read)
@@ -251,7 +237,7 @@ struct WebSocketPreparedTests {
     func rejectedUpgradeIsNotSentAgain(status: Int) async throws {
         let server = try FakeWebSocketServer(.reject(status: status))
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         _ = try await Self.prepared(url)
 
@@ -266,7 +252,7 @@ struct WebSocketPreparedTests {
     @Test func stalledUpgradeTimesOutOnce() async throws {
         let server = try FakeWebSocketServer(.dropUpgrade(drops: false))
         defer { server.cancel() }
-        let url = try await server.url()
+        let url = try await server.url(host: Self.host)
         defer { Self.discard(url) }
         _ = try await Self.prepared(url)
 
@@ -281,7 +267,7 @@ struct WebSocketPreparedTests {
     /// The slot publishes a connection with its state handler installed, so a take that finds it at once cancels it
     /// for good. Each connection the slot displaces, replaced or taken unready, loses its handler.
     @Test func slotPublishesWithTheHandlerAndCancelsWhatItDisplaces() throws {
-        let url = try #require(URL(string: "ws://127.0.0.1:\(FakeWebSocketServer.unusedTCPPort())/rtc"))
+        let url = try #require(URL(string: "ws://\(Self.host):\(FakeWebSocketServer.unusedTCPPort())/rtc"))
         let published = StateSync<[Bool]>([])
         let observer = preparedConnection.onDidMutate
         preparedConnection.onDidMutate = { entry, previous in
@@ -310,7 +296,7 @@ struct WebSocketPreparedTests {
         let tls = upstream.scheme == "wss"
         let forwarder = try FakeWebSocketServer(.forward(host: #require(upstream.host), port: UInt16(upstream.port ?? (tls ? 443 : 80)), tls: tls))
         defer { forwarder.cancel() }
-        let url = try await "ws://127.0.0.1:\(#require(forwarder.url().port))\(upstream.percentEncodedPath)"
+        let url = try await "ws://\(Self.host):\(#require(forwarder.url(host: Self.host).port))\(upstream.percentEncodedPath)"
         let socketURL = try #require(URL(string: url))
         defer { Self.discard(socketURL) }
         let token = try TestEnvironment.liveKitServerToken(for: "prepared-\(UUID().uuidString)", identity: "prepared")
@@ -327,7 +313,7 @@ struct WebSocketPreparedTests {
     }
 }
 
-private extension WebSocketPreparedTests {
+extension WebSocketPreparedTests {
     static func prepared(_ url: URL) async throws -> NWConnection {
         let connection = try #require(LiveKit.WebSocket.prepare(url: url))
         try await parked(connection)
@@ -335,7 +321,7 @@ private extension WebSocketPreparedTests {
     }
 
     /// Waits until a socket can take `connection`, and fails with its state at once if the slot discards it.
-    static func parked(_ connection: NWConnection) async throws {
+    private static func parked(_ connection: NWConnection) async throws {
         let read: @Sendable () -> ParkedRead? = {
             preparedConnection.copy().flatMap { $0.connection === connection ? $0.read.copy() : nil }
         }
@@ -344,20 +330,6 @@ private extension WebSocketPreparedTests {
         }
         let armed = if case .armed? = read() { true } else { false }
         try #require(armed, "The prepared connection is \(connection.state), not ready in the slot")
-    }
-
-    /// Completes when the connection that sent `server` its ClientHello reads the end: a FIN or a reset.
-    static func ended(_ server: FakeWebSocketServer) async throws -> AsyncCompleter<Void> {
-        _ = try await server.clientHello.wait()
-        let peer = try #require(server.connections.first)
-        let ended = AsyncCompleter<Void>(label: "peer end", defaultTimeout: 5)
-        @Sendable func receive() {
-            peer.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, isComplete, error in
-                if isComplete || error != nil { ended.resume(returning: ()) } else { receive() }
-            }
-        }
-        receive()
-        return ended
     }
 
     static func discard(_ url: URL) {

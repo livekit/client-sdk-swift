@@ -167,15 +167,15 @@ struct DataTrackStressTests {
             RoomTestingOptions(canPublishData: true),
         ]) { rooms in
             let room = rooms[0]
-            let count = 64 // Conservative vs Rust's 256 — faster CI.
+            let defaultMaxDataTracksPerParticipant = 20
 
             var tracks: [LocalDataTrack] = []
-            for i in 0 ..< count {
+            for i in 0 ..< defaultMaxDataTracksPerParticipant {
                 let track = try await room.localParticipant.publishDataTrack(name: "track-\(i)")
                 tracks.append(track)
             }
 
-            #expect(tracks.count == count)
+            #expect(tracks.count == defaultMaxDataTracksPerParticipant)
             for (i, track) in tracks.enumerated() {
                 #expect(track.info.name == "track-\(i)")
                 #expect(track.isPublished)

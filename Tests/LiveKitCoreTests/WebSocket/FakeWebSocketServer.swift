@@ -46,6 +46,8 @@ final class FakeWebSocketServer: Sendable {
         case reset
         /// Answer the upgrade with an HTTP status instead of 101.
         case reject(status: Int)
+        /// Answer every request with an HTTP status and keep the connection open for the next one, as HTTP keep-alive.
+        case respond(status: Int)
         /// Answer the upgrade with `head`, its `{accept}` replaced with the accept value for the client's key, and `then`
         /// right behind it; then read until the client's close frame or its FIN.
         case upgradeResponse(head: String, then: Data = Data())
@@ -102,11 +104,17 @@ final class FakeWebSocketServer: Sendable {
     let activeConnections = StateSync<[NWConnection]?>([])
     var connections: [NWConnection] { activeConnections.copy() ?? [] }
 
+    let tls: TLS?
+    let clientCertificatePresented: StateSync<Bool>
+
     /// `port` is any free one unless a test needs a fixed one, such as a scheme's default. A fixed port is reused at once
     /// after an earlier run's connections, but not while another listener holds it.
-    init(_ behavior: Behavior, port: NWEndpoint.Port = .any) throws {
+    init(_ behavior: Behavior, port: NWEndpoint.Port = .any, tls: TLS? = nil) throws {
         self.behavior = behavior
-        let parameters = NWParameters.tcp
+        self.tls = tls
+        let presented = StateSync(false)
+        clientCertificatePresented = presented
+        let parameters = Self.makeParameters(tls: tls, clientCertificatePresented: presented)
         parameters.allowLocalEndpointReuse = port != .any
         parameters.requiredInterfaceType = .loopback
         listener = try NWListener(using: parameters, on: port)
@@ -138,7 +146,7 @@ final class FakeWebSocketServer: Sendable {
     /// `host` as it goes in a URL: an IPv6 address in brackets.
     func url(host: String = "127.0.0.1") async throws -> URL {
         let port = try await ready.wait()
-        return try #require(URL(string: "ws://\(host):\(port)/rtc"))
+        return try #require(URL(string: "\(tls == nil ? "ws" : "wss")://\(host):\(port)/rtc"))
     }
 
     /// Starts reading the client's frames, answers its close frame, and reads on until the client drops TCP.
@@ -173,6 +181,13 @@ final class FakeWebSocketServer: Sendable {
     }
 
     private func answer(_ connection: NWConnection, key: String, index: Int) {
+        if case let .respond(status) = behavior {
+            let response = "HTTP/1.1 \(status) Answered\r\nContent-Length: 0\r\n\r\n"
+            connection.send(content: Data(response.utf8), completion: .contentProcessed { [self] _ in
+                readUpgrade(connection, buffered: Data())
+            })
+            return
+        }
         if case let .reject(status) = behavior {
             let response = "HTTP/1.1 \(status) Rejected\r\nContent-Length: 0\r\n\r\n"
             connection.send(content: Data(response.utf8), completion: .contentProcessed { [self] _ in
@@ -194,7 +209,7 @@ final class FakeWebSocketServer: Sendable {
         }
         connection.send(content: Data(response.utf8), completion: .contentProcessed { [self] _ in
             switch behavior {
-            case .blackhole, .tlsClientHello, .reject, .upgradeResponse, .upgradeResponses, .upgradeOnly:
+            case .blackhole, .tlsClientHello, .reject, .respond, .upgradeResponse, .upgradeResponses, .upgradeOnly:
                 break
             case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose, .dropUpgrade, .forward:
                 answerClose(connection, buffered: Data())
@@ -279,7 +294,7 @@ final class FakeWebSocketServer: Sendable {
 
     private func goAway(_ connection: NWConnection) {
         switch behavior {
-        case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose, .blackhole, .tlsClientHello, .reject,
+        case .idle, .messageBeforeCloseAnswer, .closeAnswerAtDeadline, .unansweredClose, .blackhole, .tlsClientHello, .reject, .respond,
              .upgradeResponse, .upgradeResponses, .stalledReadThenClose, .upgradeOnly, .dropUpgrade, .forward:
             break
         case let .frames(bytes, _):

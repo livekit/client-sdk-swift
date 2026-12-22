@@ -23,7 +23,7 @@ import LiveKitTestSupport
 
 @Suite(.serialized, .tags(.networking)) struct RegionManagerTests {
     private func cleanUpMockURLProtocol() {
-        URLProtocol.unregisterClass(MockURLProtocol.self)
+        HTTP.useProtocolClasses([])
         MockURLProtocol.reset()
     }
 
@@ -138,7 +138,7 @@ import LiveKitTestSupport
             ]}
             """.utf8))
         }
-        URLProtocol.registerClass(MockURLProtocol.self)
+        HTTP.useProtocolClasses([MockURLProtocol.self])
         defer { cleanUpMockURLProtocol() }
 
         _ = try #require(await regionManager.resolveBest(token: "token"))
@@ -161,7 +161,7 @@ import LiveKitTestSupport
             {"regions": [{"region": "foreign", "url": "https://other.example.com", "distance": "1"}]}
             """.utf8))
         }
-        URLProtocol.registerClass(MockURLProtocol.self)
+        HTTP.useProtocolClasses([MockURLProtocol.self])
         defer { cleanUpMockURLProtocol() }
 
         let error = try #require(await #expect(throws: LiveKitError.self) {
@@ -210,7 +210,7 @@ import LiveKitTestSupport
             ]}
             """.utf8))
         }
-        URLProtocol.registerClass(MockURLProtocol.self)
+        HTTP.useProtocolClasses([MockURLProtocol.self])
         defer { cleanUpMockURLProtocol() }
 
         _ = try #require(await regionManager.resolveBest(token: "token"))
@@ -286,7 +286,7 @@ import LiveKitTestSupport
             ]}
             """.utf8))
         }
-        URLProtocol.registerClass(MockURLProtocol.self)
+        HTTP.useProtocolClasses([MockURLProtocol.self])
         defer { cleanUpMockURLProtocol() }
 
         let first = try #require(await regionManager.resolveBest(token: "token"))
@@ -319,7 +319,7 @@ import LiveKitTestSupport
                                      headers: [:],
                                      body: Data("error".utf8))
         }
-        URLProtocol.registerClass(MockURLProtocol.self)
+        HTTP.useProtocolClasses([MockURLProtocol.self])
         defer { cleanUpMockURLProtocol() }
 
         await #expect {
