@@ -87,15 +87,28 @@ struct AudioSessionEventTests {
             case active(Bool)
         }
 
+        private struct Failure: Error {}
+
         let calls = StateSync<[Call]>([])
+        let shouldFail = StateSync<Bool>(false)
 
         override func applyAudioSessionCategory(_ config: AudioSessionConfiguration, ioBufferDuration _: TimeInterval) throws {
             calls.mutate { $0.append(.category(config.category, config.mode)) }
+            if shouldFail.copy() { throw Failure() }
         }
 
         override func applyAudioSessionActive(_ active: Bool) throws {
             calls.mutate { $0.append(.active(active)) }
+            if shouldFail.copy() { throw Failure() }
         }
+    }
+
+    private func startedObserver() -> (observer: RecordingSessionObserver, engine: AVAudioEngine) {
+        let observer = RecordingSessionObserver()
+        let engine = AVAudioEngine()
+        _ = observer.engineWillEnable(engine, isPlayoutEnabled: true, isRecordingEnabled: true)
+        observer.calls.mutate { $0.removeAll() }
+        return (observer, engine)
     }
 
     @Test func managementModeBridgesWithAutomaticConfigurationEnabled() {
@@ -242,6 +255,91 @@ struct AudioSessionEventTests {
         observer.calls.mutate { $0.removeAll() }
         try observer.reactivateSessionIfNeeded()
         #expect(observer.calls.copy().isEmpty)
+    }
+
+    // MARK: - Interruption session reactivation
+
+    @Test func engineRestartAfterInterruptionReactivatesTheSession() {
+        let (observer, engine) = startedObserver()
+
+        observer.audioSessionDidBeginInterruption(reason: .default)
+        #expect(observer._state.isInterrupted)
+        #expect(observer._state.needsActivation)
+
+        // Engine start while interrupted does not reactivate.
+        #expect(observer.engineWillStart(engine, isPlayoutEnabled: true, isRecordingEnabled: true) == 0)
+        #expect(observer.calls.copy().isEmpty)
+
+        observer.audioSessionDidEndInterruption(shouldResume: true)
+        #expect(observer.engineWillStart(engine, isPlayoutEnabled: true, isRecordingEnabled: true) == 0)
+
+        let calls = observer.calls.copy()
+        #expect(calls.contains { if case .category(.playAndRecord, _) = $0 { return true }; return false })
+        #expect(calls.contains(.active(true)))
+        #expect(!observer._state.needsActivation)
+
+        // Done once: later starts do not reconfigure.
+        observer.calls.mutate { $0.removeAll() }
+        _ = observer.engineWillStart(engine, isPlayoutEnabled: true, isRecordingEnabled: true)
+        #expect(observer.calls.copy().isEmpty)
+    }
+
+    @Test func interruptionEndWithoutResumeHintDefersReactivation() {
+        let (observer, engine) = startedObserver()
+
+        observer.audioSessionDidBeginInterruption(reason: .default)
+        observer.audioSessionDidEndInterruption(shouldResume: false)
+        _ = observer.engineWillStart(engine, isPlayoutEnabled: true, isRecordingEnabled: true)
+
+        #expect(observer.calls.copy().isEmpty)
+        #expect(observer._state.needsActivation)
+    }
+
+    @Test func interruptionEndWithoutBeginDoesNothing() {
+        let (observer, engine) = startedObserver()
+
+        observer.audioSessionDidEndInterruption(shouldResume: true)
+        _ = observer.engineWillStart(engine, isPlayoutEnabled: true, isRecordingEnabled: true)
+
+        #expect(observer.calls.copy().isEmpty)
+        #expect(!observer._state.needsActivation)
+    }
+
+    @Test func failedReactivationDoesNotFailTheEngineStart() {
+        let (observer, engine) = startedObserver()
+
+        observer.audioSessionDidBeginInterruption(reason: .default)
+        observer.audioSessionDidEndInterruption(shouldResume: true)
+        observer.shouldFail.mutate { $0 = true }
+
+        #expect(observer.engineWillStart(engine, isPlayoutEnabled: true, isRecordingEnabled: true) == 0)
+        #expect(!observer.calls.copy().isEmpty)
+        #expect(observer._state.needsActivation)
+    }
+
+    @Test func nonAutomaticModesSkipInterruptionReactivationOnStart() {
+        for mode in [AudioSessionManagementMode.externalCallSystem, .manual] {
+            let (observer, engine) = startedObserver()
+            observer.managementMode = mode
+            observer.calls.mutate { $0.removeAll() }
+
+            observer.audioSessionDidBeginInterruption(reason: .default)
+            observer.audioSessionDidEndInterruption(shouldResume: true)
+            #expect(observer.engineWillStart(engine, isPlayoutEnabled: true, isRecordingEnabled: true) == 0)
+            #expect(observer.calls.copy().isEmpty)
+        }
+    }
+
+    @Test func requirementChangeAfterInterruptionActivates() {
+        let (observer, engine) = startedObserver()
+        observer.audioSessionDidBeginInterruption(reason: .default)
+        observer.audioSessionDidEndInterruption(shouldResume: false)
+
+        _ = observer.engineDidDisable(engine, isPlayoutEnabled: true, isRecordingEnabled: false)
+
+        let calls = observer.calls.copy()
+        #expect(calls.contains(.active(true)))
+        #expect(!observer._state.needsActivation)
     }
 }
 
