@@ -19,9 +19,35 @@ import Foundation
 class HTTP: NSObject {
     private static let operationQueue = OperationQueue()
 
-    private static let session: URLSession = .init(configuration: .default,
-                                                   delegate: nil,
-                                                   delegateQueue: operationQueue)
+    private static let _session = StateSync(makeSession(protocolClasses: []))
+
+    private static func makeSession(protocolClasses: [AnyClass]) -> URLSession {
+        let configuration = URLSessionConfiguration.default
+        configuration.protocolClasses = protocolClasses + (configuration.protocolClasses ?? [])
+        return URLSession(configuration: configuration,
+                          delegate: TLSOptionsSessionDelegate(),
+                          delegateQueue: operationQueue)
+    }
+
+    /// Tries `protocolClasses` before the system's on the SDK's session, for tests that stub its
+    /// requests: `URLProtocol.registerClass(_:)` reaches only `URLSession.shared`.
+    static func useProtocolClasses(_ protocolClasses: [AnyClass]) {
+        _session.mutate { session in
+            session.finishTasksAndInvalidate()
+            session = makeSession(protocolClasses: protocolClasses)
+        }
+    }
+
+    /// Replaces the session, whose open connections finish their requests and close: the next request makes a new
+    /// connection, so its handshake runs under the ``TLSOptions`` registered now.
+    static func closeConnections() {
+        _session.mutate { session in
+            session.finishTasksAndInvalidate()
+            session = URLSession(configuration: session.configuration,
+                                 delegate: TLSOptionsSessionDelegate(),
+                                 delegateQueue: operationQueue)
+        }
+    }
 
     /// Perform one request on the shared session.
     ///
@@ -38,11 +64,45 @@ class HTTP: NSObject {
         var request = request
         request.cachePolicy = cachePolicy
         request.timeoutInterval = timeoutInterval
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await Self.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
         }
         return (data, httpResponse)
+    }
+
+    /// `URLSession.data(for:)` on the current session, with the task created under the session's lock: a session
+    /// replaced by ``closeConnections()`` is invalidated, and creating a task on it raises an exception.
+    private static func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let task = StateSync<URLSessionDataTask?>(nil)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let created = _session.mutate { session in
+                    session.dataTask(with: request) { data, response, error in
+                        if let error {
+                            continuation.resume(throwing: Self.refusal(of: task.copy(), error) ?? error)
+                        } else if let data, let response {
+                            continuation.resume(returning: (data, response))
+                        } else {
+                            continuation.resume(throwing: URLError(.badServerResponse))
+                        }
+                    }
+                }
+                task.mutate { $0 = created }
+                created.resume()
+                if Task.isCancelled { created.cancel() }
+            }
+        } onCancel: {
+            task.copy()?.cancel()
+        }
+    }
+
+    /// The error to report for a task that failed with `error` because a host's ``TLSOptions`` refused its server, at
+    /// the URL requested or at a redirect target: the session reports the refusal as a cancelled request.
+    private static func refusal(of task: URLSessionTask?, _ error: Error) -> LiveKitError? {
+        guard let task, TLSOptionsSessionDelegate.takeRefusal(of: task) else { return nil }
+        return LiveKitError(.network, message: "The host's TLS options refused the server",
+                            internalError: URLError(.serverCertificateUntrusted, userInfo: (error as NSError).userInfo))
     }
 
     static func requestValidation(from url: URL, token: String) async throws {

@@ -107,7 +107,7 @@ public enum TestEnvironment {
             canSubscribe: canSubscribe,
             canPublishData: canPublishData,
             canPublishSources: canPublishSources.map(String.init),
-            canUpdateOwnMetadata: false,
+            canUpdateOwnMetadata: true,
             ingressAdmin: false,
             hidden: false,
             recorder: false,

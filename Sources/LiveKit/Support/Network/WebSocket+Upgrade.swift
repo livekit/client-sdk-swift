@@ -29,9 +29,16 @@ struct WebSocketUpgradeFailure: Error, Sendable {
 }
 
 extension WebSocket {
+    /// The ``TLSOptions`` registered for `url`'s host when `url` is a TLS one: a `ws` or `http` connection has none.
+    static func tlsOptions(for url: URL) -> TLSOptions? {
+        ["wss", "https"].contains(url.scheme?.lowercased() ?? "") ? LiveKitSDK.tlsOptions(forHost: url.host ?? "") : nil
+    }
+
+    /// `tlsOptions`, the ``TLSOptions`` registered for `url`'s host, apply to the handshake.
+    ///
     /// - Parameter clientIdentityURL: Called when the server asks for a client certificate, for the URL whose preferred
-    ///   identity answers it in place of `url`'s; nil answers with none.
-    static func makeParameters(url: URL, timeoutInterval: TimeInterval,
+    ///   identity answers it in place of `url`'s; nil answers with none. Unused when the options hold an identity.
+    static func makeParameters(url: URL, timeoutInterval: TimeInterval, tlsOptions options: TLSOptions?,
                                clientIdentityURL: (@Sendable () -> URL?)? = nil) -> NWParameters
     {
         #if targetEnvironment(simulator)
@@ -49,11 +56,15 @@ extension WebSocket {
             sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
             sec_protocol_options_append_tls_ciphersuite_group(tls.securityProtocolOptions, .ats)
             sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "http/1.1")
+            let host = url.host ?? ""
+            options?.install(on: tls.securityProtocolOptions, host: host, queue: queue)
             #if os(macOS)
-            sec_protocol_options_set_challenge_block(tls.securityProtocolOptions, { @Sendable _, complete in
-                guard let identityURL = clientIdentityURL == nil ? url : clientIdentityURL?() else { return complete(nil) }
-                complete(SecIdentityCopyPreferred(identityURL.absoluteString as CFString, nil, nil).flatMap(sec_identity_create))
-            }, queue)
+            if options?.clientIdentity == nil {
+                sec_protocol_options_set_challenge_block(tls.securityProtocolOptions, { @Sendable _, complete in
+                    guard let identityURL = clientIdentityURL == nil ? url : clientIdentityURL?() else { return complete(nil) }
+                    complete(SecIdentityCopyPreferred(identityURL.absoluteString as CFString, nil, nil).flatMap(sec_identity_create))
+                }, queue)
+            }
             #endif
         }
         let parameters = NWParameters(tls: tls, tcp: tcp)
