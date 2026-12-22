@@ -2,13 +2,16 @@
 
 ## Local Room/media integration
 
-This SDK uses the host-transport package from the [Rust media branch](https://github.com/livekit/rust-sdks/tree/blaze/swift-to-rust-media) at [05e2f8cb](https://github.com/livekit/rust-sdks/commit/05e2f8cbdd687f29b1da229e7cb0380a8d683a2c). It has the Room boundary of rust-sdks #1739 at `836c3055`, and adds the capture and frame-delivery APIs that the Swift SDK uses. [Local build](#local-build) explains how to generate matching Swift bindings and an XCFramework.
+This SDK uses the host-transport package from the [Rust media branch](https://github.com/livekit/rust-sdks/tree/blaze/swift-to-rust-media) at [def11e2d](https://github.com/livekit/rust-sdks/commit/def11e2dc48305e4f9f51593bee70325877ad866). It has the Room boundary of rust-sdks #1739 at `0a724360`, and adds the capture and frame-delivery APIs that the Swift SDK uses. [Local build](#local-build) explains how to generate matching Swift bindings and an XCFramework.
 
-The SDK edits the value returned by `defaultRoomOptions()`. Local publishing,
+The SDK edits the value returned by `defaultRoomOptions()` and inherits the Rust defaults
+for continual ICE gathering and SCTP SNAP. Local publishing,
 remote controls, frame subscriptions and statistics use the generated
 `LiveKitFFI.TrackPublication` directly. Each v2 publication holds its core
 publication and a weak reference to its v2 participant. Regenerate the bindings
-with the library. The ordered data event now carries the packet's encryption type.
+with the library. Data events carry the packet's encryption type. RPC events carry the
+method and request data by value. The driver uses the single-use `RpcReply` handle
+to return the application result.
 The Rust layer owns capture sources and decoded streams. Swift keeps its public
 Room, participant, track, renderer and delegate APIs.
 
@@ -72,7 +75,7 @@ To build for macOS arm64, start in a directory alongside your Swift SDK checkout
 ```sh
 git clone --single-branch --branch blaze/swift-to-rust-media https://github.com/livekit/rust-sdks.git rust-sdks-media
 cd rust-sdks-media
-git checkout --detach 05e2f8cbdd687f29b1da229e7cb0380a8d683a2c
+git checkout --detach def11e2dc48305e4f9f51593bee70325877ad866
 git submodule update --init --recursive
 cd livekit-ffi
 SPM_PLATFORMS=macos SPM_TARGET_FLAG='--target aarch64-apple-darwin' cargo make swift-room-host-package

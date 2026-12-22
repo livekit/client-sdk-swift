@@ -186,8 +186,8 @@ actor NativeRoomDriver {
             room.dataStreams.handleByteStreamOpened(reader, identity: identity)
         case let .textStreamOpened(reader, identity):
             room.dataStreams.handleTextStreamOpened(reader, identity: identity)
-        case let .rpcRequested(invocation):
-            handleRpc(invocation)
+        case let .rpcRequested(method, data, reply):
+            handleRpc(method, data: data, reply: reply)
         case let .dataTrackPublished(track, identity):
             room.nativeDataTrackPublished(track, identity: identity)
         case let .dataTrackUnpublished(_, identity, sid):
@@ -304,22 +304,21 @@ extension NativeRoomDriver {
         }
     }
 
-    private func handleRpc(_ invocation: RpcInvocation) {
-        let info = invocation.data()
-        guard let handler = handlers[invocation.method()]?.handler else {
-            _ = invocation.reject(error: .Failed(code: 1400, reason: "Unsupported method", data: nil))
+    private func handleRpc(_ method: String, data: LiveKitFFI.RpcInvocationData, reply: RpcReply) {
+        guard let handler = handlers[method]?.handler else {
+            _ = reply.reject(error: .Failed(code: 1400, reason: "Unsupported method", data: nil))
             return
         }
-        rpcTasks[info.requestId] = Task { [weak self] in
+        rpcTasks[data.requestId] = Task { [weak self] in
             do {
-                let response = try await handler(.init(requestId: info.requestId, callerIdentity: .init(from: info.callerIdentity),
-                                                       payload: info.payload, responseTimeout: info.responseTimeout))
-                _ = invocation.respond(payload: response)
+                let response = try await handler(.init(requestId: data.requestId, callerIdentity: .init(from: data.callerIdentity),
+                                                       payload: data.payload, responseTimeout: data.responseTimeout))
+                _ = reply.respond(payload: response)
             } catch {
                 let rpc = error as? RpcError ?? .builtIn(.applicationError)
-                _ = invocation.reject(error: .Failed(code: UInt32(clamping: rpc.code), reason: rpc.message, data: rpc.data))
+                _ = reply.reject(error: .Failed(code: UInt32(clamping: rpc.code), reason: rpc.message, data: rpc.data))
             }
-            await self?.finishRpc(info.requestId)
+            await self?.finishRpc(data.requestId)
         }.cancellable()
     }
 

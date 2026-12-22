@@ -163,8 +163,6 @@ extension NativeRoomDriver {
         options.legacyMediaOnly = legacyMediaOnly
         options.iceServers = connect.iceServers.map { .init(urls: $0.urls, username: $0.username ?? "", password: $0.credential ?? "") }
         options.iceTransportPolicy = connect.iceTransportPolicy == .relay ? .relay : connect.iceTransportPolicy == .noHost ? .noHost : .all
-        options.continualGatheringPolicy = .gatherContinually
-        options.enableSctpSnap = false
         return options
     }
 }

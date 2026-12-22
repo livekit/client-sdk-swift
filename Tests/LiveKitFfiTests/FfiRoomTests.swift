@@ -243,6 +243,8 @@ struct FfiRoomTests {
         #expect(defaults.singlePeerConnection)
         #expect(defaults.joinRetries == 3)
         #expect(defaults.iceServers.isEmpty)
+        #expect(defaults.continualGatheringPolicy == .gatherContinually)
+        #expect(!defaults.enableSctpSnap)
         #expect(abs(configured.connectTimeout - 1.234567) < 0.000001)
         #expect(configured.otherSdks == "components:2")
         #expect(configured.iceServers.first?.password == "p")
