@@ -92,6 +92,8 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
 
     private let idleRepeatTimer = AsyncTimer(interval: 1)
 
+    let restartSerialRunner = SerialRunnerActor<Bool>()
+
     /// Resends the last frame once per second while the source delivers none (a static screen), so a
     /// keyframe request from a new subscriber or after packet loss always has a frame to encode.
     func set(repeatsLastFrameWhileIdle newValue: Bool) {
@@ -216,8 +218,10 @@ public class VideoCapturer: NSObject, @unchecked Sendable, Loggable, VideoCaptur
     @objc
     @discardableResult
     public func restartCapture() async throws -> Bool {
-        try await stopCapture()
-        return try await startCapture()
+        try await restartSerialRunner.run {
+            try await self.stopCapture()
+            return try await self.startCapture()
+        }
     }
 }
 
