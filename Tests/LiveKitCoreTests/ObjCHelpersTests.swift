@@ -14,11 +14,9 @@
  * limitations under the License.
  */
 
+import LiveKitTestSupport
 import LKObjCHelpers
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 struct ObjCHelperTests {
     @Test func helper() {

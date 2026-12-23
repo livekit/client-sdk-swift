@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Resolves once the local participant publishes a track for `source` that is not the
 /// publication the reconnect was expected to replace.

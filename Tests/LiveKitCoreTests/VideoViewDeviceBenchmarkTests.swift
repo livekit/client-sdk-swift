@@ -17,10 +17,8 @@
 import CoreVideo
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 // Physical iOS hardware only. In the Simulator, Metal textures live in the host GPU's memory and
 // are not charged to the simulated process, so `phys_footprint` cannot see the drawable pool at

@@ -16,11 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// A full reconnect that fails must not leave the room reading `.connected`.
 ///

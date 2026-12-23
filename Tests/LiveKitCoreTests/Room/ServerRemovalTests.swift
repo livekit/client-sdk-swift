@@ -17,10 +17,8 @@
 import Foundation
 @testable import LiveKit
 import LiveKitFFI
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// The server's own end of a session is a leave and then a close frame. A close frame fails the signalling stream, so
 /// that the client reconnects when the server drops it; it must not turn a removal into a reconnect.

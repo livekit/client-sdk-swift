@@ -17,10 +17,8 @@
 import Foundation
 @testable import LiveKit
 import LiveKitFFI
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Sends through the public ``LocalParticipant`` API on a room whose connection delivers through a
 /// test delegate, so the public wrapper, the coordinator and the core all run with no server.

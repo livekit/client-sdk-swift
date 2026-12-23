@@ -16,10 +16,8 @@
 
 import AVFoundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// The audio-device-module counterpart to `TransceiverReleaseTests` in `LiveKitCoreTests`.
 ///

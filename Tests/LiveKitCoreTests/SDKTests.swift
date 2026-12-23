@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 struct SDKTests {
     @Test func readVersion() {

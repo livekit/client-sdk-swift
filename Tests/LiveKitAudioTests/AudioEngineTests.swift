@@ -18,11 +18,9 @@
 
 @preconcurrency import AVFoundation
 @testable import LiveKit
+import LiveKitTestSupport
 import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 @Suite(.serialized, .tags(.audio, .e2e)) struct AudioEngineTests {
     #if !targetEnvironment(simulator)

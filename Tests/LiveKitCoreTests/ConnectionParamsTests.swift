@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Client capabilities must be advertised on *both* connection paths (query-param and
 /// join-request); otherwise peers connected via the path that omits them never enable the

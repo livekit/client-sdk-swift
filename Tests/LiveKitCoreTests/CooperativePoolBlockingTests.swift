@@ -15,11 +15,9 @@
  */
 
 @testable import LiveKit
+import LiveKitTestSupport
 import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 /// SDK calls that `BlockingCall` into a WebRTC thread must not run on a cooperative-pool thread:
 /// the pool does not grow when a thread blocks, so `activeProcessorCount` stalled calls freeze

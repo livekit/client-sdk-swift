@@ -17,10 +17,8 @@
 import Foundation
 @testable import LiveKit
 import LiveKitFFI
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Exercises the outgoing data-stream path against the UniFFI `OutgoingDataStreamManager` directly,
 /// with a capturing delegate standing in for the data channel (the same seam the old pure-Swift

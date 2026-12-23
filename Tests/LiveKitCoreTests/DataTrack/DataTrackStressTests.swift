@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Multi-track concurrent-push stress scenarios.
 @Suite(.serialized, .tags(.dataTrack, .e2e), TestLimits.e2e)

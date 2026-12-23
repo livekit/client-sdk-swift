@@ -17,10 +17,8 @@
 import Foundation
 @testable import LiveKit
 import LiveKitFFI
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Cancelling a read, a file write or a progress observation. A cancelled read closes the core reader
 /// before throwing `CancellationError`. The stand-ins signal entry into reads/progress waits; native

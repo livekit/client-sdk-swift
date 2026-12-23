@@ -16,11 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// A `LeaveRequest` with `action == RECONNECT` is the server saying the current session is gone and
 /// the client must rejoin from scratch — `IssueFullReconnect` on the server side, raised for a failed

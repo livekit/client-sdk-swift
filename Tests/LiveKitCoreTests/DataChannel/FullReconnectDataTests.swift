@@ -16,11 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 private final class TopicRecorder: RoomDelegate, Sendable {
     private let _topics = StateSync<Set<String>>([])

@@ -19,10 +19,8 @@
 import AVFAudio
 import CoreMedia
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 @Suite(.tags(.broadcast))
 struct BroadcastAudioCodecTests {

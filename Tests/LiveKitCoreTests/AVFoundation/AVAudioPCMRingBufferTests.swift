@@ -16,10 +16,8 @@
 
 import AVFAudio
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 #if os(iOS) && targetEnvironment(macCatalyst)
 // Required for UnsafeMutableAudioBufferListPointer.

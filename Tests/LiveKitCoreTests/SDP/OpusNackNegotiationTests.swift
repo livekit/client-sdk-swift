@@ -16,11 +16,9 @@
 
 import Foundation
 @testable import LiveKit
+import LiveKitTestSupport
 import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 @Suite(.serialized, .tags(.e2e, .media), TestLimits.e2e)
 struct OpusNackNegotiationTests {

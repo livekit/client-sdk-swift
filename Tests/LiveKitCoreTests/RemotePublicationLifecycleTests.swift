@@ -15,11 +15,9 @@
  */
 
 @testable import LiveKit
+import LiveKitTestSupport
 import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 @Suite(.serialized, .tags(.media))
 struct RemotePublicationLifecycleTests {

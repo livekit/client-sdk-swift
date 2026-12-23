@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Exercises the incoming data-stream path end-to-end through the ``DataStreams`` coordinator (which
 /// is backed by the UniFFI Rust core), validating that the pre-existing v1 behaviors — handler

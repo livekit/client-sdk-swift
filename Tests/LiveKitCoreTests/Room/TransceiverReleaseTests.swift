@@ -15,11 +15,9 @@
  */
 
 @testable import LiveKit
+import LiveKitTestSupport
 import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 /// Serialized: the E2E cases share one dev server, and every case shares the process-wide
 /// WebRTC factory whose signaling thread the stop/release path blocks on.

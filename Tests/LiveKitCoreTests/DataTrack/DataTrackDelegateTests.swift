@@ -16,10 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// Delegate events for remote data tracks, on both `RoomDelegate` and `ParticipantDelegate`.
 @Suite(.serialized, .tags(.dataTrack, .e2e), TestLimits.e2e)

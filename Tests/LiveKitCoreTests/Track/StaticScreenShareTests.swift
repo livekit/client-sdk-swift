@@ -16,10 +16,8 @@
 
 import AVFoundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 /// A screen share source that delivers no buffers while the screen is static, as ReplayKit does,
 /// must still reach a subscriber that joins after the last buffer.

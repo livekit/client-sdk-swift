@@ -18,11 +18,9 @@ import Accelerate
 import AVFoundation
 import Foundation
 @testable import LiveKit
+import LiveKitTestSupport
 import LiveKitWebRTC
 import Testing
-#if canImport(LiveKitTestSupport)
-import LiveKitTestSupport
-#endif
 
 @Suite(.serialized, .tags(.audio, .e2e)) final class AudioProcessingTests: AudioCustomProcessingDelegate, @unchecked Sendable {
     var _initSampleRate: Double = 0.0

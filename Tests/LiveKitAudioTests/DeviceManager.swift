@@ -15,10 +15,8 @@
  */
 
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 @Suite(.tags(.audio)) struct DeviceManagerTests {
     @Test func listDevices() async throws {

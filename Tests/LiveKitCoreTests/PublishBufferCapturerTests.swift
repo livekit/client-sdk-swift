@@ -16,10 +16,8 @@
 
 import AVFoundation
 @testable import LiveKit
-import Testing
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 @Suite(.serialized, .tags(.media, .e2e), TestLimits.e2e)
 struct PublishBufferCapturerTests {

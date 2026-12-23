@@ -16,11 +16,8 @@
 
 import Foundation
 @testable import LiveKit
-import Testing
-
-#if canImport(LiveKitTestSupport)
 import LiveKitTestSupport
-#endif
+import Testing
 
 private final class ReconnectProbe: RoomDelegate, Sendable {
     let completed = AsyncCompleter<ReconnectMode>(label: "Reconnect completed", defaultTimeout: 30)
