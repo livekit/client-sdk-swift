@@ -138,14 +138,6 @@ extension AudioSessionConfiguration {
     }
 }
 
-extension LKRTCAudioSession {
-    func toAudioSessionConfiguration() -> AudioSessionConfiguration {
-        AudioSessionConfiguration(category: AVAudioSession.Category(rawValue: category),
-                                  categoryOptions: categoryOptions,
-                                  mode: AVAudioSession.Mode(rawValue: mode))
-    }
-}
-
 public extension AudioSessionConfiguration {
     override var description: String {
         "AudioSessionConfiguration(category: \(category), categoryOptions: \(categoryOptions), mode: \(mode))"
