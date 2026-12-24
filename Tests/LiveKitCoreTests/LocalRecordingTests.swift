@@ -17,8 +17,10 @@
 @preconcurrency import AVFoundation
 import CoreAudio
 @testable import LiveKit
-import LiveKitTestSupport
 import Testing
+#if canImport(LiveKitTestSupport)
+import LiveKitTestSupport
+#endif
 
 struct LocalRecordingTests {
     @Test func manualRecordingDeliversAudioWithoutRoom() async throws {
