@@ -19,6 +19,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # check reads the tags to find what the release PR releases
-      - uses: livekit/verwalter@9da894a1e4f7d298095a961be60c818afd47905b # v0.32.0-rc.1
+      - uses: livekit/verwalter@0a5f0ef9d91fc4dd2b9fa04426573f319ecf9639 # v0.32.0-rc.1
         with:
           command: check
