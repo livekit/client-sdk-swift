@@ -465,6 +465,7 @@ extension Room {
         // quick connect sequence, does not update connection state
         @Sendable func quickReconnectSequence() async throws {
             log("[Connect] Starting .quick reconnect sequence...")
+            await _state.transport?.setSubscriberRestartingIce()
 
             let singlePC = await !signalClient.useV0SignalPath
             let connectResponse = try await signalClient.connect(url,
@@ -497,8 +498,6 @@ extension Room {
 
             // send SyncState before offer
             try await sendSyncState()
-
-            await _state.transport?.setSubscriberRestartingIce()
 
             if let publisher = _state.transport?.publisher, _state.hasPublished {
                 // Only if published, wait for publisher to connect...
