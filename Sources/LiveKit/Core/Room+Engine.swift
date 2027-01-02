@@ -309,7 +309,7 @@ extension Room {
     }
 
     // full connect sequence, doesn't update connection state
-    func fullConnectSequence(_ url: URL, _ token: String) async throws {
+    @nonobjc func fullConnectSequence(_ url: URL, _ token: String) async throws {
         // Taken before any peer connection or the signal socket exists, so every attempt (initial
         // connect, full reconnect, region failover) times itself from scratch. See
         // `Transport.set(connectionSetupTime:)`.
